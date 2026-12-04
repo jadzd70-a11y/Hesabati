@@ -5,13 +5,24 @@ import '../../core/i18n.dart';
 import '../../core/theme.dart';
 import '../../data/app_database.dart';
 import '../../data/ledger_repository.dart';
+import '../../data/shop_repository.dart';
+import '../transfers/shop_home_transfer_screen.dart';
 import '../widgets.dart';
 
-/// صندوق البيت — المداخيل والمصاريف والمدخرات والتحويلات مع البنك
+/// صفحة البيت — رصيد صندوق البيت، التحويل من المحل، مداخيل أخرى، المصروفات، المشتريات، السلع، والمدخرات المستقلة
 class HomeBoxScreen extends StatefulWidget {
   final DatabaseService service;
   final VoidCallback onDashboard;
-  const HomeBoxScreen({super.key, required this.service, required this.onDashboard});
+  final VoidCallback? onOpenSettings;
+  final VoidCallback? onDataChanged;
+
+  const HomeBoxScreen({
+    super.key,
+    required this.service,
+    required this.onDashboard,
+    this.onOpenSettings,
+    this.onDataChanged,
+  });
 
   @override
   State<HomeBoxScreen> createState() => HomeBoxScreenState();
@@ -20,13 +31,15 @@ class HomeBoxScreen extends StatefulWidget {
 class HomeBoxScreenState extends State<HomeBoxScreen> {
   late final LedgerRepository _ledger;
   DateTime _date = DateTime.now();
+
   HomeDayView? _view;
   double _homeBalance = 0;
   double _savingsBalance = 0;
-  List<dynamic> _income = [];
-  List<dynamic> _expenses = [];
-  List<dynamic> _purchases = [];
-  List<dynamic> _savingsMoves = [];
+  List<LedgerEntry> _income = [];
+  List<LedgerEntry> _expensesAll = [];
+  List<LedgerEntry> _purchases = [];
+  List<LedgerEntry> _goodsAll = [];
+  List<LedgerEntry> _savingsMoves = [];
   bool _loading = true;
 
   @override
@@ -37,15 +50,21 @@ class HomeBoxScreenState extends State<HomeBoxScreen> {
   }
 
   String get _dateIso => isoDate(_date);
+
   Future<void> reload() => _load();
+
+  void _notifyChanged() {
+    widget.onDataChanged?.call();
+  }
 
   Future<void> _load() async {
     final view = await _ledger.homeDayView(_dateIso);
     final home = await _ledger.homeBalance();
     final savings = await _ledger.savingsBalance();
     final income = await _ledger.homeIncomeFor(_dateIso);
-    final expenses = await _ledger.homeExpensesFor(_dateIso);
+    final expenses = await _ledger.homeExpensesAllFor(_dateIso);
     final purchases = await _ledger.homePurchasesFor(_dateIso);
+    final goods = await _ledger.homeGoodsFor(_dateIso);
     final moves = await _ledger.savingsMovesFor(_dateIso);
     if (!mounted) return;
     setState(() {
@@ -53,418 +72,669 @@ class HomeBoxScreenState extends State<HomeBoxScreen> {
       _homeBalance = home;
       _savingsBalance = savings;
       _income = income;
-      _expenses = expenses;
+      _expensesAll = expenses;
       _purchases = purchases;
+      _goodsAll = goods;
       _savingsMoves = moves;
       _loading = false;
     });
   }
 
-  Future<void> _openAmountDialog({
-    required String title,
-    required IconData icon,
-    required bool gold,
-    required String confirmLabel,
-    required Future<void> Function(double amount, String? note) action,
-    required String successMessage,
-  }) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AmountDialog(
-        title: title,
-        icon: icon,
-        gold: gold,
-        confirmLabel: confirmLabel,
-        onSubmit: action,
+  Future<void> _openTransferShortcut() async {
+    final ok = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => ShopHomeTransferScreen(
+          service: widget.service,
+          initialDate: _date,
+        ),
       ),
     );
     if (ok == true && mounted) {
       await _load();
-      if (!mounted) return;
-      showSnack(context, successMessage);
+      _notifyChanged();
+    }
+  }
+
+  Future<void> _openIncomeSheet() async {
+    await showCategoryEntriesSheet(
+      context,
+      title: S.otherIncome,
+      icon: Icons.monetization_on_rounded,
+      accent: const Color(0xFFC29024),
+      loadEntries: () => _ledger.homeIncomeFor(_dateIso),
+      onAdd: (a, n) async {
+        await _ledger.addHomeOtherIncome(_dateIso, a, n);
+        await _load();
+        _notifyChanged();
+      },
+      onUpdate: (e, a, n) async {
+        await _ledger.updateHomeOtherIncome(e.id!, a, n);
+        await _load();
+        _notifyChanged();
+      },
+      onDelete: (e) async {
+        await _ledger.deleteHomeOtherIncome(e.id!);
+        await _load();
+        _notifyChanged();
+      },
+    );
+  }
+
+  Future<void> _openExpensesSheet() async {
+    await showCategoryEntriesSheet(
+      context,
+      title: S.homeExpenses,
+      icon: Icons.shopping_cart_checkout_rounded,
+      accent: kEmerald,
+      loadEntries: () => _ledger.homeExpensesAllFor(_dateIso),
+      onAdd: (a, n) async {
+        await _ledger.addHomeExpense(_dateIso, a, n);
+        await _load();
+        _notifyChanged();
+      },
+      onUpdate: (e, a, n) async {
+        if (e.source == 'bank') {
+          await _ledger.updateTransferEntry(e.id!, a, n);
+        } else {
+          await _ledger.updateHomeExpense(e.id!, a, n);
+        }
+        await _load();
+        _notifyChanged();
+      },
+      onDelete: (e) async {
+        if (e.source == 'bank') {
+          await _ledger.deleteTransferEntry(e.id!);
+        } else {
+          await _ledger.deleteHomeExpense(e.id!);
+        }
+        await _load();
+        _notifyChanged();
+      },
+    );
+  }
+
+  Future<void> _openPurchasesSheet() async {
+    await showCategoryEntriesSheet(
+      context,
+      title: S.homePurchases,
+      icon: Icons.shopping_cart_rounded,
+      accent: kEmerald,
+      loadEntries: () => _ledger.homePurchasesFor(_dateIso),
+      onAdd: (a, n) async {
+        await _ledger.addHomePurchase(_dateIso, a, n);
+        await _load();
+        _notifyChanged();
+      },
+      onUpdate: (e, a, n) async {
+        await _ledger.updateHomePurchase(e.id!, a, n);
+        await _load();
+        _notifyChanged();
+      },
+      onDelete: (e) async {
+        await _ledger.deleteHomePurchase(e.id!);
+        await _load();
+        _notifyChanged();
+      },
+    );
+  }
+
+  Future<void> _openGoodsSheet() async {
+    await showCategoryEntriesSheet(
+      context,
+      title: S.homeGoodsCard,
+      icon: Icons.inventory_2_rounded,
+      accent: const Color(0xFFC29024),
+      loadEntries: () => _ledger.homeGoodsFor(_dateIso),
+      onAdd: (a, n) async {
+        await _ledger.addHomeGoods(_dateIso, a, n);
+        await _load();
+        _notifyChanged();
+      },
+      onUpdate: (e, a, n) async {
+        if (e.source == 'bank') {
+          await _ledger.updateTransferEntry(e.id!, a, n);
+        } else {
+          await _ledger.updateHomeGoods(e.id!, a, n);
+        }
+        await _load();
+        _notifyChanged();
+      },
+      onDelete: (e) async {
+        if (e.source == 'bank') {
+          await _ledger.deleteTransferEntry(e.id!);
+        } else {
+          await _ledger.deleteHomeGoods(e.id!);
+        }
+        await _load();
+        _notifyChanged();
+      },
+    );
+  }
+
+  Future<void> _openSavingsAction({required bool isDeposit}) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AmountDialog(
+        title: isDeposit ? S.savingsDeposit : S.savingsWithdraw,
+        icon: Icons.savings_rounded,
+        gold: !isDeposit,
+        confirmLabel: isDeposit ? S.savingsDeposit : S.savingsWithdraw,
+        onSubmit: (a, n) => isDeposit
+            ? _ledger.savingsDeposit(date: _dateIso, amount: a, note: n)
+            : _ledger.savingsWithdraw(date: _dateIso, amount: a, note: n),
+      ),
+    );
+    if (ok == true && mounted) {
+      await _load();
+      _notifyChanged();
+      if (mounted) await showHesabatiSuccessDialog(context);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    return SectionScaffold(
-      title: S.homeTitle,
-      onHomePressed: widget.onDashboard,
-      trailing: const LanguageToggle(compact: true, light: true),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator(color: kEmerald))
-          : RefreshIndicator(
-              color: kEmerald,
-              onRefresh: _load,
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
-                children: [
-                  // رصيد الصندوق الرئيسي
-                  Container(
-                    padding: const EdgeInsets.all(18),
-                    decoration: BoxDecoration(
-                      gradient: kBrandGradient,
-                      borderRadius: BorderRadius.circular(22),
-                      boxShadow: const [BoxShadow(color: Color(0x66033629), blurRadius: 26, offset: Offset(0, 12))],
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  const Icon(Icons.home_rounded, color: kGold, size: 20),
-                                  const SizedBox(width: 8),
-                                  Text(S.homeBalance, style: const TextStyle(color: kIvory, fontSize: 13, fontWeight: FontWeight.w600)),
-                                ],
-                              ),
-                              const SizedBox(height: 10),
-                              Text(
-                                fmtMoney(_homeBalance),
-                                textDirection: TextDirection.ltr,
-                                style: const TextStyle(color: kWhite, fontSize: 30, fontWeight: FontWeight.w800),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                '${S.prevBalance}: ${fmtMoney(_view?.prevBalance ?? 0)}',
-                                style: TextStyle(color: kIvory.withValues(alpha: 0.75), fontSize: 11.5),
-                              ),
-                            ],
-                          ),
-                        ),
-                        Container(
-                          width: 74,
-                          height: 74,
-                          decoration: BoxDecoration(
-                            color: kWhite.withValues(alpha: 0.08),
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: const Icon(Icons.savings_rounded, size: 40, color: kGold),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  DaySelector(
-                    date: _date,
-                    onChange: (d) => setState(() {
-                      _date = d;
-                      _loading = true;
-                      _load();
-                    }),
-                  ),
-                  const SizedBox(height: 12),
+    final night = nightOf(context);
+    final view = _view;
 
-                  // القادم من المحل + مداخيل أخرى
-                  PremiumCard(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
+    return Scaffold(
+      backgroundColor: night ? kNightBg : kIvory,
+      body: Column(
+        children: [
+          UnifiedPageHeader(
+            title: S.navHome,
+            subtitle: S.homeHeaderSubtitle,
+            icon: Icons.home_rounded,
+            onLeading: widget.onDashboard,
+            leadingIcon: Icons.grid_view_rounded,
+            leadingTooltip: S.dashboardTitle,
+            onSettings: widget.onOpenSettings,
+            date: _date,
+            onDateChanged: (d) {
+              setState(() {
+                _date = d;
+                _loading = true;
+              });
+              _load();
+            },
+          ),
+          Expanded(
+            child: _loading
+                ? const Center(child: CircularProgressIndicator(color: kEmerald))
+                : RefreshIndicator(
+                    color: kEmerald,
+                    onRefresh: _load,
+                    child: ListView(
+                      padding: const EdgeInsets.fromLTRB(14, 14, 14, 26),
                       children: [
-                        _infoRow(Icons.storefront_rounded, S.fromShop, _view?.fromShop ?? 0, kGold),
-                        const SizedBox(height: 10),
-                        const Divider(),
-                        const SizedBox(height: 6),
-                        Row(
-                          children: [
-                            const Icon(Icons.add_circle_rounded, size: 18, color: kGood),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text('${S.otherIncome} — ${fmtMoney(_view?.otherIncome ?? 0)}',
-                                  style: const TextStyle(fontWeight: FontWeight.w700, color: kEmeraldDark, fontSize: 13.5)),
-                            ),
-                          ],
+                        // 1) البطاقة البارزة لرصيد صندوق البيت
+                        HeroBalanceCard(
+                          label: S.homeBalance,
+                          amount: _homeBalance,
+                          icon: Icons.home_rounded,
+                          subtitle: '${S.prevBalance}: ${fmtMoney(view?.prevBalance ?? 0)}',
                         ),
-                        const SizedBox(height: 8),
-                        EntryAdder(
-                          label: S.amountShort,
-                          addLabel: S.add,
-                          icon: Icons.add_rounded,
-                          onAdd: (a, n) async {
-                            await _ledger.addHomeOtherIncome(_dateIso, a, n);
-                            await _load();
-                          },
-                        ),
-                        if (_income.isNotEmpty) ...[
-                          const SizedBox(height: 4),
-                          ..._income.map((e) => _entryRow(e, kGood)),
-                        ],
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-
-                  // المصروفات ومشتريات البيت
-                  PremiumCard(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Row(
-                          children: [
-                            const Icon(Icons.receipt_long_rounded, size: 18, color: kBad),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text('${S.homeExpenses} — ${fmtMoney(_view?.expenses ?? 0)}',
-                                  style: const TextStyle(fontWeight: FontWeight.w700, color: kEmeraldDark, fontSize: 13.5)),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        EntryAdder(
-                          label: S.amountShort,
-                          addLabel: S.add,
-                          icon: Icons.add_rounded,
-                          onAdd: (a, n) async {
-                            await _ledger.addHomeExpense(_dateIso, a, n);
-                            await _load();
-                          },
-                        ),
-                        if (_expenses.isNotEmpty) ...[
-                          const SizedBox(height: 4),
-                          ..._expenses.map((e) => _entryRow(e, kBad)),
-                        ],
                         const SizedBox(height: 12),
-                        const Divider(),
-                        const SizedBox(height: 6),
-                        Row(
-                          children: [
-                            const Icon(Icons.shopping_cart_rounded, size: 18, color: kBad),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text('${S.homePurchases} — ${fmtMoney(_view?.purchases ?? 0)}',
-                                  style: const TextStyle(fontWeight: FontWeight.w700, color: kEmeraldDark, fontSize: 13.5)),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        EntryAdder(
-                          label: S.amountShort,
-                          addLabel: S.add,
-                          icon: Icons.add_rounded,
-                          onAdd: (a, n) async {
-                            await _ledger.addHomePurchase(_dateIso, a, n);
-                            await _load();
-                          },
-                        ),
-                        if (_purchases.isNotEmpty) ...[
-                          const SizedBox(height: 4),
-                          ..._purchases.map((e) => _entryRow(e, kBad)),
-                        ],
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 12),
 
-                  // الإيداع/السحب مع البنك
-                  Row(
-                    children: [
-                      Expanded(
-                        child: FilledButton.icon(
-                          style: FilledButton.styleFrom(
-                            backgroundColor: kEmerald,
-                            foregroundColor: kWhite,
-                            minimumSize: const Size.fromHeight(54),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                          ),
-                          onPressed: () => _openAmountDialog(
-                            title: S.depositToBank,
-                            icon: Icons.account_balance_rounded,
-                            gold: false,
-                            confirmLabel: S.depositToBank,
-                            action: (a, n) => _ledger.bankDeposit(date: _dateIso, amount: a, note: n),
-                            successMessage: S.depositOk,
-                          ),
-                          icon: const Icon(Icons.arrow_upward_rounded),
-                          label: Text(S.depositToBank, overflow: TextOverflow.ellipsis),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: FilledButton.icon(
-                          style: FilledButton.styleFrom(
-                            backgroundColor: kGold,
-                            foregroundColor: kEmeraldDark,
-                            minimumSize: const Size.fromHeight(54),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                          ),
-                          onPressed: () => _openAmountDialog(
-                            title: S.withdrawFromBank,
-                            icon: Icons.account_balance_outlined,
-                            gold: true,
-                            confirmLabel: S.withdrawFromBank,
-                            action: (a, n) => _ledger.bankWithdrawal(date: _dateIso, amount: a, note: n),
-                            successMessage: S.withdrawOk,
-                          ),
-                          icon: const Icon(Icons.arrow_downward_rounded),
-                          label: Text(S.withdrawFromBank, overflow: TextOverflow.ellipsis),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-
-                  // المدخرات — بارزة بحدود ذهبية
-                  Container(
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFFFFBEC),
-                      borderRadius: BorderRadius.circular(22),
-                      border: Border.all(color: kGold, width: 2),
-                      boxShadow: const [BoxShadow(color: Color(0x33D6A638), blurRadius: 18, offset: Offset(0, 8))],
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Row(
-                          children: [
-                            Container(
-                              width: 46,
-                              height: 46,
-                              decoration: BoxDecoration(
-                                color: kGold.withValues(alpha: 0.35),
-                                borderRadius: BorderRadius.circular(14),
-                              ),
-                              child: const Icon(Icons.savings_rounded, color: Color(0xFF8A6D1B), size: 26),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Text(S.savingsTitle, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17, color: kEmeraldDark)),
-                            ),
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.end,
+                        // 2) الشبكة الموحدة: مداخيل أخرى | تحويل من المحل | مشتريات البيت | مصروفات البيت
+                        LayoutBuilder(
+                          builder: (context, constraints) {
+                            final cardWidth = (constraints.maxWidth - 10) / 2;
+                            return Wrap(
+                              spacing: 10,
+                              runSpacing: 10,
                               children: [
-                                Text(S.savingsBalance, style: const TextStyle(fontSize: 11, color: kMuted)),
-                                Text(
-                                  fmtMoney(_savingsBalance),
-                                  textDirection: TextDirection.ltr,
-                                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 22, color: Color(0xFF8A6D1B)),
+                                SizedBox(
+                                  width: cardWidth,
+                                  child: UnifiedMetricCard(
+                                    title: S.otherIncome,
+                                    amount: view?.otherIncome ?? 0,
+                                    icon: Icons.monetization_on_rounded,
+                                    iconColor: const Color(0xFFC29024),
+                                    onTap: _openIncomeSheet,
+                                  ),
+                                ),
+                                SizedBox(
+                                  width: cardWidth,
+                                  child: UnifiedMetricCard(
+                                    title: S.transferFromShopCard,
+                                    amount: view?.fromShop ?? 0,
+                                    icon: Icons.swap_horiz_rounded,
+                                    iconColor: kEmerald,
+                                    onTap: _openTransferShortcut,
+                                  ),
+                                ),
+                                SizedBox(
+                                  width: cardWidth,
+                                  child: UnifiedMetricCard(
+                                    title: S.homePurchases,
+                                    amount: view?.purchases ?? 0,
+                                    icon: Icons.shopping_cart_rounded,
+                                    iconColor: kEmerald,
+                                    onTap: _openPurchasesSheet,
+                                  ),
+                                ),
+                                SizedBox(
+                                  width: cardWidth,
+                                  child: UnifiedMetricCard(
+                                    title: S.homeExpenses,
+                                    amount: view?.totalExpenses ?? 0,
+                                    icon: Icons.shopping_bag_rounded,
+                                    iconColor: kEmerald,
+                                    badge: (view?.bankExpenses ?? 0) > 0
+                                        ? '${S.fromBankBadge}: ${fmtMoney(view!.bankExpenses)}'
+                                        : null,
+                                    onTap: _openExpensesSheet,
+                                  ),
                                 ),
                               ],
-                            ),
-                          ],
+                            );
+                          },
                         ),
                         const SizedBox(height: 10),
-                        Text(S.savingsNote, style: const TextStyle(fontSize: 10.5, color: kMuted)),
-                        const SizedBox(height: 10),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: FilledButton.icon(
-                                style: FilledButton.styleFrom(
-                                  backgroundColor: kEmerald,
-                                  minimumSize: const Size.fromHeight(52),
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                                ),
-                                onPressed: () => _openAmountDialog(
-                                  title: S.savingsDeposit,
-                                  icon: Icons.savings_rounded,
-                                  gold: false,
-                                  confirmLabel: S.savingsDeposit,
-                                  action: (a, n) => _ledger.savingsDeposit(date: _dateIso, amount: a, note: n),
-                                  successMessage: S.depositOk,
-                                ),
-                                icon: const Icon(Icons.add_rounded),
-                                label: Text(S.savingsDeposit, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: FilledButton.icon(
-                                style: FilledButton.styleFrom(
-                                  backgroundColor: kGold,
-                                  foregroundColor: kEmeraldDark,
-                                  minimumSize: const Size.fromHeight(52),
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                                ),
-                                onPressed: () => _openAmountDialog(
-                                  title: S.savingsWithdraw,
-                                  icon: Icons.savings_outlined,
-                                  gold: true,
-                                  confirmLabel: S.savingsWithdraw,
-                                  action: (a, n) => _ledger.savingsWithdraw(date: _dateIso, amount: a, note: n),
-                                  successMessage: S.withdrawOk,
-                                ),
-                                icon: const Icon(Icons.remove_rounded),
-                                label: Text(S.savingsWithdraw, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
-                              ),
-                            ),
-                          ],
-                        ),
-                        if (_savingsMoves.isNotEmpty) ...[
-                          const SizedBox(height: 8),
-                          const Divider(),
-                          ..._savingsMoves.map((e) => _entryRow(e, const Color(0xFF8A6D1B))),
-                        ],
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 12),
 
-                  // المتبقي لليوم
-                  Container(
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      gradient: kBrandGradient,
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    child: Row(
-                      children: [
-                        const Icon(Icons.account_balance_wallet_rounded, color: kGold, size: 22),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(S.remainingToday, style: const TextStyle(color: kIvory, fontWeight: FontWeight.w700, fontSize: 13.5)),
+                        // 3) بطاقة السلع (من الصندوق أو المرتبطة بسحب البنك تلقائياً)
+                        UnifiedMetricCard(
+                          title: S.homeGoodsCard,
+                          amount: view?.goods ?? 0,
+                          icon: Icons.inventory_2_rounded,
+                          iconColor: const Color(0xFFC29024),
+                          badge: (view?.bankGoods ?? 0) > 0
+                              ? '${S.fromBankBadge}: ${fmtMoney(view!.bankGoods)}'
+                              : null,
+                          onTap: _openGoodsSheet,
                         ),
-                        Text(
-                          fmtMoney(_view?.remaining ?? 0),
-                          textDirection: TextDirection.ltr,
-                          style: const TextStyle(color: kGold, fontWeight: FontWeight.w800, fontSize: 20),
-                        ),
+                        const SizedBox(height: 12),
+
+                        // 4) بطاقة المدخرات المستقلة (لا تدخل في البنك)
+                        _buildSavingsBanner(context),
+                        const SizedBox(height: 14),
+
+                        // 5) سجل عمليات البيت لليوم مع الإضافة والتعديل
+                        _buildHomeOperationsLog(context),
                       ],
                     ),
                   ),
-                ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSavingsBanner(BuildContext context) {
+    final night = nightOf(context);
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        gradient: night
+            ? LinearGradient(
+                begin: Alignment.topRight,
+                end: Alignment.bottomLeft,
+                colors: [kNightGoldSoft, kNightSurface],
+              )
+            : const LinearGradient(
+                begin: Alignment.topRight,
+                end: Alignment.bottomLeft,
+                colors: [Color(0xFFF6E4B7), Color(0xFFEFD698)],
               ),
-            ),
-    );
-  }
-
-  Widget _infoRow(IconData icon, String label, double value, Color accent) {
-    return Row(
-      children: [
-        Container(
-          width: 38,
-          height: 38,
-          decoration: BoxDecoration(color: accent.withValues(alpha: 0.18), borderRadius: BorderRadius.circular(12)),
-          child: Icon(icon, color: accent == kGold ? const Color(0xFF8A6D1B) : accent),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: kGold.withValues(alpha: 0.45),
         ),
-        const SizedBox(width: 10),
-        Expanded(child: Text(label, style: const TextStyle(fontWeight: FontWeight.w700, color: kEmeraldDark, fontSize: 13))),
-        Text(fmtMoney(value), textDirection: TextDirection.ltr, style: TextStyle(fontWeight: FontWeight.w800, color: kEmeraldDark, fontSize: 15)),
-      ],
+        boxShadow: const [
+          BoxShadow(color: Color(0x14033629), blurRadius: 14, offset: Offset(0, 6)),
+        ],
+      ),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 56,
+                height: 56,
+                decoration: BoxDecoration(
+                  color: kEmerald.withValues(alpha: night ? 0.28 : 0.14),
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Icon(
+                  Icons.savings_rounded,
+                  size: 34,
+                  color: night ? kNightEmerald : kEmerald,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Text(
+                      '${S.homeSavingsBannerTitle} • ${S.savingsTitle}',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 13.5,
+                        color: night ? kNightText : kEmeraldDark,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        fmtMoney(_savingsBalance),
+                        textDirection: TextDirection.ltr,
+                        style: TextStyle(
+                          fontWeight: FontWeight.w900,
+                          fontSize: 23,
+                          color: night ? kNightGold : kEmeraldDark,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      S.savingsNoBankHint,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: night ? kNightMuted : const Color(0xFF5A4C24),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: () => _openSavingsAction(isDeposit: true),
+                  icon: const Icon(Icons.add_circle_outline_rounded, size: 18),
+                  label: Text(S.savingsDeposit, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: kEmerald,
+                    foregroundColor: kWhite,
+                    minimumSize: const Size.fromHeight(44),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () => _openSavingsAction(isDeposit: false),
+                  icon: const Icon(Icons.remove_circle_outline_rounded, size: 18),
+                  label: Text(S.savingsWithdraw, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: night ? kNightText : kEmeraldDark,
+                    side: BorderSide(color: night ? kNightBorder : kEmeraldDark.withValues(alpha: 0.45)),
+                    minimumSize: const Size.fromHeight(44),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 
-  Widget _entryRow(dynamic e, Color color) {
+  Widget _buildHomeOperationsLog(BuildContext context) {
+    final night = nightOf(context);
+    final fromShop = _view?.fromShop ?? 0;
+    final hasAny = fromShop != 0 ||
+        _income.isNotEmpty ||
+        _expensesAll.isNotEmpty ||
+        _purchases.isNotEmpty ||
+        _goodsAll.isNotEmpty ||
+        _savingsMoves.isNotEmpty;
+
+    return PremiumCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SectionHeader(
+            icon: Icons.history_edu_rounded,
+            title: S.homeOpsLogTitle,
+            trailing: IconButton(
+              tooltip: S.transferShopHomeTitle,
+              onPressed: _openTransferShortcut,
+              icon: Icon(Icons.swap_horiz_rounded, color: night ? kNightEmerald : kEmerald),
+            ),
+          ),
+          const SizedBox(height: 8),
+          if (!hasAny)
+            EmptyState(icon: Icons.receipt_long_outlined, message: S.noHomeOpsToday)
+          else ...[
+            if (fromShop != 0)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 5),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 38,
+                      height: 38,
+                      decoration: BoxDecoration(
+                        color: kGood.withValues(alpha: 0.13),
+                        borderRadius: BorderRadius.circular(11),
+                      ),
+                      child: Icon(Icons.storefront_rounded, size: 19, color: darkSafeGood(context)),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        S.transferFromShopCard,
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13,
+                          color: night ? kNightText : kEmeraldDark,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      '+ ${fmtMoney(fromShop)}',
+                      textDirection: TextDirection.ltr,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 13.5,
+                        color: darkSafeGood(context),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            for (final inc in _income)
+              _logEntryTile(
+                context,
+                entry: inc,
+                category: S.otherIncome,
+                icon: Icons.add_circle_rounded,
+                tint: darkSafeGood(context),
+                positive: true,
+                onUpdate: (a, n) async {
+                  await _ledger.updateHomeOtherIncome(inc.id!, a, n);
+                  await _load();
+                  _notifyChanged();
+                },
+                onDelete: () async {
+                  await _ledger.deleteHomeOtherIncome(inc.id!);
+                  await _load();
+                  _notifyChanged();
+                },
+              ),
+            for (final exp in _expensesAll)
+              _logEntryTile(
+                context,
+                entry: exp,
+                category: S.homeExpenses,
+                icon: Icons.shopping_bag_rounded,
+                tint: darkSafeBad(context),
+                positive: false,
+                onUpdate: (a, n) async {
+                  if (exp.source == 'bank') {
+                    await _ledger.updateTransferEntry(exp.id!, a, n);
+                  } else {
+                    await _ledger.updateHomeExpense(exp.id!, a, n);
+                  }
+                  await _load();
+                  _notifyChanged();
+                },
+                onDelete: () async {
+                  if (exp.source == 'bank') {
+                    await _ledger.deleteTransferEntry(exp.id!);
+                  } else {
+                    await _ledger.deleteHomeExpense(exp.id!);
+                  }
+                  await _load();
+                  _notifyChanged();
+                },
+              ),
+            for (final pur in _purchases)
+              _logEntryTile(
+                context,
+                entry: pur,
+                category: S.homePurchases,
+                icon: Icons.shopping_cart_rounded,
+                tint: darkSafeBad(context),
+                positive: false,
+                onUpdate: (a, n) async {
+                  await _ledger.updateHomePurchase(pur.id!, a, n);
+                  await _load();
+                  _notifyChanged();
+                },
+                onDelete: () async {
+                  await _ledger.deleteHomePurchase(pur.id!);
+                  await _load();
+                  _notifyChanged();
+                },
+              ),
+            for (final g in _goodsAll)
+              _logEntryTile(
+                context,
+                entry: g,
+                category: S.homeGoodsCard,
+                icon: Icons.inventory_2_rounded,
+                tint: const Color(0xFFC29024),
+                positive: false,
+                onUpdate: (a, n) async {
+                  if (g.source == 'bank') {
+                    await _ledger.updateTransferEntry(g.id!, a, n);
+                  } else {
+                    await _ledger.updateHomeGoods(g.id!, a, n);
+                  }
+                  await _load();
+                  _notifyChanged();
+                },
+                onDelete: () async {
+                  if (g.source == 'bank') {
+                    await _ledger.deleteTransferEntry(g.id!);
+                  } else {
+                    await _ledger.deleteHomeGoods(g.id!);
+                  }
+                  await _load();
+                  _notifyChanged();
+                },
+              ),
+            for (final mv in _savingsMoves)
+              _logEntryTile(
+                context,
+                entry: mv,
+                category: mv.source == 'savings_to_home' ? S.savingsWithdraw : S.savingsDeposit,
+                icon: Icons.savings_rounded,
+                tint: const Color(0xFF8A6D1B),
+                positive: mv.source == 'savings_to_home',
+                onUpdate: (a, n) async {
+                  await _ledger.updateTransferEntry(mv.id!, a, n);
+                  await _load();
+                  _notifyChanged();
+                },
+                onDelete: () async {
+                  await _ledger.deleteTransferEntry(mv.id!);
+                  await _load();
+                  _notifyChanged();
+                },
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _logEntryTile(
+    BuildContext context, {
+    required LedgerEntry entry,
+    required String category,
+    required IconData icon,
+    required Color tint,
+    required bool positive,
+    required Future<void> Function(double amount, String? note) onUpdate,
+    required Future<void> Function() onDelete,
+  }) {
+    final night = nightOf(context);
+    final hasNote = entry.note != null && entry.note!.trim().isNotEmpty;
+    final fromBank = entry.source == 'bank';
+    final sign = positive ? '+ ' : '- ';
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 3),
+      padding: const EdgeInsets.symmetric(vertical: 5),
       child: Row(
         children: [
-          const Icon(Icons.remove_rounded, size: 16, color: kMuted),
-          const SizedBox(width: 6),
+          Container(
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(
+              color: tint.withValues(alpha: 0.13),
+              borderRadius: BorderRadius.circular(11),
+            ),
+            child: Icon(icon, size: 19, color: tint),
+          ),
+          const SizedBox(width: 10),
           Expanded(
-            child: Text(
-              (e.note?.isNotEmpty == true) ? e.note! : '—',
-              style: const TextStyle(fontSize: 12.5, color: kEmeraldDark),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  hasNote ? entry.note! : category,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13,
+                    color: night ? kNightText : kEmeraldDark,
+                  ),
+                ),
+                Text(
+                  fromBank ? '$category · ${S.fromBankBadge}' : category,
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: fromBank ? FontWeight.w700 : FontWeight.w500,
+                    color: fromBank ? kGold : (night ? kNightMuted : kMuted),
+                  ),
+                ),
+              ],
             ),
           ),
           Text(
-            fmtMoney(e.amount),
+            '$sign${fmtMoney(entry.amount)}',
             textDirection: TextDirection.ltr,
-            style: TextStyle(fontWeight: FontWeight.w700, color: color, fontSize: 12.5),
+            style: TextStyle(
+              fontWeight: FontWeight.w800,
+              fontSize: 13,
+              color: tint,
+            ),
           ),
+          if (entry.id != null)
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              tooltip: S.edit,
+              onPressed: () => showEditEntryDialog(
+                context,
+                title: S.editOperation,
+                entry: entry,
+                onUpdate: onUpdate,
+                onDelete: onDelete,
+              ),
+              icon: Icon(Icons.edit_rounded, size: 18, color: night ? kNightEmerald : kEmerald),
+            ),
         ],
       ),
     );
