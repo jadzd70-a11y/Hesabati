@@ -233,13 +233,104 @@ class S {
   static String get opShopProfit => _s('ربح يومي ← البيت', 'Bénéfice du jour → Maison');
   static String get opBankDeposit => _s('إيداع في البنك', 'Dépôt en banque');
   static String get opBankWithdrawal => _s('سحب من البنك', 'Retrait bancaire');
+  static String get opBankToGoods => _s('سحب بنكي ← سلع', 'Retrait banque → Marchandises');
+  static String get opBankToExpenses => _s('سحب بنكي ← مصروفات', 'Retrait banque → Dépenses');
   static String get opPendingSettle => _s('تسوية TPE ← البنك', 'Règlement TPE → Banque');
   static String get opHomeToSavings => _s('إيداع في المدخرات', 'Versement épargne');
   static String get opSavingsToHome => _s('سحب من المدخرات', 'Retrait épargne');
   static String get opHomeExpense => _s('مصروف بيت', 'Dépense maison');
   static String get opHomePurchase => _s('مشتريات بيت', 'Achat maison');
+  static String get opHomeGoods => _s('سلع البيت', 'Marchandises maison');
   static String get opHomeIncome => _s('دخل إضافي', 'Revenu annexe');
   static String get opShopExpense => _s('مصروف محل', 'Dépense boutique');
   static String get opShopGoods => _s('سلع محل', 'Marchandises boutique');
   static String get opPendingIn => _s('مبلغ منتظر (TPE)', 'Montant en attente (TPE)');
+
+  // --- الهوية الموحدة والصفحات المطوّرة ---
+  static String get edit => _s('تعديل', 'Modifier');
+  static String get delete => _s('حذف', 'Supprimer');
+  static String get editOperation => _s('تعديل العملية', 'Modifier l’opération');
+  static String get addOperation => _s('إضافة عملية', 'Ajouter une opération');
+  static String get deleteConfirm => _s('هل تريد حذف هذه العملية؟ سيتم تحديث الرصيد تلقائياً.', 'Supprimer cette opération ? Le solde sera mis à jour.');
+  static String get dateField => _s('التاريخ', 'Date');
+
+  // المحل (التصميم الموحد)
+  static String get shopHeaderSubtitle => _s('إدارة مالية بسيطة وفعالة', 'Gestion financière simple et efficace');
+  static String get cashTodayCard => _s('مجموع كاش اليوم', 'Caisse du jour');
+  static String get cashYesterdayCard => _s('مجموع كاش البارحة', 'Caisse d’hier');
+  static String get workerWeeklyCard => _s('أجرة العامل الأسبوعية', 'Salaire hebdo ouvrier');
+  static String get shopExpensesCard => _s('مصاريف المحل', 'Dépenses boutique');
+  static String get goodsPurchasesCard => _s('مشتريات السلع', 'Achats marchandises');
+  static String get netProfitCard => _s('الربح الصافي', 'Bénéfice net');
+  static String get shopOpsLogTitle => _s('سجل عمليات المحل لليوم', 'Journal du jour — Boutique');
+  static String get noShopOpsToday => _s('لا توجد عمليات مضافة لهذا اليوم بعد', 'Aucune opération enregistrée pour ce jour');
+  static String get tapToEditHint => _s('اضغط للتعديل أو الإضافة', 'Appuyez pour modifier ou ajouter');
+
+  // البيت والتحويل بين المحل والبيت
+  static String get homeHeaderSubtitle => _s('ميزانية البيت العائلية', 'Budget familial de la maison');
+  static String get transferFromShopCard => _s('تحويل من المحل', 'Virement boutique');
+  static String get transferShopHomeTitle => _s('التحويل بين المحل والبيت', 'Virement Boutique et Maison');
+  static String get transferSourceLabel => _s('المصدر', 'Source');
+  static String get transferDestLabel => _s('الوجهة', 'Destination');
+  static String get confirmOperation => _s('تأكيد العملية', 'Confirmer l’opération');
+  static String get homeSavingsBannerTitle => _s('مدخرات البيت', 'Épargne de la maison');
+  static String get savingsNoBankHint => _s('(لا تدخل في البنك)', '(Hors compte bancaire)');
+  static String get homeGoodsCard => _s('السلع', 'Marchandises');
+  static String get homeOpsLogTitle => _s('سجل عمليات البيت لليوم', 'Journal du jour — Maison');
+  static String get noHomeOpsToday => _s('لا توجد عمليات مسجلة في البيت لهذا اليوم', 'Aucune opération maison pour ce jour');
+  static String get fromBankBadge => _s('من البنك', 'Via banque');
+  static String get fromHomeBoxBadge => _s('من الصندوق', 'Via caisse');
+
+  // البنك
+  static String get bankHeaderSubtitle => _s('حسابك البنكي بأمان', 'Votre compte bancaire en sécurité');
+  static String get bankBalanceHero => _s('رصيد البنك', 'Solde bancaire');
+  static String get bankDepositBtn => _s('إيداع في البنك', 'Déposer en banque');
+  static String get bankWithdrawBtn => _s('سحب من البنك', 'Retirer de la banque');
+  static String get bankLatestOps => _s('آخر العمليات البنكية', 'Dernières opérations bancaires');
+  static String get noBankOpsYet => _s('لا توجد عمليات بنكية مسجلة بعد', 'Aucune opération bancaire enregistrée');
+  static String get chooseWithdrawDest => _s('اختر وجهة السحب (ربط تلقائي دون تكرار)', 'Choisissez la destination (liaison auto sans doublon)');
+  static String get destHomeBox => _s('صندوق البيت', 'Caisse maison');
+  static String get destGoods => _s('سلع', 'Marchandises');
+  static String get destExpenses => _s('مصروفات', 'Dépenses');
+  static String get bankOpInFromHome => _s('إيداع من البيت', 'Dépôt depuis la maison');
+  static String get bankOpOutToHome => _s('سحب إلى البيت', 'Retrait vers la maison');
+  static String get bankOpOutToGoods => _s('سحب — سلع', 'Retrait — marchandises');
+  static String get bankOpOutToExpenses => _s('سحب — مصروفات', 'Retrait — dépenses');
+
+  // الأرصدة الافتتاحية
+  static String get openingBalancesTitle => _s('الأرصدة الإفتتاحية', 'Soldes d’ouverture');
+  static String get openingBalancesNotice => _s('تُسجل هذه الأرصدة مرة واحدة\nويمكنك تعديلها لاحقاً', 'Ces soldes sont enregistrés une seule fois\net restent modifiables ultérieurement');
+  static String get openingShopLabel => _s('الرصيد الافتتاحي للمحل', 'Solde d’ouverture boutique');
+  static String get openingHomeLabel => _s('الرصيد الافتتاحي للبيت', 'Solde d’ouverture maison');
+  static String get openingBankLabel => _s('الرصيد الافتتاحي للبنك', 'Solde d’ouverture banque');
+  static String get openingSavingsLabel => _s('الرصيد الافتتاحي للمدخرات', 'Solde d’ouverture épargne');
+  static String get openingStartDateLabel => _s('تاريخ بداية الحسابات', 'Date de début des comptes');
+  static String get saveEditsBtn => _s('حفظ التعديلات', 'Enregistrer les modifications');
+
+  // التقارير
+  static String get shopSummaryHeader => _s('ملخص المحل', 'Résumé de la boutique');
+  static String get homeSummaryHeader => _s('ملخص البيت', 'Résumé de la maison');
+  static String get bankSummaryHeader => _s('ملخص البنك', 'Résumé de la banque');
+  static String get totalIncomesRow => _s('مجموع المداخيل', 'Total des revenus');
+  static String get totalExpensesRow => _s('مجموع المصاريف', 'Total des dépenses');
+  static String get currentBalancesHeader => _s('الأرصدة الحالية', 'Soldes actuels');
+  static String get shopBalanceNowLabel => _s('رصيد المحل', 'Solde boutique');
+  static String get homeBalanceNowLabel => _s('رصيد البيت', 'Solde maison');
+  static String get bankBalanceNowLabel => _s('رصيد البنك', 'Solde banque');
+  static String get dailyReportBtn => _s('تقرير يومي', 'Rapport quotidien');
+  static String get monthlyReportBtn => _s('تقرير شهري', 'Rapport mensuel');
+
+  // الإعدادات ورسالة النجاح
+  static String get appSettingsHeader => _s('إعدادات التطبيق', 'Paramètres de l’application');
+  static String get editPinItem => _s('تعديل PIN', 'Modifier le code PIN');
+  static String get otpSecurityItem => _s('استرجاع الحساب (WhatsApp OTP)', 'Récupération (WhatsApp OTP)');
+  static String get backupDataItem => _s('نسخ احتياطي للبيانات', 'Sauvegarder les données');
+  static String get restoreDataItem => _s('استعادة البيانات', 'Restaurer les données');
+  static String get langThemeItem => _s('اللغة والمظهر', 'Langue et apparence');
+  static String get aboutAppItem => _s('حول التطبيق', 'À propos de l’application');
+  static String get helpSupportItem => _s('مساعدة ودعم', 'Aide et support');
+  static String get successModalTitle => _s('تمت العملية بنجاح!', 'Opération réussie !');
+  static String get successModalSubtitle => _s('تم تحديث الحسابات تلقائياً', 'Les comptes ont été mis à jour automatiquement');
+  static String get okAgreeBtn => _s('موافق', 'D’accord');
+  static String get brandEasySubtitle => _s('إدارة مالية أسهل', 'Gestion financière simplifiée');
 }
