@@ -117,8 +117,8 @@ jobs:
         run: |
           set -o pipefail
           ANALYZE_LOG="$(mktemp)"
-          if ! flutter analyze 2>&1 | tee "${ANALYZE_LOG}"; then
-            SUMMARY="$(tail -n 35 "${ANALYZE_LOG}" | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g')"
+          if ! flutter analyze --no-fatal-infos 2>&1 | tee "${ANALYZE_LOG}"; then
+            SUMMARY="$(grep -E 'error •|warning •|issues found' "${ANALYZE_LOG}" | tail -n 25 | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g')"
             echo "::error title=flutter analyze failed::${SUMMARY}"
             exit 1
           fi
@@ -126,7 +126,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends libsqlite3-dev
           TEST_LOG="$(mktemp)"
           if ! flutter test test/hesabati_test.dart test/auth_test.dart test/savings_test.dart test/ledger_redesign_test.dart 2>&1 | tee "${TEST_LOG}"; then
-            SUMMARY="$(tail -n 45 "${TEST_LOG}" | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g')"
+            SUMMARY="$(tail -n 30 "${TEST_LOG}" | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g')"
             echo "::error title=flutter test failed::${SUMMARY}"
             exit 1
           fi

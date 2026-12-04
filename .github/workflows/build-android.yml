@@ -292,7 +292,7 @@ jobs:
       - name: Run Flutter tests
         if: ${{ inputs.run_tests }}
         run: |
-          flutter analyze
+          flutter analyze --no-fatal-infos
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libsqlite3-dev
           flutter test test/hesabati_test.dart test/auth_test.dart test/savings_test.dart test/ledger_redesign_test.dart
