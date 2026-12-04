@@ -1,0 +1,358 @@
+name: Build Hesabati Signed Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_tests:
+        description: 'Run Flutter automated tests before building APK'
+        required: false
+        default: true
+        type: boolean
+      expected_cert_sha256:
+        description: 'Optional: Expected SHA-256 fingerprint of old APK signing certificate (hex or colon-separated) to enforce upgrade compatibility'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-android-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-apk:
+    name: Build Signed APK (android-arm64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Fail-fast check for required signing secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set +x
+          missing=()
+          [ -z "${KEYSTORE_BASE64}" ] && missing+=("KEYSTORE_BASE64")
+          [ -z "${KEYSTORE_PASSWORD}" ] && missing+=("KEYSTORE_PASSWORD")
+          [ -z "${KEY_ALIAS}" ] && missing+=("KEY_ALIAS")
+          [ -z "${KEY_PASSWORD}" ] && missing+=("KEY_PASSWORD")
+
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::Release signing aborted: missing required GitHub Secret(s): ${missing[*]}"
+            echo "Signed release builds require KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, and KEY_PASSWORD."
+            exit 1
+          fi
+          echo "All 4 required signing secret names are present."
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Decode keystore, verify credentials & certificate, and create key.properties
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          INPUT_EXPECTED_SHA256: ${{ inputs.expected_cert_sha256 }}
+          SECRET_EXPECTED_SHA256: ${{ secrets.EXPECTED_CERT_SHA256 }}
+        run: |
+          set +x
+          set -euo pipefail
+
+          python3 - <<'PY'
+          import base64
+          import binascii
+          import os
+          import sys
+
+          b64_raw = "".join(os.environ["KEYSTORE_BASE64"].split())
+          try:
+              ks_bytes = base64.b64decode(b64_raw, validate=True)
+          except binascii.Error:
+              # Fallback if padding was omitted when copying Base64
+              pad = (-len(b64_raw)) % 4
+              try:
+                  ks_bytes = base64.b64decode(b64_raw + ("=" * pad), validate=False)
+              except Exception:
+                  print("::error::KEYSTORE_BASE64 is not valid Base64 data.", file=sys.stderr)
+                  sys.exit(1)
+
+          if len(ks_bytes) < 32:
+              print("::error::Decoded keystore is unexpectedly small or empty.", file=sys.stderr)
+              sys.exit(1)
+
+          ks_path = os.path.join("android", "hesabati-release.jks")
+          fd = os.open(ks_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+          with os.fdopen(fd, "wb") as f:
+              f.write(ks_bytes)
+
+          def escape_prop(val: str) -> str:
+              out = []
+              for idx, ch in enumerate(val):
+                  if ch == "\\":
+                      out.append("\\\\")
+                  elif ch == "\n":
+                      out.append("\\n")
+                  elif ch == "\r":
+                      out.append("\\r")
+                  elif ch == "\t":
+                      out.append("\\t")
+                  elif ch in ("=", ":", "#", "!") or (idx == 0 and ch == " "):
+                      out.append("\\" + ch)
+                  else:
+                      out.append(ch)
+              return "".join(out)
+
+          props_content = "\n".join([
+              f"storePassword={escape_prop(os.environ['KEYSTORE_PASSWORD'])}",
+              f"keyPassword={escape_prop(os.environ['KEY_PASSWORD'])}",
+              f"keyAlias={escape_prop(os.environ['KEY_ALIAS'])}",
+              "storeFile=hesabati-release.jks",
+              "",
+          ])
+
+          props_path = os.path.join("android", "key.properties")
+          fd_props = os.open(props_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+          with os.fdopen(fd_props, "w", encoding="utf-8") as f:
+              f.write(props_content)
+          PY
+
+          cat <<'JAVA' > /tmp/VerifyKeystore.java
+          import java.io.File;
+          import java.io.FileWriter;
+          import java.security.Key;
+          import java.security.KeyStore;
+          import java.security.MessageDigest;
+          import java.security.PrivateKey;
+          import java.security.cert.Certificate;
+          import java.security.cert.X509Certificate;
+          import java.util.HexFormat;
+          import java.util.Locale;
+
+          public class VerifyKeystore {
+              public static void main(String[] args) {
+                  try {
+                      File ksFile = new File("android/hesabati-release.jks");
+                      char[] storePass = System.getenv("KEYSTORE_PASSWORD").toCharArray();
+                      String alias = System.getenv("KEY_ALIAS");
+                      char[] keyPass = System.getenv("KEY_PASSWORD").toCharArray();
+
+                      KeyStore ks = KeyStore.getInstance(ksFile, storePass);
+                      if (!ks.containsAlias(alias)) {
+                          System.err.println("::error::Specified KEY_ALIAS was not found in the keystore.");
+                          System.exit(1);
+                      }
+                      if (!ks.isKeyEntry(alias)) {
+                          System.err.println("::error::Specified KEY_ALIAS is not a private key entry.");
+                          System.exit(1);
+                      }
+
+                      Key key = ks.getKey(alias, keyPass);
+                      if (!(key instanceof PrivateKey)) {
+                          System.err.println("::error::Failed to unlock PrivateKey with KEY_PASSWORD.");
+                          System.exit(1);
+                      }
+
+                      Certificate cert = ks.getCertificate(alias);
+                      if (!(cert instanceof X509Certificate x509)) {
+                          System.err.println("::error::Keystore entry does not contain an X.509 certificate.");
+                          System.exit(1);
+                      }
+
+                      String subject = x509.getSubjectX500Principal().getName();
+                      if (subject.toUpperCase(Locale.ROOT).contains("CN=ANDROID DEBUG")) {
+                          System.err.println("::error::Debug signing certificate detected (CN=Android Debug). Release build forbidden.");
+                          System.exit(1);
+                      }
+
+                      byte[] sha256Bytes = MessageDigest.getInstance("SHA-256").digest(x509.getEncoded());
+                      String sha256Hex = HexFormat.of().withUpperCase().formatHex(sha256Bytes);
+                      String sha256Colon = HexFormat.ofDelimiter(":").withUpperCase().formatHex(sha256Bytes);
+
+                      String expected = System.getenv("INPUT_EXPECTED_SHA256");
+                      if (expected == null || expected.isBlank()) {
+                          expected = System.getenv("SECRET_EXPECTED_SHA256");
+                      }
+                      if (expected != null && !expected.isBlank()) {
+                          String cleanExpected = expected.replaceAll("[^0-9A-Fa-f]", "").toUpperCase(Locale.ROOT);
+                          if (!cleanExpected.equals(sha256Hex)) {
+                              System.err.println("::error::Keystore certificate SHA-256 (" + sha256Colon + ") does NOT match expected old APK certificate SHA-256!");
+                              System.exit(1);
+                          }
+                          System.out.println("Verified keystore SHA-256 matches expected old APK certificate.");
+                      }
+
+                      System.out.println("Keystore validated successfully.");
+                      System.out.println("Signing Certificate Subject: " + subject);
+                      System.out.println("Signing Certificate SHA-256: " + sha256Colon);
+
+                      String githubEnv = System.getenv("GITHUB_ENV");
+                      if (githubEnv != null) {
+                          try (FileWriter fw = new FileWriter(githubEnv, true)) {
+                              fw.write("KEYSTORE_CERT_SHA256_HEX=" + sha256Hex + "\n");
+                              fw.write("KEYSTORE_CERT_SHA256_COLON=" + sha256Colon + "\n");
+                          }
+                      }
+                  } catch (Exception e) {
+                      System.err.println("::error::Keystore validation failed (" + e.getClass().getSimpleName() + "). Check KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, and KEY_PASSWORD.");
+                      System.exit(1);
+                  }
+              }
+          }
+          JAVA
+
+          java /tmp/VerifyKeystore.java
+          rm -f /tmp/VerifyKeystore.java
+
+      - name: Set up Android SDK (API 36 & Build Tools 36.0.0)
+        uses: android-actions/setup-android@v4
+        with:
+          accept-android-sdk-licenses: 'true'
+          log-accepted-android-sdk-licenses: 'false'
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+
+      - name: Set up Flutter 3.50.1
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          flutter-version: '3.50.1'
+          cache: true
+          pub-cache: true
+
+      - name: Configure Gradle memory & verify Gradle Wrapper (9.5.0)
+        run: |
+          set -euo pipefail
+          mkdir -p "${HOME}/.gradle"
+          cat <<'EOF' > "${HOME}/.gradle/gradle.properties"
+          org.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1024m -XX:ReservedCodeCacheSize=256m -Dfile.encoding=UTF-8
+          org.gradle.parallel=true
+          org.gradle.daemon=false
+          EOF
+
+          flutter --version
+          flutter precache --android
+
+          FLUTTER_BIN="$(readlink -f "$(command -v flutter)")"
+          FLUTTER_ROOT_DIR="$(cd "$(dirname "${FLUTTER_BIN}")/.." && pwd)"
+          WRAPPER_CACHE="${FLUTTER_ROOT_DIR}/bin/cache/artifacts/gradle_wrapper"
+
+          if [ -d "${WRAPPER_CACHE}" ]; then
+            [ -f android/gradlew ] || cp "${WRAPPER_CACHE}/gradlew" android/gradlew
+            [ -f android/gradlew.bat ] || cp "${WRAPPER_CACHE}/gradlew.bat" android/gradlew.bat
+            mkdir -p android/gradle/wrapper
+            [ -f android/gradle/wrapper/gradle-wrapper.jar ] || cp "${WRAPPER_CACHE}/gradle/wrapper/gradle-wrapper.jar" android/gradle/wrapper/gradle-wrapper.jar
+          fi
+
+          chmod +x android/gradlew
+          test -f android/gradle/wrapper/gradle-wrapper.properties
+          grep -q "gradle-9.5.0-all.zip" android/gradle/wrapper/gradle-wrapper.properties
+          echo "Gradle Wrapper files verified:"
+          ls -la android/gradlew android/gradle/wrapper/
+
+      - name: Install Flutter dependencies
+        run: flutter pub get --enforce-lockfile
+
+      - name: Run Flutter tests
+        if: ${{ inputs.run_tests }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libsqlite3-dev
+          flutter test
+
+      - name: Build Signed Release APK (android-arm64)
+        run: flutter build apk --release --target-platform android-arm64
+
+      - name: Verify APK signature, package metadata, and prepare artifact
+        run: |
+          set -euo pipefail
+          APK_PATH="build/app/outputs/flutter-apk/app-release.apk"
+          if [ ! -s "${APK_PATH}" ]; then
+            echo "::error::Expected signed APK not found at ${APK_PATH}"
+            exit 1
+          fi
+
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT}}"
+          BUILD_TOOLS_DIR="$(ls -d "${SDK_ROOT}/build-tools/"* | sort -V | tail -n 1)"
+          APKSIGNER="${BUILD_TOOLS_DIR}/apksigner"
+          AAPT2="${BUILD_TOOLS_DIR}/aapt2"
+
+          CERT_INFO="$("${APKSIGNER}" verify --verbose --print-certs "${APK_PATH}")"
+          echo "${CERT_INFO}" | grep -E "(Verified using|Signer #1 certificate DN|Signer #1 certificate SHA-256)" || true
+
+          if echo "${CERT_INFO}" | grep -qi "CN=Android Debug"; then
+            echo "::error::Built APK is signed with Android Debug key! Aborting."
+            exit 1
+          fi
+
+          APK_CERT_SHA256="$(echo "${CERT_INFO}" | awk '/Signer #1 certificate SHA-256 digest:/ {print toupper($NF)}' | head -n 1)"
+          if [ "${APK_CERT_SHA256}" != "${KEYSTORE_CERT_SHA256_HEX}" ]; then
+            echo "::error::APK certificate SHA-256 (${APK_CERT_SHA256}) does not match configured release keystore (${KEYSTORE_CERT_SHA256_HEX})!"
+            exit 1
+          fi
+
+          BADGING="$("${AAPT2}" dump badging "${APK_PATH}")"
+          PKG_LINE="$(echo "${BADGING}" | grep -m1 "^package:")"
+          NATIVE_LINE="$(echo "${BADGING}" | grep -m1 "^native-code:" || true)"
+          echo "${PKG_LINE}"
+          echo "${NATIVE_LINE}"
+
+          PKG_NAME="$(echo "${PKG_LINE}" | sed -n "s/.*name='\([^']*\)'.*/\1/p")"
+          VER_CODE="$(echo "${PKG_LINE}" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p")"
+          VER_NAME="$(echo "${PKG_LINE}" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")"
+
+          if [ "${PKG_NAME}" != "ma.hesabati.hesabati" ]; then
+            echo "::error::Unexpected package name '${PKG_NAME}' (expected 'ma.hesabati.hesabati')."
+            exit 1
+          fi
+
+          if ! echo "${NATIVE_LINE}" | grep -q "arm64-v8a"; then
+            echo "::error::APK does not contain arm64-v8a native architecture!"
+            exit 1
+          fi
+
+          mkdir -p dist
+          OUT_APK="dist/hesabati-v${VER_NAME}+${VER_CODE}-arm64-release.apk"
+          cp "${APK_PATH}" "${OUT_APK}"
+          (cd dist && sha256sum "$(basename "${OUT_APK}")" > "$(basename "${OUT_APK}").sha256")
+
+          APK_SIZE="$(du -h "${OUT_APK}" | cut -f1)"
+          APK_SHA256="$(cut -d' ' -f1 "${OUT_APK}.sha256")"
+
+          {
+            echo "### Hesabati Signed Release APK"
+            echo ""
+            echo "| Property | Value |"
+            echo "|---|---|"
+            echo "| **Artifact File** | \`$(basename "${OUT_APK}")\` |"
+            echo "| **Application ID** | \`${PKG_NAME}\` |"
+            echo "| **Version** | \`${VER_NAME}\` (\`versionCode=${VER_CODE}\`) |"
+            echo "| **Architecture** | \`arm64-v8a\` (\`android-arm64\`) |"
+            echo "| **APK Size** | \`${APK_SIZE}\` |"
+            echo "| **APK SHA-256** | \`${APK_SHA256}\` |"
+            echo "| **Signing Cert SHA-256** | \`${KEYSTORE_CERT_SHA256_COLON}\` |"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload Signed APK Artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: hesabati-android-arm64-release
+          path: |
+            dist/*.apk
+            dist/*.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Clean up temporary signing files
+        if: always()
+        run: rm -f android/hesabati-release.jks android/key.properties /tmp/VerifyKeystore.java
