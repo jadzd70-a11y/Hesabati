@@ -16,38 +16,40 @@ import 'home_box/home_box_screen.dart';
 import 'reports/reports_screen.dart';
 import 'settings/settings_screen.dart';
 import 'shop/shop_screen.dart';
+import 'transfers/shop_home_transfer_screen.dart';
 import 'widgets.dart';
 
 class _DashboardData {
+  final double shop;
   final double home;
   final double bank;
   final double savings;
-  final double pending;
-  final double shopToday;
   final double todayIncome;
   final double todayExpenses;
   final double todayNet;
   final List<OpEntry> recentOps;
+
   const _DashboardData({
+    required this.shop,
     required this.home,
     required this.bank,
     required this.savings,
-    required this.pending,
-    required this.shopToday,
     required this.todayIncome,
     required this.todayExpenses,
     required this.todayNet,
     required this.recentOps,
   });
-  double get total => home + bank + savings;
+
+  double get total => shop + home + bank + savings;
 }
 
-/// الغلاف الرئيسي — لوحة القيادة + ٤ أقسام دائماً عبر الشريط السفلي
+/// الغلاف الرئيسي — لوحة القيادة الموحّدة + ٤ أقسام دائماً عبر الشريط السفلي الزمردي
 class MainShell extends StatefulWidget {
   final DatabaseService service;
   final AuthRepository auth;
   final HesabatiAccount account;
   final VoidCallback onLoggedOut;
+
   const MainShell({
     super.key,
     required this.service,
@@ -63,6 +65,12 @@ class MainShell extends StatefulWidget {
 class _MainShellState extends State<MainShell> {
   /// -1 = لوحة القيادة، 0..3 = الأقسام (محل، بيت، بنك، تقارير)
   int _tab = -1;
+
+  final _shopKey = GlobalKey<ShopScreenState>();
+  final _homeKey = GlobalKey<HomeBoxScreenState>();
+  final _bankKey = GlobalKey<BankScreenState>();
+  final _reportsKey = GlobalKey<ReportsScreenState>();
+
   late final LedgerRepository _ledger;
   late final ShopRepository _shop;
   late final BackupRepository _backup;
@@ -81,24 +89,24 @@ class _MainShellState extends State<MainShell> {
   Future<_DashboardData> _loadDashboard() async {
     final today = isoDate(DateTime.now());
     final results = await Future.wait<double>([
+      _shop.shopBalance(),
       _ledger.homeBalance(),
       _ledger.bankBalance(),
       _ledger.savingsBalance(),
-      _ledger.pendingBalance(),
     ]);
     final shopView = await _shop.getDay(today);
     final homeView = await _ledger.homeDayView(today);
     final recent = await _ledger.recentOperations(limit: 6);
     final shopNet = shopView.exists ? shopView.net : 0.0;
+    final homeOutflows = homeView.totalExpenses + homeView.purchases + homeView.goods;
     return _DashboardData(
-      home: results[0],
-      bank: results[1],
-      savings: results[2],
-      pending: results[3],
-      shopToday: shopView.lacisToday,
-      todayIncome: homeView.totalIncome + (shopView.exists ? shopView.dailyProfit : 0.0),
-      todayExpenses: homeView.expenses + homeView.purchases + (shopView.exists ? shopView.expensesTotal + shopView.goodsTotal : 0.0),
-      todayNet: shopNet + (homeView.totalIncome - homeView.expenses - homeView.purchases),
+      shop: results[0],
+      home: results[1],
+      bank: results[2],
+      savings: results[3],
+      todayIncome: homeView.otherIncome + (shopView.exists ? shopView.dailyProfit : 0.0),
+      todayExpenses: homeOutflows + (shopView.exists ? shopView.expensesTotal + shopView.goodsTotal : 0.0),
+      todayNet: shopNet + (homeView.otherIncome - homeOutflows),
       recentOps: recent,
     );
   }
@@ -109,9 +117,33 @@ class _MainShellState extends State<MainShell> {
     });
   }
 
+  void _reloadAllTabs() {
+    _refreshDashboard();
+    _shopKey.currentState?.reload();
+    _homeKey.currentState?.reload();
+    _bankKey.currentState?.reload();
+    _reportsKey.currentState?.reload();
+  }
+
   void _selectTab(int index) {
     setState(() => _tab = index);
-    if (index == -1) _refreshDashboard();
+    switch (index) {
+      case -1:
+        _refreshDashboard();
+        break;
+      case 0:
+        _shopKey.currentState?.reload();
+        break;
+      case 1:
+        _homeKey.currentState?.reload();
+        break;
+      case 2:
+        _bankKey.currentState?.reload();
+        break;
+      case 3:
+        _reportsKey.currentState?.reload();
+        break;
+    }
   }
 
   void _goDashboard() => _selectTab(-1);
@@ -134,17 +166,32 @@ class _MainShellState extends State<MainShell> {
     }
   }
 
-  void _openSettings() {
-    Navigator.of(context).push(
+  Future<void> _openSettings() async {
+    await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => SettingsScreen(
           service: widget.service,
           auth: widget.auth,
           account: widget.account,
           onLoggedOut: widget.onLoggedOut,
+          onDataChanged: _reloadAllTabs,
         ),
       ),
     );
+    if (mounted) {
+      _reloadAllTabs();
+    }
+  }
+
+  Future<void> _openQuickTransfer() async {
+    final ok = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => ShopHomeTransferScreen(service: widget.service),
+      ),
+    );
+    if (ok == true && mounted) {
+      _reloadAllTabs();
+    }
   }
 
   @override
@@ -155,17 +202,40 @@ class _MainShellState extends State<MainShell> {
         index: _tab + 1, // dashboard = 0
         children: [
           _buildDashboard(),
-          ShopScreen(service: widget.service, onDashboard: _goDashboard),
-          HomeBoxScreen(service: widget.service, onDashboard: _goDashboard),
-          BankScreen(service: widget.service, onDashboard: _goDashboard),
-          ReportsScreen(service: widget.service, onDashboard: _goDashboard),
+          ShopScreen(
+            key: _shopKey,
+            service: widget.service,
+            onDashboard: _goDashboard,
+            onOpenSettings: _openSettings,
+            onDataChanged: _reloadAllTabs,
+          ),
+          HomeBoxScreen(
+            key: _homeKey,
+            service: widget.service,
+            onDashboard: _goDashboard,
+            onOpenSettings: _openSettings,
+            onDataChanged: _reloadAllTabs,
+          ),
+          BankScreen(
+            key: _bankKey,
+            service: widget.service,
+            onDashboard: _goDashboard,
+            onOpenSettings: _openSettings,
+            onDataChanged: _reloadAllTabs,
+          ),
+          ReportsScreen(
+            key: _reportsKey,
+            service: widget.service,
+            onDashboard: _goDashboard,
+            onOpenSettings: _openSettings,
+          ),
         ],
       ),
       bottomNavigationBar: HesabatiBottomBar(activeIndex: _tab, onSelect: _selectTab),
     );
   }
 
-  // ---------------- لوحة القيادة ----------------
+  // ---------------- لوحة القيادة الموحّدة ----------------
 
   Widget _buildDashboard() {
     return FutureBuilder<_DashboardData>(
@@ -177,15 +247,20 @@ class _MainShellState extends State<MainShell> {
           slivers: [
             SliverToBoxAdapter(child: _buildHeader()),
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+              padding: const EdgeInsets.fromLTRB(14, 14, 14, 24),
               sliver: SliverList(
                 delegate: SliverChildListDelegate([
-                  _buildTotalCard(data, loading),
-                  const SizedBox(height: 16),
+                  HeroBalanceCard(
+                    label: S.totalsBox,
+                    amount: data?.total ?? 0,
+                    icon: Icons.account_balance_wallet_rounded,
+                    onTap: _refreshDashboard,
+                  ),
+                  const SizedBox(height: 12),
                   _buildBalanceGrid(data, loading),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 14),
                   _buildTodaySummary(data, loading),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 14),
                   _buildRecentOps(data, loading),
                 ]),
               ),
@@ -199,18 +274,21 @@ class _MainShellState extends State<MainShell> {
   Widget _buildHeader() {
     return Container(
       width: double.infinity,
-      padding: EdgeInsets.fromLTRB(16, MediaQuery.of(context).padding.top + 14, 8, 22),
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
+      padding: EdgeInsets.fromLTRB(14, MediaQuery.of(context).padding.top + 12, 8, 20),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          colors: [kEmerald, kEmeraldDark],
+          colors: [Color(0xFF075640), kEmeraldDark],
         ),
-        borderRadius: BorderRadius.vertical(bottom: Radius.circular(30)),
+        borderRadius: const BorderRadius.vertical(bottom: Radius.circular(28)),
+        border: Border(
+          bottom: BorderSide(color: kGold.withValues(alpha: 0.45), width: 1.2),
+        ),
       ),
       child: Row(
         children: [
-          const AppLogo(size: 52, withGlow: false),
+          const AppLogo(size: 48, withGlow: false),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
@@ -219,17 +297,21 @@ class _MainShellState extends State<MainShell> {
                 const Text(
                   'Hesabati',
                   style: TextStyle(
-                    color: kGold,
+                    color: kGoldLight,
                     fontSize: 19,
                     fontWeight: FontWeight.w900,
-                    letterSpacing: 1.1,
+                    letterSpacing: 1.0,
                     height: 1.1,
                   ),
                 ),
                 const SizedBox(height: 3),
                 Text(
                   '${S.greeting}، ${widget.account.name}',
-                  style: TextStyle(color: kWhite.withValues(alpha: 0.82), fontSize: 11.5, fontWeight: FontWeight.w600),
+                  style: TextStyle(
+                    color: kWhite.withValues(alpha: 0.85),
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                  ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -258,111 +340,72 @@ class _MainShellState extends State<MainShell> {
     );
   }
 
-  Widget _buildTotalCard(_DashboardData? data, bool loading) {
-    final total = data?.total ?? 0;
-    return PremiumCard(
-      padding: const EdgeInsets.all(18),
-      child: Row(
-        children: [
-          Container(
-            width: 54,
-            height: 54,
-            decoration: BoxDecoration(
-              color: kGold.withValues(alpha: 0.2),
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: const Icon(Icons.account_balance_wallet_rounded, color: Color(0xFF8A6D1B), size: 28),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(S.totalsBox, style: TextStyle(fontSize: 12, color: nightOf(context) ? kNightMuted : kMuted, fontWeight: FontWeight.w700)),
-                const SizedBox(height: 3),
-                loading
-                    ? const SizedBox(height: 26, width: 120, child: LinearProgressIndicator(minHeight: 3, color: kGold))
-                    : Text(
-                        fmtMoney(total),
-                        textDirection: TextDirection.ltr,
-                        style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: nightOf(context) ? kNightText : kEmeraldDark),
-                      ),
-              ],
-            ),
-          ),
-          IconButton(
-            onPressed: _refreshDashboard,
-            icon: Icon(Icons.refresh_rounded, color: nightOf(context) ? kNightMuted : kMuted),
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _buildBalanceGrid(_DashboardData? data, bool loading) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final double width = (constraints.maxWidth - 12) / 2;
+        final double width = (constraints.maxWidth - 10) / 2;
         return Wrap(
-          spacing: 12,
-          runSpacing: 12,
+          spacing: 10,
+          runSpacing: 10,
           children: [
             SizedBox(
               width: width,
-              child: BalanceTile(
+              child: UnifiedMetricCard(
+                title: S.balanceShop,
+                amount: data?.shop ?? 0,
                 icon: Icons.storefront_rounded,
-                label: S.balanceShop,
-                amount: data?.shopToday ?? 0,
-                accent: const Color(0xFFB08423),
+                iconColor: const Color(0xFFC29024),
                 onTap: () => _selectTab(0),
               ),
             ),
             SizedBox(
               width: width,
-              child: BalanceTile(
-                icon: Icons.home_rounded,
-                label: S.balanceHome,
+              child: UnifiedMetricCard(
+                title: S.balanceHome,
                 amount: data?.home ?? 0,
-                accent: nightOf(context) ? kNightEmerald : kEmerald,
+                icon: Icons.home_rounded,
+                iconColor: kEmerald,
                 onTap: () => _selectTab(1),
               ),
             ),
             SizedBox(
               width: width,
-              child: BalanceTile(
-                icon: Icons.account_balance_rounded,
-                label: S.balanceBank,
+              child: UnifiedMetricCard(
+                title: S.balanceBank,
                 amount: data?.bank ?? 0,
-                accent: const Color(0xFF1D5C8A),
+                icon: Icons.account_balance_rounded,
+                iconColor: kEmerald,
                 onTap: () => _selectTab(2),
               ),
             ),
             SizedBox(
               width: width,
-              child: BalanceTile(
-                icon: Icons.savings_rounded,
-                label: S.balanceSavings,
+              child: UnifiedMetricCard(
+                title: S.balanceSavings,
                 amount: data?.savings ?? 0,
-                accent: const Color(0xFF6C3FA0),
+                icon: Icons.savings_rounded,
+                iconColor: const Color(0xFFC29024),
+                onTap: () => _selectTab(1),
               ),
             ),
             SizedBox(
               width: width,
-              child: BalanceTile(
-                icon: Icons.credit_card_rounded,
-                label: S.balanceTpe,
-                amount: data?.pending ?? 0,
-                accent: const Color(0xFFB0551F),
-                onTap: () => _selectTab(2),
+              child: UnifiedMetricCard(
+                title: S.transferFromShopCard,
+                amount: 0,
+                icon: Icons.swap_horiz_rounded,
+                iconColor: kEmerald,
+                badge: S.transferShopHomeTitle,
+                onTap: _openQuickTransfer,
               ),
             ),
             SizedBox(
               width: width,
-              child: BalanceTile(
-                icon: Icons.pie_chart_rounded,
-                label: S.navReports,
+              child: UnifiedMetricCard(
+                title: S.navReports,
                 amount: data?.todayNet ?? 0,
-                accent: nightOf(context) ? kNightEmerald : kEmeraldDark,
+                icon: Icons.emoji_events_rounded,
+                highlighted: true,
                 onTap: () => _selectTab(3),
               ),
             ),
@@ -407,12 +450,14 @@ class _MainShellState extends State<MainShell> {
             style: TextStyle(fontSize: 10.5, color: nightOf(context) ? kNightMuted : kMuted, fontWeight: FontWeight.w700),
           ),
           const SizedBox(height: 5),
-          Text(
-            fmtMoney(amount),
-            textDirection: TextDirection.ltr,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w900, color: color),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              fmtMoney(amount),
+              textDirection: TextDirection.ltr,
+              maxLines: 1,
+              style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w900, color: color),
+            ),
           ),
         ],
       ),
@@ -477,10 +522,16 @@ class _MainShellState extends State<MainShell> {
         return (Icons.home_rounded, cBad, S.opHomeExpense);
       case 'home_purchase':
         return (Icons.shopping_bag_rounded, cBad, S.opHomePurchase);
+      case 'home_goods':
+        return (Icons.inventory_2_rounded, const Color(0xFFB08423), S.opHomeGoods);
       case 'bank_deposit':
         return (Icons.arrow_downward_rounded, cGood, S.opBankDeposit);
       case 'bank_withdrawal':
         return (Icons.arrow_upward_rounded, cBad, S.opBankWithdrawal);
+      case 'bank_to_goods':
+        return (Icons.inventory_2_rounded, cBad, S.opBankToGoods);
+      case 'bank_to_expenses':
+        return (Icons.receipt_long_rounded, cBad, S.opBankToExpenses);
       case 'pending_settle':
         return (Icons.credit_card_rounded, cGood, S.opPendingSettle);
       case 'pending_in':

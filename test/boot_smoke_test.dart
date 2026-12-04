@@ -55,7 +55,6 @@ void main() {
     expect(find.text('التقارير'), findsWidgets);
     // بطاقات الأرصدة
     expect(find.text('المدخرات'), findsWidgets);
-    expect(find.text('TPE المنتظر'), findsOneWidget);
     // أزرار النسخ والإعدادات في الترويسة
     expect(find.byTooltip('نسخ احتياطي'), findsOneWidget);
     expect(find.byTooltip('الإعدادات'), findsOneWidget);
@@ -113,21 +112,21 @@ void main() {
     await tester.tap(navText('المحل'));
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
-    expect(find.text('المحل — الدفتر اليومي'), findsOneWidget);
+    expect(find.text('مجموع لاكيس اليوم'), findsWidgets);
 
     // البيت → صندوق البيت مع لوحة المدخرات
     await tester.tap(navText('البيت'));
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
-    expect(find.text('البيت — صندوق البيت'), findsOneWidget);
-    expect(find.text('المدخرات'), findsWidgets);
+    expect(find.text('رصيد صندوق البيت'), findsWidgets);
+    expect(find.textContaining('المدخرات'), findsWidgets);
 
-    // البنك → البنك مع لوحة TPE
+    // البنك → رصيد البنك وآخر العمليات البنكية بدون TPE
     await tester.tap(navText('البنك'));
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
     expect(find.text('البنك'), findsWidgets);
-    expect(find.text('المبالغ المنتظرة (TPE / محفظة)'), findsOneWidget);
+    expect(find.text('آخر العمليات البنكية'), findsOneWidget);
 
     // التقارير → نظرة الفترة
     await tester.tap(navText('التقارير'));
