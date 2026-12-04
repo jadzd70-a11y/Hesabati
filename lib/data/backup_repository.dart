@@ -24,6 +24,7 @@ class BackupRepository {
     'home_income',
     'home_expenses',
     'home_purchases',
+    'home_goods',
     'transfers',
     'openings',
     'meta',

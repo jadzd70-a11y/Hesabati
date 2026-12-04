@@ -12,6 +12,7 @@ class ShopReport {
   final double goodsTotal;
   final double dailyProfitTotal;
   final double netTotal;
+  final double shopBalanceNow;
   const ShopReport({
     required this.daysCount,
     required this.lacisTotal,
@@ -20,14 +21,20 @@ class ShopReport {
     required this.goodsTotal,
     required this.dailyProfitTotal,
     required this.netTotal,
+    this.shopBalanceNow = 0,
   });
+
+  double get totalOutflows => workerTotal + expensesTotal + goodsTotal;
+  double get grossIncome => netTotal + totalOutflows;
 }
 
 class HomeReport {
   final double fromShop;
   final double otherIncome;
   final double expenses;
+  final double bankExpenses;
   final double purchases;
+  final double goods;
   final double deposits;
   final double withdrawals;
   final double savingsIn;
@@ -36,27 +43,42 @@ class HomeReport {
     required this.fromShop,
     required this.otherIncome,
     required this.expenses,
+    this.bankExpenses = 0,
     required this.purchases,
+    this.goods = 0,
     required this.deposits,
     required this.withdrawals,
     required this.savingsIn,
     required this.savingsOut,
   });
+
+  double get totalIncome => fromShop + otherIncome;
+  double get totalOutflows => expenses + bankExpenses + purchases + goods;
+  double get netFlow => totalIncome - totalOutflows;
 }
 
 class BankReport {
   final double deposits;
   final double withdrawals;
+  final double withdrawToHome;
+  final double withdrawToGoods;
+  final double withdrawToExpenses;
   final double settlements;
   final double pendingAdded;
   final double pendingNow;
   const BankReport({
     required this.deposits,
     required this.withdrawals,
+    this.withdrawToHome = 0,
+    this.withdrawToGoods = 0,
+    this.withdrawToExpenses = 0,
     required this.settlements,
     required this.pendingAdded,
     required this.pendingNow,
   });
+
+  double get totalInflows => deposits + settlements;
+  double get netFlow => totalInflows - withdrawals;
 }
 
 class SavingsReport {
@@ -96,10 +118,12 @@ class ReportsRepository {
     final expensesTotal = await _sum(db, 'shop_expenses', from, to);
     final goodsTotal = await _sum(db, 'shop_goods', from, to);
 
-    // الربح الصافي لكل يوم يحتاج لاكيس آخر يوم محفوظ قبله — نحسب على كامل السلسلة
+    // الربح الصافي لكل يوم يحتاج لاكيس آخر يوم محفوظ قبله (أو الرصيد الافتتاحي للمحل) — نحسب على كامل السلسلة
+    final opRows = await db.query('openings', columns: ['amount'], where: "box = 'shop'", limit: 1);
+    final shopOpening = opRows.isEmpty ? 0.0 : (opRows.first['amount'] as num).toDouble();
     final allDays = await db.query('shop_days', orderBy: 'date ASC');
     double netTotal = 0;
-    double prevLacis = 0;
+    double prevLacis = shopOpening;
     for (final row in allDays) {
       final date = row['date'] as String;
       final lacis = (row['lacis'] as num).toDouble();
@@ -118,6 +142,8 @@ class ReportsRepository {
       prevLacis = lacis;
     }
 
+    final shopBalanceNow = allDays.isEmpty ? shopOpening : (allDays.last['lacis'] as num).toDouble();
+
     return ShopReport(
       daysCount: daysCount,
       lacisTotal: lacisTotal,
@@ -126,16 +152,22 @@ class ReportsRepository {
       goodsTotal: goodsTotal,
       dailyProfitTotal: dailyProfitTotal,
       netTotal: netTotal,
+      shopBalanceNow: shopBalanceNow,
     );
   }
 
   Future<HomeReport> homeReport(String from, String to) async {
     final db = await _service.database;
+    final homeGoodsCash = await _sum(db, 'home_goods', from, to);
+    final bankGoods = await _sum(db, 'transfers', from, to, kind: 'bank_to_goods');
+    final bankExpenses = await _sum(db, 'transfers', from, to, kind: 'bank_to_expenses');
     return HomeReport(
       fromShop: await _sum(db, 'transfers', from, to, kind: 'shop_to_home'),
       otherIncome: await _sum(db, 'home_income', from, to),
       expenses: await _sum(db, 'home_expenses', from, to),
+      bankExpenses: bankExpenses,
       purchases: await _sum(db, 'home_purchases', from, to),
+      goods: homeGoodsCash + bankGoods,
       deposits: await _sum(db, 'transfers', from, to, kind: 'home_to_bank'),
       withdrawals: await _sum(db, 'transfers', from, to, kind: 'bank_to_home'),
       savingsIn: await _sum(db, 'transfers', from, to, kind: 'home_to_savings'),
@@ -146,9 +178,15 @@ class ReportsRepository {
   Future<BankReport> bankReport(String from, String to) async {
     final db = await _service.database;
     final ledger = LedgerRepository(_service);
+    final toHome = await _sum(db, 'transfers', from, to, kind: 'bank_to_home');
+    final toGoods = await _sum(db, 'transfers', from, to, kind: 'bank_to_goods');
+    final toExpenses = await _sum(db, 'transfers', from, to, kind: 'bank_to_expenses');
     return BankReport(
       deposits: await _sum(db, 'transfers', from, to, kind: 'home_to_bank'),
-      withdrawals: await _sum(db, 'transfers', from, to, kind: 'bank_to_home'),
+      withdrawals: toHome + toGoods + toExpenses,
+      withdrawToHome: toHome,
+      withdrawToGoods: toGoods,
+      withdrawToExpenses: toExpenses,
       settlements: await _sum(db, 'transfers', from, to, kind: 'pending_settle'),
       pendingAdded: await _sum(db, 'transfers', from, to, kind: 'pending_in'),
       pendingNow: await ledger.pendingBalance(),

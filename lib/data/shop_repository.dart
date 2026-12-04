@@ -9,13 +9,21 @@ class LedgerEntry {
   final String date;
   final double amount;
   final String? note;
-  const LedgerEntry({this.id, required this.date, required this.amount, this.note});
+  final String? source;
+  const LedgerEntry({
+    this.id,
+    required this.date,
+    required this.amount,
+    this.note,
+    this.source,
+  });
 
-  factory LedgerEntry.fromRow(Map<String, Object?> row) => LedgerEntry(
+  factory LedgerEntry.fromRow(Map<String, Object?> row, {String? source}) => LedgerEntry(
         id: row['id'] as int?,
         date: row['date'] as String,
         amount: (row['amount'] as num).toDouble(),
         note: row['note'] as String?,
+        source: source,
       );
 }
 
@@ -69,9 +77,13 @@ class ShopRepository {
     return (result.first['s'] as num).toDouble();
   }
 
-  /// لاكيس آخر يوم محفوظ قبل التاريخ المعطى (0 إن لم يوجد)
-  Future<double> prevLacisBefore(String date) async {
-    final db = await _service.database;
+  Future<double> _shopOpeningEx(DatabaseExecutor db) async {
+    final rows = await db.query('openings', columns: ['amount'], where: "box = 'shop'", limit: 1);
+    if (rows.isEmpty) return 0;
+    return (rows.first['amount'] as num).toDouble();
+  }
+
+  Future<double> _prevLacisBeforeEx(DatabaseExecutor db, String date) async {
     final rows = await db.query(
       'shop_days',
       columns: ['lacis'],
@@ -80,7 +92,26 @@ class ShopRepository {
       orderBy: 'date DESC',
       limit: 1,
     );
-    if (rows.isEmpty) return 0;
+    if (rows.isEmpty) return _shopOpeningEx(db);
+    return (rows.first['lacis'] as num).toDouble();
+  }
+
+  /// لاكيس آخر يوم محفوظ قبل التاريخ المعطى (أو الرصيد الافتتاحي للمحل إن لم يوجد يوم سابق)
+  Future<double> prevLacisBefore(String date) async {
+    final db = await _service.database;
+    return _prevLacisBeforeEx(db, date);
+  }
+
+  /// رصيد صندوق المحل الحالي (آخر لاكيس محفوظ، أو الرصيد الافتتاحي للمحل)
+  Future<double> shopBalance() async {
+    final db = await _service.database;
+    final rows = await db.query(
+      'shop_days',
+      columns: ['lacis'],
+      orderBy: 'date DESC',
+      limit: 1,
+    );
+    if (rows.isEmpty) return _shopOpeningEx(db);
     return (rows.first['lacis'] as num).toDouble();
   }
 
@@ -186,11 +217,98 @@ class ShopRepository {
     });
   }
 
+  /// تحويل مبلغ من صندوق المحل إلى صندوق البيت:
+  /// يخصم من لاكيس المحل ويضيفه للبيت دون تكرار كدخل جديد ودون تضخيم الربح الصافي
+  Future<void> transferToHome({
+    required String date,
+    required num amount,
+    String? note,
+  }) async {
+    final value = amount.toDouble();
+    if (!value.isFinite || value <= 0) {
+      throw const HesabatiException('المبلغ يجب أن يكون أكبر من الصفر');
+    }
+    final cleanNote = note == null || note.trim().isEmpty ? null : note.trim();
+    final db = await _service.database;
+    await db.transaction((txn) async {
+      final existing = await txn.query('shop_days', where: 'date = ?', whereArgs: [date], limit: 1);
+      final double currentLacis;
+      final double currentWorker;
+      final double currentProfit;
+      if (existing.isEmpty) {
+        currentLacis = await _prevLacisBeforeEx(txn, date);
+        currentWorker = 0;
+        currentProfit = 0;
+      } else {
+        final r = existing.first;
+        currentLacis = (r['lacis'] as num).toDouble();
+        currentWorker = (r['worker'] as num).toDouble();
+        currentProfit = (r['daily_profit'] as num).toDouble();
+      }
+      if (currentLacis + 1e-6 < value) {
+        throw HesabatiException('رصيد صندوق المحل غير كافٍ — المتوفر ${currentLacis.toStringAsFixed(2)} DH');
+      }
+      final newLacis = currentLacis - value;
+      final newProfit = currentProfit + value;
+      final now = DateTime.now().toIso8601String();
+      if (existing.isEmpty) {
+        await txn.insert('shop_days', {
+          'date': date,
+          'lacis': newLacis,
+          'worker': currentWorker,
+          'daily_profit': newProfit,
+          'created_at': now,
+          'updated_at': now,
+        });
+      } else {
+        await txn.update(
+          'shop_days',
+          {
+            'lacis': newLacis,
+            'worker': currentWorker,
+            'daily_profit': newProfit,
+            'updated_at': now,
+          },
+          where: 'date = ?',
+          whereArgs: [date],
+        );
+      }
+      await txn.delete('transfers', where: "kind = 'shop_to_home' AND date = ?", whereArgs: [date]);
+      if (newProfit != 0) {
+        await txn.insert('transfers', {
+          'kind': 'shop_to_home',
+          'date': date,
+          'amount': newProfit,
+          'note': cleanNote,
+          'created_at': now,
+        });
+      }
+      await _service.audit(
+        txn,
+        'transfers',
+        'transfer_shop_to_home',
+        'date=$date amount=$value newLacis=$newLacis newProfit=$newProfit',
+      );
+    });
+  }
+
   Future<void> addExpense(String date, num amount, String? note) =>
       _addEntry('shop_expenses', date, amount, note);
 
   Future<void> addGoods(String date, num amount, String? note) =>
       _addEntry('shop_goods', date, amount, note);
+
+  Future<void> updateExpense(int id, num amount, String? note) =>
+      _updateEntry('shop_expenses', id, amount, note);
+
+  Future<void> deleteExpense(int id) =>
+      _deleteEntry('shop_expenses', id);
+
+  Future<void> updateGoods(int id, num amount, String? note) =>
+      _updateEntry('shop_goods', id, amount, note);
+
+  Future<void> deleteGoods(int id) =>
+      _deleteEntry('shop_goods', id);
 
   Future<void> _addEntry(String table, String date, num amount, String? note) async {
     final value = amount.toDouble();
@@ -206,6 +324,34 @@ class ShopRepository {
         'created_at': DateTime.now().toIso8601String(),
       });
       await _service.audit(txn, table, 'insert', 'date=$date amount=$value');
+    });
+  }
+
+  Future<void> _updateEntry(String table, int id, num amount, String? note) async {
+    final value = amount.toDouble();
+    if (!value.isFinite || value <= 0) {
+      throw const HesabatiException('المبلغ يجب أن يكون أكبر من الصفر');
+    }
+    final db = await _service.database;
+    await db.transaction((txn) async {
+      await txn.update(
+        table,
+        {
+          'amount': value,
+          'note': note == null || note.trim().isEmpty ? null : note.trim(),
+        },
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      await _service.audit(txn, table, 'update', 'id=$id amount=$value');
+    });
+  }
+
+  Future<void> _deleteEntry(String table, int id) async {
+    final db = await _service.database;
+    await db.transaction((txn) async {
+      await txn.delete(table, where: 'id = ?', whereArgs: [id]);
+      await _service.audit(txn, table, 'delete', 'id=$id');
     });
   }
 

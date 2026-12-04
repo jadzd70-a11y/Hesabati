@@ -104,6 +104,13 @@ class DatabaseService {
         note TEXT,
         created_at TEXT NOT NULL
       )''',
+      '''CREATE TABLE IF NOT EXISTS home_goods (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        date TEXT NOT NULL,
+        amount REAL NOT NULL,
+        note TEXT,
+        created_at TEXT NOT NULL
+      )''',
       '''CREATE TABLE IF NOT EXISTS transfers (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         kind TEXT NOT NULL,
@@ -132,6 +139,7 @@ class DatabaseService {
       'CREATE INDEX IF NOT EXISTS idx_home_income_date ON home_income(date)',
       'CREATE INDEX IF NOT EXISTS idx_home_expenses_date ON home_expenses(date)',
       'CREATE INDEX IF NOT EXISTS idx_home_purchases_date ON home_purchases(date)',
+      'CREATE INDEX IF NOT EXISTS idx_home_goods_date ON home_goods(date)',
       'CREATE INDEX IF NOT EXISTS idx_transfers_kind_date ON transfers(kind, date)',
       'CREATE INDEX IF NOT EXISTS idx_transfers_date ON transfers(date)',
     ];
@@ -155,7 +163,7 @@ class DatabaseService {
     final db = await database;
     const tables = <String>[
       'shop_days', 'shop_expenses', 'shop_goods',
-      'home_income', 'home_expenses', 'home_purchases',
+      'home_income', 'home_expenses', 'home_purchases', 'home_goods',
       'transfers', 'openings', 'meta', 'audit_log',
     ];
     await db.transaction((txn) async {
