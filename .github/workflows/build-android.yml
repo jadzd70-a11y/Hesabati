@@ -223,6 +223,22 @@ jobs:
           java /tmp/VerifyKeystore.java
           rm -f /tmp/VerifyKeystore.java
 
+      - name: Prepare ANDROID_HOME & ANDROID_SDK_ROOT
+        run: |
+          set -euo pipefail
+          if [ -n "${ANDROID_HOME:-}" ] && [ -d "${ANDROID_HOME}" ]; then
+            SDK_DIR="${ANDROID_HOME}"
+          elif [ -n "${ANDROID_SDK_ROOT:-}" ] && [ -d "${ANDROID_SDK_ROOT}" ]; then
+            SDK_DIR="${ANDROID_SDK_ROOT}"
+          elif [ -d "/usr/local/lib/android/sdk" ]; then
+            SDK_DIR="/usr/local/lib/android/sdk"
+          else
+            SDK_DIR="${HOME}/Android/Sdk"
+            mkdir -p "${SDK_DIR}"
+          fi
+          echo "ANDROID_HOME=${SDK_DIR}" >> "${GITHUB_ENV}"
+          echo "ANDROID_SDK_ROOT=${SDK_DIR}" >> "${GITHUB_ENV}"
+
       - name: Set up Android SDK (API 36 & Build Tools 36.0.0)
         uses: android-actions/setup-android@v4
         with:
@@ -241,6 +257,7 @@ jobs:
       - name: Configure Gradle memory & verify Gradle Wrapper (9.5.0)
         run: |
           set -euo pipefail
+          flutter config --android-sdk "${ANDROID_HOME}"
           mkdir -p "${HOME}/.gradle"
           cat <<'EOF' > "${HOME}/.gradle/gradle.properties"
           org.gradle.jvmargs=-Xmx3072m -XX:MaxMetaspaceSize=768m -XX:ReservedCodeCacheSize=256m -XX:+HeapDumpOnOutOfMemoryError -Dfile.encoding=UTF-8

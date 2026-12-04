@@ -12,9 +12,15 @@ on:
       - 'pubspec.lock'
       - '.github/workflows/build-test-apk.yml'
   workflow_dispatch:
+    inputs:
+      run_tests:
+        description: 'Run unit tests before building APK'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: build-test-apk-${{ github.ref }}
@@ -29,12 +35,32 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          ref: ${{ github.ref_name }}
+          fetch-depth: 0
 
       - name: Set up JDK 17
         uses: actions/setup-java@v6
         with:
           distribution: 'temurin'
           java-version: '17'
+
+      - name: Prepare ANDROID_HOME & ANDROID_SDK_ROOT
+        run: |
+          set -euo pipefail
+          if [ -n "${ANDROID_HOME:-}" ] && [ -d "${ANDROID_HOME}" ]; then
+            SDK_DIR="${ANDROID_HOME}"
+          elif [ -n "${ANDROID_SDK_ROOT:-}" ] && [ -d "${ANDROID_SDK_ROOT}" ]; then
+            SDK_DIR="${ANDROID_SDK_ROOT}"
+          elif [ -d "/usr/local/lib/android/sdk" ]; then
+            SDK_DIR="/usr/local/lib/android/sdk"
+          else
+            SDK_DIR="${HOME}/Android/Sdk"
+            mkdir -p "${SDK_DIR}"
+          fi
+          echo "ANDROID_HOME=${SDK_DIR}" >> "${GITHUB_ENV}"
+          echo "ANDROID_SDK_ROOT=${SDK_DIR}" >> "${GITHUB_ENV}"
+          echo "Using Android SDK directory: ${SDK_DIR}"
 
       - name: Set up Android SDK (API 36 & Build Tools 36.0.0)
         uses: android-actions/setup-android@v4
@@ -51,9 +77,11 @@ jobs:
           cache: true
           pub-cache: true
 
-      - name: Configure Gradle & verify Gradle Wrapper (9.5.0)
+      - name: Configure Flutter SDK path, Gradle memory & Wrapper (9.5.0)
         run: |
           set -euo pipefail
+          flutter config --android-sdk "${ANDROID_HOME}"
+
           mkdir -p "${HOME}/.gradle"
           cat <<'EOF' > "${HOME}/.gradle/gradle.properties"
           org.gradle.jvmargs=-Xmx3072m -XX:MaxMetaspaceSize=768m -XX:ReservedCodeCacheSize=256m -XX:+HeapDumpOnOutOfMemoryError -Dfile.encoding=UTF-8
@@ -94,7 +122,13 @@ jobs:
       - name: Build Installable 64-bit APK (ma.hesabati.hesabati.test)
         env:
           ORG_GRADLE_PROJECT_hesabatiTestPackage: 'true'
-        run: flutter build apk --release --target-platform android-arm64
+        run: |
+          set -o pipefail
+          if ! flutter build apk --release --target-platform android-arm64 2>&1 | tee /tmp/flutter_build.log; then
+            TAIL_MSG="$(tail -n 45 /tmp/flutter_build.log | sed 's/%/%25/g; s/\r//g' | awk '{printf "%s%%0A", $0}')"
+            echo "::error title=Flutter APK Build Error::${TAIL_MSG}"
+            exit 1
+          fi
 
       - name: Verify APK installability, package ID, ABI, and signature
         run: |
@@ -105,7 +139,7 @@ jobs:
             exit 1
           fi
 
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT}}"
+          SDK_ROOT="${ANDROID_HOME}"
           BUILD_TOOLS_DIR="$(ls -d "${SDK_ROOT}/build-tools/"* | sort -V | tail -n 1)"
           APKSIGNER="${BUILD_TOOLS_DIR}/apksigner"
           AAPT2="${BUILD_TOOLS_DIR}/aapt2"
@@ -132,20 +166,25 @@ jobs:
             exit 1
           fi
 
-          mkdir -p dist
-          OUT_APK="dist/hesabati-test-v${VER_NAME}+${VER_CODE}-arm64.apk"
+          mkdir -p dist apk
+          APK_BASENAME="hesabati-test-v${VER_NAME}+${VER_CODE}-arm64.apk"
+          OUT_APK="dist/${APK_BASENAME}"
           cp "${APK_PATH}" "${OUT_APK}"
-          (cd dist && sha256sum "$(basename "${OUT_APK}")" > "$(basename "${OUT_APK}").sha256")
+          (cd dist && sha256sum "${APK_BASENAME}" > "${APK_BASENAME}.sha256")
+
+          cp "${OUT_APK}" "apk/${APK_BASENAME}"
+          cp "${OUT_APK}.sha256" "apk/${APK_BASENAME}.sha256"
 
           APK_SIZE="$(du -h "${OUT_APK}" | cut -f1)"
           APK_SHA256="$(cut -d' ' -f1 "${OUT_APK}.sha256")"
+          echo "BUILT_APK_BASENAME=${APK_BASENAME}" >> "${GITHUB_ENV}"
 
           {
             echo "### Hesabati Side-by-Side Test APK"
             echo ""
             echo "| Property | Value |"
             echo "|---|---|"
-            echo "| **File** | \`$(basename "${OUT_APK}")\` |"
+            echo "| **File** | \`${APK_BASENAME}\` |"
             echo "| **Application ID** | \`${PKG_NAME}\` |"
             echo "| **Version** | \`${VER_NAME}\` (\`versionCode=${VER_CODE}\`) |"
             echo "| **Architecture** | \`arm64-v8a\` (Android 64-bit) |"
@@ -162,3 +201,15 @@ jobs:
             dist/*.sha256
           if-no-files-found: error
           retention-days: 30
+
+      - name: Publish built test APK to current branch for direct download
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f "apk/${BUILT_APK_BASENAME}" "apk/${BUILT_APK_BASENAME}.sha256"
+          if ! git diff --cached --quiet; then
+            git commit -m "Publish verified test APK (${BUILT_APK_BASENAME}) [skip ci]"
+            git pull --rebase origin "${GITHUB_REF_NAME}"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
