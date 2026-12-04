@@ -5,13 +5,23 @@ import '../../core/i18n.dart';
 import '../../core/theme.dart';
 import '../../data/app_database.dart';
 import '../../data/shop_repository.dart';
+import '../transfers/shop_home_transfer_screen.dart';
 import '../widgets.dart';
 
-/// دفتر المحل اليومي — مجموع لاكيس، العامل، المصروفات، السلع، الربح اليومي والصافي
+/// صفحة المحل — الدفتر اليومي الموحّد: لاكيس اليوم والبارحة، أجرة العامل، المصاريف، السلع، الربح الصافي، وسجل العمليات
 class ShopScreen extends StatefulWidget {
   final DatabaseService service;
   final VoidCallback onDashboard;
-  const ShopScreen({super.key, required this.service, required this.onDashboard});
+  final VoidCallback? onOpenSettings;
+  final VoidCallback? onDataChanged;
+
+  const ShopScreen({
+    super.key,
+    required this.service,
+    required this.onDashboard,
+    this.onOpenSettings,
+    this.onDataChanged,
+  });
 
   @override
   State<ShopScreen> createState() => ShopScreenState();
@@ -20,32 +30,17 @@ class ShopScreen extends StatefulWidget {
 class ShopScreenState extends State<ShopScreen> {
   late final ShopRepository _shop;
   DateTime _date = DateTime.now();
-  final _lacis = TextEditingController();
-  final _worker = TextEditingController();
-  final _dailyProfit = TextEditingController();
 
-  ShopDayView? _view;
+  ShopDayView _view = ShopDayView.zero;
   List<LedgerEntry> _expenses = [];
   List<LedgerEntry> _goods = [];
   bool _loading = true;
-  bool _saving = false;
 
   @override
   void initState() {
     super.initState();
     _shop = ShopRepository(widget.service);
-    for (final c in [_lacis, _worker, _dailyProfit]) {
-      c.addListener(() => setState(() {}));
-    }
     _load();
-  }
-
-  @override
-  void dispose() {
-    _lacis.dispose();
-    _worker.dispose();
-    _dailyProfit.dispose();
-    super.dispose();
   }
 
   String get _dateIso => isoDate(_date);
@@ -62,224 +57,553 @@ class ShopScreenState extends State<ShopScreen> {
       _expenses = expenses;
       _goods = goods;
       _loading = false;
-      _lacis.text = view.lacisToday == 0 && !view.exists ? '' : _trim(view.lacisToday);
-      _worker.text = view.worker == 0 && !view.exists ? '' : _trim(view.worker);
-      _dailyProfit.text = view.dailyProfit == 0 ? '' : _trim(view.dailyProfit);
     });
   }
 
-  String _trim(double v) => v == v.truncateToDouble() ? v.toStringAsFixed(0) : v.toStringAsFixed(2);
+  void _notifyChanged() {
+    widget.onDataChanged?.call();
+  }
 
-  double get _lacisValue => parseAmount(_lacis.text) ?? 0;
-  double get _workerValue => parseAmount(_worker.text) ?? 0;
-  double get _profitValue => parseAmount(_dailyProfit.text) ?? 0;
-  double get _netPreview =>
-      (_lacisValue + _workerValue + (_view?.expensesTotal ?? 0) + (_view?.goodsTotal ?? 0) + _profitValue) -
-      (_view?.prevLacis ?? 0);
-
-  Future<void> _save() async {
-    setState(() => _saving = true);
+  Future<void> _editLacisToday() async {
+    final val = await showSingleValueDialog(
+      context,
+      title: S.lacisToday,
+      icon: Icons.monetization_on_rounded,
+      initialValue: _view.lacisToday,
+    );
+    if (val == null) return;
     try {
       await _shop.saveDay(
         date: _dateIso,
-        lacisToday: _lacisValue,
-        worker: _workerValue,
-        dailyProfit: _profitValue,
+        lacisToday: val,
+        worker: _view.worker,
+        dailyProfit: _view.dailyProfit,
       );
       await _load();
+      _notifyChanged();
       if (mounted) showSnack(context, S.daySaved);
     } catch (e) {
       if (mounted) showSnack(context, e.toString(), isError: true);
-    } finally {
-      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _editWorker() async {
+    final val = await showSingleValueDialog(
+      context,
+      title: S.workerWeeklyCard,
+      icon: Icons.person_rounded,
+      initialValue: _view.worker,
+    );
+    if (val == null) return;
+    try {
+      await _shop.saveDay(
+        date: _dateIso,
+        lacisToday: _view.lacisToday,
+        worker: val,
+        dailyProfit: _view.dailyProfit,
+      );
+      await _load();
+      _notifyChanged();
+      if (mounted) showSnack(context, S.daySaved);
+    } catch (e) {
+      if (mounted) showSnack(context, e.toString(), isError: true);
+    }
+  }
+
+  Future<void> _openExpensesSheet() async {
+    await showCategoryEntriesSheet(
+      context,
+      title: S.shopExpensesCard,
+      icon: Icons.receipt_long_rounded,
+      accent: kEmerald,
+      loadEntries: () => _shop.expensesFor(_dateIso),
+      onAdd: (a, n) async {
+        await _shop.addExpense(_dateIso, a, n);
+        await _load();
+        _notifyChanged();
+      },
+      onUpdate: (entry, a, n) async {
+        await _shop.updateExpense(entry.id!, a, n);
+        await _load();
+        _notifyChanged();
+      },
+      onDelete: (entry) async {
+        await _shop.deleteExpense(entry.id!);
+        await _load();
+        _notifyChanged();
+      },
+    );
+  }
+
+  Future<void> _openGoodsSheet() async {
+    await showCategoryEntriesSheet(
+      context,
+      title: S.goodsPurchasesCard,
+      icon: Icons.inventory_2_rounded,
+      accent: const Color(0xFFC29024),
+      loadEntries: () => _shop.goodsFor(_dateIso),
+      onAdd: (a, n) async {
+        await _shop.addGoods(_dateIso, a, n);
+        await _load();
+        _notifyChanged();
+      },
+      onUpdate: (entry, a, n) async {
+        await _shop.updateGoods(entry.id!, a, n);
+        await _load();
+        _notifyChanged();
+      },
+      onDelete: (entry) async {
+        await _shop.deleteGoods(entry.id!);
+        await _load();
+        _notifyChanged();
+      },
+    );
+  }
+
+  Future<void> _openTransferScreen() async {
+    final transferred = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => ShopHomeTransferScreen(
+          service: widget.service,
+          initialDate: _date,
+        ),
+      ),
+    );
+    if (transferred == true && mounted) {
+      await _load();
+      _notifyChanged();
+    }
+  }
+
+  Future<void> _editDailyProfitDirect() async {
+    final val = await showSingleValueDialog(
+      context,
+      title: S.dailyProfit,
+      icon: Icons.swap_horiz_rounded,
+      initialValue: _view.dailyProfit,
+    );
+    if (val == null) return;
+    try {
+      await _shop.saveDay(
+        date: _dateIso,
+        lacisToday: _view.lacisToday,
+        worker: _view.worker,
+        dailyProfit: val,
+      );
+      await _load();
+      _notifyChanged();
+      if (mounted) showSnack(context, S.daySaved);
+    } catch (e) {
+      if (mounted) showSnack(context, e.toString(), isError: true);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    return SectionScaffold(
-      title: S.shopTitle,
-      onHomePressed: widget.onDashboard,
-      trailing: const LanguageToggle(compact: true, light: true),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator(color: kEmerald))
-          : RefreshIndicator(
-              color: kEmerald,
-              onRefresh: _load,
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
-                children: [
-                  DaySelector(
-                    date: _date,
-                    onChange: (d) => setState(() {
-                      _date = d;
-                      _loading = true;
-                      _load();
-                    }),
-                  ),
-                  const SizedBox(height: 12),
+    final night = nightOf(context);
 
-                  // مبالغ اليوم الأساسية
-                  PremiumCard(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
+    return Scaffold(
+      backgroundColor: night ? kNightBg : kIvory,
+      body: Column(
+        children: [
+          UnifiedPageHeader(
+            title: S.navShop,
+            subtitle: S.shopHeaderSubtitle,
+            icon: Icons.storefront_rounded,
+            onLeading: widget.onDashboard,
+            leadingIcon: Icons.grid_view_rounded,
+            leadingTooltip: S.dashboardTitle,
+            onSettings: widget.onOpenSettings,
+            date: _date,
+            onDateChanged: (d) {
+              setState(() {
+                _date = d;
+                _loading = true;
+              });
+              _load();
+            },
+          ),
+          Expanded(
+            child: _loading
+                ? const Center(child: CircularProgressIndicator(color: kEmerald))
+                : RefreshIndicator(
+                    color: kEmerald,
+                    onRefresh: _load,
+                    child: ListView(
+                      padding: const EdgeInsets.fromLTRB(14, 14, 14, 26),
                       children: [
-                        AmountTextField(controller: _lacis, label: S.lacisToday),
-                        const SizedBox(height: 10),
-                        AmountTextField(controller: _worker, label: S.worker),
-                        const SizedBox(height: 12),
-                        // المصروفات
-                        Row(
-                          children: [
-                            const Icon(Icons.receipt_long_rounded, size: 18, color: kBad),
-                            const SizedBox(width: 6),
-                            Text('${S.shopExpenses} — ${fmtMoney(_view?.expensesTotal ?? 0)}',
-                                style: const TextStyle(fontWeight: FontWeight.w700, color: kEmeraldDark, fontSize: 13.5)),
-                          ],
+                        // 1) البطاقة البارزة لمجموع لاكيس اليوم
+                        HeroBalanceCard(
+                          label: S.lacisToday,
+                          amount: _view.lacisToday,
+                          icon: Icons.bar_chart_rounded,
+                          subtitle: S.tapToEditHint,
+                          onTap: _editLacisToday,
                         ),
-                        const SizedBox(height: 8),
-                        EntryAdder(
-                          label: S.amountShort,
-                          addLabel: S.add,
-                          icon: Icons.add_rounded,
-                          onAdd: (a, n) async {
-                            await _shop.addExpense(_dateIso, a, n);
-                            await _load();
+                        const SizedBox(height: 12),
+
+                        // 2) شبكة البطاقات الست (3 صفوف × عمودان) كما في التصميم المرجعي
+                        LayoutBuilder(
+                          builder: (context, constraints) {
+                            final cardWidth = (constraints.maxWidth - 10) / 2;
+                            return Wrap(
+                              spacing: 10,
+                              runSpacing: 10,
+                              children: [
+                                SizedBox(
+                                  width: cardWidth,
+                                  child: UnifiedMetricCard(
+                                    title: S.cashTodayCard,
+                                    amount: _view.lacisToday,
+                                    icon: Icons.monetization_on_rounded,
+                                    iconColor: const Color(0xFFC29024),
+                                    onTap: _editLacisToday,
+                                  ),
+                                ),
+                                SizedBox(
+                                  width: cardWidth,
+                                  child: UnifiedMetricCard(
+                                    title: S.cashYesterdayCard,
+                                    amount: _view.prevLacis,
+                                    icon: Icons.paid_outlined,
+                                    iconColor: const Color(0xFFC29024),
+                                  ),
+                                ),
+                                SizedBox(
+                                  width: cardWidth,
+                                  child: UnifiedMetricCard(
+                                    title: S.workerWeeklyCard,
+                                    amount: _view.worker,
+                                    icon: Icons.person_rounded,
+                                    iconColor: kEmerald,
+                                    onTap: _editWorker,
+                                  ),
+                                ),
+                                SizedBox(
+                                  width: cardWidth,
+                                  child: UnifiedMetricCard(
+                                    title: S.shopExpensesCard,
+                                    amount: _view.expensesTotal,
+                                    icon: Icons.receipt_long_rounded,
+                                    iconColor: kEmerald,
+                                    badge: _expenses.isEmpty ? null : '${_expenses.length}',
+                                    onTap: _openExpensesSheet,
+                                  ),
+                                ),
+                                SizedBox(
+                                  width: cardWidth,
+                                  child: UnifiedMetricCard(
+                                    title: S.netProfitCard,
+                                    amount: _view.net,
+                                    icon: Icons.emoji_events_rounded,
+                                    highlighted: true,
+                                  ),
+                                ),
+                                SizedBox(
+                                  width: cardWidth,
+                                  child: UnifiedMetricCard(
+                                    title: S.goodsPurchasesCard,
+                                    amount: _view.goodsTotal,
+                                    icon: Icons.inventory_2_rounded,
+                                    iconColor: const Color(0xFFC29024),
+                                    badge: _goods.isEmpty ? null : '${_goods.length}',
+                                    onTap: _openGoodsSheet,
+                                  ),
+                                ),
+                              ],
+                            );
                           },
                         ),
-                        if (_expenses.isNotEmpty) ...[
-                          const SizedBox(height: 6),
-                          ..._expenses.map((e) => _entryRow(e, kBad)),
-                        ],
                         const SizedBox(height: 12),
-                        const Divider(),
-                        const SizedBox(height: 4),
-                        // السلع
-                        Row(
-                          children: [
-                            const Icon(Icons.inventory_2_rounded, size: 18, color: kEmerald),
-                            const SizedBox(width: 6),
-                            Text('${S.shopGoods} — ${fmtMoney(_view?.goodsTotal ?? 0)}',
-                                style: const TextStyle(fontWeight: FontWeight.w700, color: kEmeraldDark, fontSize: 13.5)),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        EntryAdder(
-                          label: S.amountShort,
-                          addLabel: S.add,
-                          icon: Icons.add_rounded,
-                          onAdd: (a, n) async {
-                            await _shop.addGoods(_dateIso, a, n);
-                            await _load();
-                          },
-                        ),
-                        if (_goods.isNotEmpty) ...[
-                          const SizedBox(height: 6),
-                          ..._goods.map((e) => _entryRow(e, kEmerald)),
-                        ],
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 12),
 
-                  // الربح اليومي والصافي
-                  PremiumCard(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        TextField(
-                          controller: _dailyProfit,
-                          keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
-                          textDirection: TextDirection.ltr,
-                          decoration: InputDecoration(
-                            labelText: S.dailyProfit,
-                            suffixText: 'DH',
-                            filled: true,
-                            fillColor: kGoldSoft.withValues(alpha: 0.35),
-                            focusedBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(14),
-                              borderSide: const BorderSide(color: kGold, width: 2),
-                            ),
-                            prefixIcon: const Icon(Icons.savings_rounded, color: Color(0xFF8A6D1B)),
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(S.dailyProfitNote, style: const TextStyle(fontSize: 11, color: kMuted)),
-                        const SizedBox(height: 12),
-                        Container(
-                          padding: const EdgeInsets.all(14),
-                          decoration: BoxDecoration(
-                            gradient: kBrandGradient,
-                            borderRadius: BorderRadius.circular(16),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                        // 3) اختصار التحويل من المحل إلى البيت
+                        PremiumCard(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                          child: Row(
                             children: [
-                              _calcRow(S.prevLacis, _view?.prevLacis ?? 0, kIvory),
-                              const SizedBox(height: 6),
-                              _calcRow(S.expensesTotal, _view?.expensesTotal ?? 0, kIvory),
-                              const SizedBox(height: 6),
-                              _calcRow(S.goodsTotal, _view?.goodsTotal ?? 0, kIvory),
-                              const Padding(padding: EdgeInsets.symmetric(vertical: 10), child: Divider(color: Color(0x55FFFFFF))),
-                              Row(
-                                children: [
-                                  const Icon(Icons.verified_rounded, color: kGold, size: 20),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(S.netProfit, style: const TextStyle(color: kIvory, fontWeight: FontWeight.w700, fontSize: 13.5)),
-                                  ),
-                                  Text(
-                                    fmtMoney(_netPreview),
-                                    textDirection: TextDirection.ltr,
-                                    style: const TextStyle(color: kGold, fontWeight: FontWeight.w800, fontSize: 21),
-                                  ),
-                                ],
+                              Container(
+                                width: 42,
+                                height: 42,
+                                decoration: BoxDecoration(
+                                  color: kGold.withValues(alpha: 0.16),
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: const Icon(Icons.swap_horiz_rounded, color: Color(0xFF8A6D1B), size: 24),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      S.transferShopHomeTitle,
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 13.5,
+                                        color: night ? kNightText : kEmeraldDark,
+                                      ),
+                                    ),
+                                    Text(
+                                      fmtMoney(_view.dailyProfit),
+                                      textDirection: TextDirection.ltr,
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 14,
+                                        color: night ? kNightGold : const Color(0xFF8A6D1B),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: S.edit,
+                                onPressed: _editDailyProfitDirect,
+                                icon: Icon(Icons.edit_outlined, size: 20, color: night ? kNightMuted : kMuted),
+                              ),
+                              FilledButton.tonalIcon(
+                                onPressed: _openTransferScreen,
+                                icon: const Icon(Icons.send_rounded, size: 17),
+                                label: Text(S.transferFromShopCard, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: kEmerald,
+                                  foregroundColor: kWhite,
+                                  minimumSize: const Size(0, 40),
+                                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                ),
                               ),
                             ],
                           ),
                         ),
+                        const SizedBox(height: 14),
+
+                        // 4) سجل عمليات المحل لليوم مع الإضافة والتعديل
+                        _buildOperationsLog(context),
                       ],
                     ),
                   ),
-                  const SizedBox(height: 14),
-                  PrimaryButton(label: S.saveDay, icon: Icons.save_rounded, gold: true, onPressed: _saving ? null : _save),
-                ],
-              ),
-            ),
-    );
-  }
-
-  Widget _entryRow(LedgerEntry e, Color color) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 3),
-      child: Row(
-        children: [
-          const Icon(Icons.remove_rounded, size: 16, color: kMuted),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Text(
-              e.note?.isNotEmpty == true ? e.note! : '—',
-              style: const TextStyle(fontSize: 13, color: kEmeraldDark),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-          Text(
-            fmtMoney(e.amount),
-            textDirection: TextDirection.ltr,
-            style: TextStyle(fontWeight: FontWeight.w700, color: color, fontSize: 13),
           ),
         ],
       ),
     );
   }
 
-  Widget _calcRow(String label, double value, Color textColor) {
-    return Row(
-      children: [
-        Expanded(child: Text(label, style: TextStyle(color: textColor.withValues(alpha: 0.85), fontSize: 12.5))),
-        Text(fmtMoney(value), textDirection: TextDirection.ltr, style: TextStyle(color: textColor, fontWeight: FontWeight.w700, fontSize: 13)),
-      ],
+  Widget _buildOperationsLog(BuildContext context) {
+    final night = nightOf(context);
+    final hasAny = _expenses.isNotEmpty || _goods.isNotEmpty || _view.worker > 0 || _view.dailyProfit != 0;
+
+    return PremiumCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: SectionHeader(
+                  icon: Icons.history_edu_rounded,
+                  title: S.shopOpsLogTitle,
+                ),
+              ),
+              TextButton.icon(
+                onPressed: _openExpensesSheet,
+                icon: const Icon(Icons.add_rounded, size: 17),
+                label: Text(S.shopExpenses, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+              ),
+              TextButton.icon(
+                onPressed: _openGoodsSheet,
+                icon: const Icon(Icons.add_rounded, size: 17),
+                label: Text(S.goodsTotalLabel, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          if (!hasAny)
+            EmptyState(icon: Icons.receipt_long_outlined, message: S.noShopOpsToday)
+          else ...[
+            if (_view.worker > 0)
+              _buildFixedLogRow(
+                context,
+                icon: Icons.person_rounded,
+                tint: kEmerald,
+                title: S.workerWeeklyCard,
+                amount: _view.worker,
+                onEdit: _editWorker,
+              ),
+            if (_view.dailyProfit != 0)
+              _buildFixedLogRow(
+                context,
+                icon: Icons.swap_horiz_rounded,
+                tint: const Color(0xFFC29024),
+                title: S.opShopProfit,
+                amount: _view.dailyProfit,
+                onEdit: _editDailyProfitDirect,
+              ),
+            for (final e in _expenses)
+              _buildEditableLogRow(
+                context,
+                entry: e,
+                categoryLabel: S.shopExpensesCard,
+                icon: Icons.receipt_long_rounded,
+                tint: night ? kNightError : kBad,
+                onUpdate: (a, n) async {
+                  await _shop.updateExpense(e.id!, a, n);
+                  await _load();
+                  _notifyChanged();
+                },
+                onDelete: () async {
+                  await _shop.deleteExpense(e.id!);
+                  await _load();
+                  _notifyChanged();
+                },
+              ),
+            for (final g in _goods)
+              _buildEditableLogRow(
+                context,
+                entry: g,
+                categoryLabel: S.goodsPurchasesCard,
+                icon: Icons.inventory_2_rounded,
+                tint: const Color(0xFFC29024),
+                onUpdate: (a, n) async {
+                  await _shop.updateGoods(g.id!, a, n);
+                  await _load();
+                  _notifyChanged();
+                },
+                onDelete: () async {
+                  await _shop.deleteGoods(g.id!);
+                  await _load();
+                  _notifyChanged();
+                },
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFixedLogRow(
+    BuildContext context, {
+    required IconData icon,
+    required Color tint,
+    required String title,
+    required double amount,
+    required VoidCallback onEdit,
+  }) {
+    final night = nightOf(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: Row(
+        children: [
+          Container(
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(
+              color: tint.withValues(alpha: 0.13),
+              borderRadius: BorderRadius.circular(11),
+            ),
+            child: Icon(icon, size: 19, color: tint),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              title,
+              style: TextStyle(
+                fontWeight: FontWeight.w700,
+                fontSize: 13,
+                color: night ? kNightText : kEmeraldDark,
+              ),
+            ),
+          ),
+          Text(
+            fmtMoney(amount),
+            textDirection: TextDirection.ltr,
+            style: TextStyle(
+              fontWeight: FontWeight.w800,
+              fontSize: 13.5,
+              color: night ? kNightText : kEmeraldDark,
+            ),
+          ),
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            tooltip: S.edit,
+            onPressed: onEdit,
+            icon: Icon(Icons.edit_rounded, size: 18, color: night ? kNightEmerald : kEmerald),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEditableLogRow(
+    BuildContext context, {
+    required LedgerEntry entry,
+    required String categoryLabel,
+    required IconData icon,
+    required Color tint,
+    required Future<void> Function(double amount, String? note) onUpdate,
+    required Future<void> Function() onDelete,
+  }) {
+    final night = nightOf(context);
+    final hasNote = entry.note != null && entry.note!.trim().isNotEmpty;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: Row(
+        children: [
+          Container(
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(
+              color: tint.withValues(alpha: 0.13),
+              borderRadius: BorderRadius.circular(11),
+            ),
+            child: Icon(icon, size: 19, color: tint),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  hasNote ? entry.note! : categoryLabel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13,
+                    color: night ? kNightText : kEmeraldDark,
+                  ),
+                ),
+                if (hasNote)
+                  Text(
+                    categoryLabel,
+                    style: TextStyle(fontSize: 10.5, color: night ? kNightMuted : kMuted),
+                  ),
+              ],
+            ),
+          ),
+          Text(
+            fmtMoney(entry.amount),
+            textDirection: TextDirection.ltr,
+            style: TextStyle(
+              fontWeight: FontWeight.w800,
+              fontSize: 13.5,
+              color: tint,
+            ),
+          ),
+          if (entry.id != null)
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              tooltip: S.edit,
+              onPressed: () => showEditEntryDialog(
+                context,
+                title: S.editOperation,
+                entry: entry,
+                onUpdate: onUpdate,
+                onDelete: onDelete,
+              ),
+              icon: Icon(Icons.edit_rounded, size: 18, color: night ? kNightEmerald : kEmerald),
+            ),
+        ],
+      ),
     );
   }
 }
