@@ -100,6 +100,7 @@ jobs:
           def escape_prop(val: str) -> str:
               out = []
               for idx, ch in enumerate(val):
+                  code = ord(ch)
                   if ch == "\\":
                       out.append("\\\\")
                   elif ch == "\n":
@@ -108,8 +109,15 @@ jobs:
                       out.append("\\r")
                   elif ch == "\t":
                       out.append("\\t")
+                  elif ch == "\f":
+                      out.append("\\f")
                   elif ch in ("=", ":", "#", "!") or (idx == 0 and ch == " "):
                       out.append("\\" + ch)
+                  elif code < 0x20 or code > 0x7E:
+                      u16 = ch.encode("utf-16-be")
+                      for i in range(0, len(u16), 2):
+                          unit = (u16[i] << 8) | u16[i + 1]
+                          out.append(f"\\u{unit:04x}")
                   else:
                       out.append(ch)
               return "".join(out)
@@ -124,7 +132,7 @@ jobs:
 
           props_path = os.path.join("android", "key.properties")
           fd_props = os.open(props_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-          with os.fdopen(fd_props, "w", encoding="utf-8") as f:
+          with os.fdopen(fd_props, "w", encoding="ascii") as f:
               f.write(props_content)
           PY
 
@@ -235,8 +243,9 @@ jobs:
           set -euo pipefail
           mkdir -p "${HOME}/.gradle"
           cat <<'EOF' > "${HOME}/.gradle/gradle.properties"
-          org.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1024m -XX:ReservedCodeCacheSize=256m -Dfile.encoding=UTF-8
-          org.gradle.parallel=true
+          org.gradle.jvmargs=-Xmx3072m -XX:MaxMetaspaceSize=768m -XX:ReservedCodeCacheSize=256m -XX:+HeapDumpOnOutOfMemoryError -Dfile.encoding=UTF-8
+          org.gradle.workers.max=2
+          org.gradle.parallel=false
           org.gradle.daemon=false
           EOF
 
