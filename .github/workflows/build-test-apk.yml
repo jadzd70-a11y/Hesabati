@@ -152,9 +152,9 @@ jobs:
           echo "${PKG_LINE}"
           echo "${NATIVE_LINE}"
 
-          PKG_NAME="$(echo "${PKG_LINE}" | sed -n "s/.*name='\([^']*\)'.*/\1/p")"
-          VER_CODE="$(echo "${PKG_LINE}" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p")"
-          VER_NAME="$(echo "${PKG_LINE}" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")"
+          PKG_NAME="$(echo "${PKG_LINE}" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")"
+          VER_CODE="$(echo "${PKG_LINE}" | sed -n "s/.* versionCode='\([^']*\)'.*/\1/p")"
+          VER_NAME="$(echo "${PKG_LINE}" | sed -n "s/.* versionName='\([^']*\)'.*/\1/p")"
 
           if [ "${PKG_NAME}" != "ma.hesabati.hesabati.test" ]; then
             echo "::error::Expected package 'ma.hesabati.hesabati.test' but got '${PKG_NAME}'"
