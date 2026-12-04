@@ -14,6 +14,8 @@ val keystoreProperties = Properties().apply {
     }
 }
 
+val isSideBySideTestBuild = providers.gradleProperty("hesabatiTestPackage").orNull == "true"
+
 android {
     namespace = "ma.hesabati.hesabati"
     compileSdk = 36
@@ -24,7 +26,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "ma.hesabati.hesabati"
+        applicationId = if (isSideBySideTestBuild) "ma.hesabati.hesabati.test" else "ma.hesabati.hesabati"
         minSdk = flutter.minSdkVersion
         targetSdk = 36
         versionCode = flutter.versionCode
@@ -42,7 +44,11 @@ android {
 
     buildTypes {
         release {
-            signingConfig = signingConfigs.getByName("release")
+            signingConfig = if (isSideBySideTestBuild) {
+                signingConfigs.getByName("debug")
+            } else {
+                signingConfigs.getByName("release")
+            }
         }
     }
 }
