@@ -576,13 +576,17 @@ void main() {
       }
 
       // الضغط على «تحديث الآن» -> المحاولة الأولى تفشل بسبب انقطاع الإنترنت -> يظهر زر «إعادة المحاولة»
+      await tester.ensureVisible(find.text(S.updateNowBtn));
+      await tester.pump(const Duration(milliseconds: 100));
       await tester.tap(find.text(S.updateNowBtn));
-      await _pumpRealAsync(tester, steps: 8);
+      await _pumpRealAsync(tester, steps: 15);
       expect(find.text(S.retryDownloadBtn), findsOneWidget);
 
       // الضغط على «إعادة المحاولة» -> ينجح التحميل والتحقق ويفتح مثبّت أندرويد الرسمي دون ادعاء التثبيت المسبق!
+      await tester.ensureVisible(find.text(S.retryDownloadBtn));
+      await tester.pump(const Duration(milliseconds: 100));
       await tester.tap(find.text(S.retryDownloadBtn));
-      await _pumpRealAsync(tester, steps: 10);
+      await _pumpRealAsync(tester, steps: 25);
       expect(find.text(S.installerOpenedTitle), findsOneWidget);
       expect(bridge.launchedInstallerPaths.length, 1);
 
