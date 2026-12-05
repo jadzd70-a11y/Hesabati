@@ -63,8 +63,8 @@ class MainShell extends StatefulWidget {
 }
 
 class _MainShellState extends State<MainShell> {
-  /// -1 = لوحة القيادة، 0..3 = الأقسام (محل، بيت، بنك، تقارير)
-  int _tab = -1;
+  /// يفتح مباشرةً على صفحة المحل (0) بدلاً من اللوحة القديمة (-1)
+  int _tab = 0;
 
   final _shopKey = GlobalKey<ShopScreenState>();
   final _homeKey = GlobalKey<HomeBoxScreenState>();

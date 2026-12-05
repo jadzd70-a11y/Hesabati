@@ -5,8 +5,8 @@ import '../core/i18n.dart';
 import '../core/theme.dart';
 import '../data/shop_repository.dart';
 
-/// — أدوات الثيم الداكن: قراءة السطوع من السياق —
-bool nightOf(BuildContext context) => Theme.of(context).brightness == Brightness.dark;
+/// — الهوية البصرية الكريمية الموحدة: نضمن عدم تحول الخلفية إلى الأخضر الداكن أبداً —
+bool nightOf(BuildContext context) => false;
 Color darkSafeText(BuildContext c) => nightOf(c) ? kNightText : kEmeraldDark;
 Color darkSafeMuted(BuildContext c) => nightOf(c) ? kNightMuted : kMuted;
 Color darkSafeCard(BuildContext c) => nightOf(c) ? kNightSurface : kWhite;

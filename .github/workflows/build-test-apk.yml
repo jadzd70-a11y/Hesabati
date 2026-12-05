@@ -1,16 +1,6 @@
 name: Build Hesabati Side-by-Side Test APK
 
 on:
-  push:
-    branches:
-      - 'arena/38ef2884-hesabati'
-    paths:
-      - 'lib/**'
-      - 'assets/**'
-      - 'android/**'
-      - 'pubspec.yaml'
-      - 'pubspec.lock'
-      - '.github/workflows/build-test-apk.yml'
   workflow_dispatch:
     inputs:
       run_tests:
