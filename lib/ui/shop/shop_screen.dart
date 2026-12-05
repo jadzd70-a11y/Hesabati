@@ -562,72 +562,74 @@ class ShopScreenState extends State<ShopScreen> {
     bool editable = false,
     bool isNegative = false,
   }) {
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
+    return Container(
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFF095B43), Color(0xFF053C2C)],
+        ),
         borderRadius: BorderRadius.circular(22),
-        child: Ink(
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
-          decoration: BoxDecoration(
-            gradient: const LinearGradient(
-              begin: Alignment.topRight,
-              end: Alignment.bottomLeft,
-              colors: [Color(0xFF095B43), Color(0xFF043A2B)],
-            ),
-            borderRadius: BorderRadius.circular(22),
-            border: Border.all(color: _kGoldFrame, width: 1.5),
-            boxShadow: const [
-              BoxShadow(color: Color(0x2E033629), blurRadius: 18, offset: Offset(0, 8)),
-            ],
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            label,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: kWhite,
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
+        border: Border.all(color: _kGoldFrame, width: 1.5),
+        boxShadow: const [
+          BoxShadow(color: Color(0x28033629), blurRadius: 16, offset: Offset(0, 7)),
+        ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(22),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: kWhite,
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
                           ),
-                        ),
-                        if (editable) ...[
-                          const SizedBox(width: 6),
-                          Icon(Icons.edit_rounded, size: 15, color: _kGoldBright.withValues(alpha: 0.9)),
+                          if (editable) ...[
+                            const SizedBox(width: 6),
+                            Icon(Icons.edit_rounded, size: 15, color: _kGoldBright.withValues(alpha: 0.9)),
+                          ],
                         ],
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: AlignmentDirectional.centerStart,
-                      child: Text(
-                        fmtMoney(amount),
-                        textDirection: TextDirection.ltr,
-                        style: TextStyle(
-                          color: isNegative ? const Color(0xFFFF9E88) : _kGoldBright,
-                          fontSize: 29,
-                          fontWeight: FontWeight.w900,
-                          letterSpacing: 0.3,
+                      ),
+                      const SizedBox(height: 6),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: AlignmentDirectional.centerStart,
+                        child: Text(
+                          fmtMoney(amount),
+                          textDirection: TextDirection.ltr,
+                          style: TextStyle(
+                            color: isNegative ? const Color(0xFFFF9E88) : _kGoldBright,
+                            fontSize: 29,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: 0.3,
+                          ),
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-              const SizedBox(width: 14),
-              emblem,
-            ],
+                const SizedBox(width: 14),
+                emblem,
+              ],
+            ),
           ),
         ),
       ),
@@ -645,91 +647,96 @@ class ShopScreenState extends State<ShopScreen> {
     VoidCallback? onTap,
   }) {
     final tint = iconColor ?? kEmerald;
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
+    return Container(
+      decoration: BoxDecoration(
+        color: _kCardSurface,
         borderRadius: BorderRadius.circular(18),
-        child: Ink(
-          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 13),
-          decoration: BoxDecoration(
-            color: _kCardSurface,
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: _kCardBorder, width: 1.1),
-            boxShadow: const [
-              BoxShadow(color: Color(0x14262012), blurRadius: 12, offset: Offset(0, 5)),
-            ],
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: kEmeraldDark,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  if (customIcon != null)
-                    customIcon
-                  else
-                    Container(
-                      width: 32,
-                      height: 32,
-                      decoration: BoxDecoration(
-                        color: tint.withValues(alpha: 0.13),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Icon(icon, color: tint, size: 19),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: AlignmentDirectional.centerStart,
-                      child: Text(
-                        fmtMoney(amount),
-                        textDirection: TextDirection.ltr,
-                        style: const TextStyle(
-                          color: kEmeraldDark,
-                          fontSize: 18,
-                          fontWeight: FontWeight.w900,
+        border: Border.all(color: _kCardBorder, width: 1.1),
+        boxShadow: const [
+          BoxShadow(color: Color(0x14262012), blurRadius: 12, offset: Offset(0, 5)),
+        ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(18),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: AlignmentDirectional.centerStart,
+                        child: Text(
+                          title,
+                          maxLines: 1,
+                          style: const TextStyle(
+                            color: kEmeraldDark,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                  if (countBadge != null)
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: kEmerald.withValues(alpha: 0.10),
-                        borderRadius: BorderRadius.circular(999),
+                    const SizedBox(width: 6),
+                    if (customIcon != null)
+                      customIcon
+                    else
+                      Container(
+                        width: 31,
+                        height: 31,
+                        decoration: BoxDecoration(
+                          color: tint.withValues(alpha: 0.13),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Icon(icon, color: tint, size: 18),
                       ),
-                      child: Text(
-                        '$countBadge',
-                        style: const TextStyle(
-                          color: kEmerald,
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w800,
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: AlignmentDirectional.centerStart,
+                        child: Text(
+                          fmtMoney(amount),
+                          textDirection: TextDirection.ltr,
+                          style: const TextStyle(
+                            color: kEmeraldDark,
+                            fontSize: 18,
+                            fontWeight: FontWeight.w900,
+                          ),
                         ),
                       ),
                     ),
-                ],
-              ),
-            ],
+                    if (countBadge != null)
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: kEmerald.withValues(alpha: 0.10),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          '$countBadge',
+                          style: const TextStyle(
+                            color: kEmerald,
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       ),
