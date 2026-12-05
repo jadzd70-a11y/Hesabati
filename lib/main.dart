@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
+import 'core/formatters.dart';
 import 'core/i18n.dart';
 import 'core/theme.dart';
 import 'data/app_database.dart';
@@ -55,9 +56,10 @@ class _HesabatiAppState extends State<HesabatiApp> {
             return MaterialApp(
               title: 'Hesabati',
               debugShowCheckedModeBanner: false,
-              locale: Locale(lang == AppLang.ar ? 'ar' : 'fr'),
-              supportedLocales: const [Locale('ar'), Locale('fr')],
+              locale: lang == AppLang.ar ? const Locale('ar', 'MA') : const Locale('fr'),
+              supportedLocales: const [Locale('ar', 'MA'), Locale('ar'), Locale('fr')],
               localizationsDelegates: const [
+                WesternDigitsMaterialLocalizationsDelegate(),
                 GlobalMaterialLocalizations.delegate,
                 GlobalWidgetsLocalizations.delegate,
                 GlobalCupertinoLocalizations.delegate,

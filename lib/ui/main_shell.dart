@@ -230,6 +230,7 @@ class _MainShellState extends State<MainShell> {
             service: widget.service,
             onDashboard: _goDashboard,
             onOpenSettings: _openSettings,
+            onDataChanged: _reloadAllTabs,
           ),
         ],
       ),

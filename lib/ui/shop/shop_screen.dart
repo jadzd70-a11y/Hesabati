@@ -707,7 +707,8 @@ class ShopScreenState extends State<ShopScreen> {
                           borderRadius: BorderRadius.circular(999),
                         ),
                         child: Text(
-                          '$countBadge',
+                          fmtInt(countBadge),
+                          textDirection: TextDirection.ltr,
                           style: const TextStyle(
                             color: kEmerald,
                             fontSize: 10.5,
@@ -965,7 +966,7 @@ class ShopScreenState extends State<ShopScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  hasNote ? entry.note! : categoryLabel,
+                  hasNote ? toWesternDigits(entry.note!) : categoryLabel,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(

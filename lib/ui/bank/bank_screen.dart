@@ -574,6 +574,7 @@ class _BankWithdrawSheetState extends State<_BankWithdrawSheet> {
 
                 TextField(
                   controller: _amountCtrl,
+                  inputFormatters: const [westernDigitsInputFormatter],
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
                   textDirection: TextDirection.ltr,
                   style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 19),

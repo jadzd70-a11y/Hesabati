@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/formatters.dart';
 import '../../core/i18n.dart';
 import '../../core/theme.dart';
 import '../../data/auth_repository.dart';
@@ -135,6 +136,7 @@ class _LoginScreenState extends State<LoginScreen> {
             const SizedBox(height: 16),
             TextField(
               controller: _phone,
+              inputFormatters: const [westernDigitsInputFormatter],
               keyboardType: TextInputType.phone,
               textDirection: TextDirection.ltr,
               textAlign: TextAlign.start,
@@ -147,6 +149,7 @@ class _LoginScreenState extends State<LoginScreen> {
             const SizedBox(height: 12),
             TextField(
               controller: _pin,
+              inputFormatters: const [westernDigitsInputFormatter],
               obscureText: _obscure,
               keyboardType: TextInputType.number,
               textDirection: TextDirection.ltr,

@@ -216,6 +216,7 @@ class _ShopHomeTransferScreenState extends State<ShopHomeTransferScreen> {
                             Expanded(
                               child: TextField(
                                 controller: _amountCtrl,
+                                inputFormatters: const [westernDigitsInputFormatter],
                                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                                 textDirection: TextDirection.ltr,
                                 textAlign: TextAlign.center,

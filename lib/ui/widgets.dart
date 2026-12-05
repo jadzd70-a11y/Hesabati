@@ -445,14 +445,14 @@ class OpTile extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  title,
+                  toWesternDigits(title),
                   style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: night ? kNightText : kEmeraldDark),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
                 if (subtitle != null && subtitle!.isNotEmpty)
                   Text(
-                    subtitle!,
+                    toWesternDigits(subtitle!),
                     style: TextStyle(fontSize: 10.5, color: night ? kNightMuted : kMuted),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -670,6 +670,7 @@ class AmountTextField extends StatelessWidget {
   Widget build(BuildContext context) {
     return TextField(
       controller: controller,
+      inputFormatters: const [westernDigitsInputFormatter],
       keyboardType: TextInputType.numberWithOptions(decimal: true, signed: allowNegative),
       textDirection: TextDirection.ltr,
       style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17, color: nightOf(context) ? kNightText : null),
@@ -740,6 +741,7 @@ class _EntryAdderState extends State<EntryAdder> {
           flex: 5,
           child: TextField(
             controller: _amount,
+            inputFormatters: const [westernDigitsInputFormatter],
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             textDirection: TextDirection.ltr,
             onSubmitted: (_) => _submit(),
@@ -877,6 +879,7 @@ class _AmountDialogState extends State<AmountDialog> {
           TextField(
             controller: _amount,
             autofocus: true,
+            inputFormatters: const [westernDigitsInputFormatter],
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             textDirection: TextDirection.ltr,
             style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 18),
@@ -1661,6 +1664,7 @@ Future<double?> showSingleValueDialog(
               TextField(
                 controller: ctrl,
                 autofocus: true,
+                inputFormatters: const [westernDigitsInputFormatter],
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 textDirection: TextDirection.ltr,
                 style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 19),
@@ -1809,6 +1813,7 @@ Future<void> showEditEntryDialog(
               TextField(
                 controller: amountCtrl,
                 autofocus: true,
+                inputFormatters: const [westernDigitsInputFormatter],
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 textDirection: TextDirection.ltr,
                 style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 18),

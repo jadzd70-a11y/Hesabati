@@ -336,6 +336,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget _dialogField(TextEditingController controller, String label) {
     return TextField(
       controller: controller,
+      inputFormatters: const [westernDigitsInputFormatter],
       obscureText: true,
       keyboardType: TextInputType.number,
       textDirection: TextDirection.ltr,
@@ -735,7 +736,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               ),
                             ),
                             Text(
-                              widget.account.phone,
+                              toWesternDigits(widget.account.phone),
                               textDirection: TextDirection.ltr,
                               style: TextStyle(
                                 color: night ? kNightMuted : kMuted,

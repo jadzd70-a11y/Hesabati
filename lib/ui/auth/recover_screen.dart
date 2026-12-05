@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/formatters.dart';
 import '../../core/i18n.dart';
 import '../../core/theme.dart';
 import '../../data/auth_repository.dart';
@@ -161,6 +162,7 @@ class _RecoverScreenState extends State<RecoverScreen> {
             const SizedBox(height: 12),
             TextField(
               controller: _phone,
+              inputFormatters: const [westernDigitsInputFormatter],
               keyboardType: TextInputType.phone,
               textDirection: TextDirection.ltr,
               enabled: !_sent,
@@ -228,6 +230,7 @@ class _RecoverScreenState extends State<RecoverScreen> {
             if (_sent) ...[
               TextField(
                 controller: _token,
+                inputFormatters: const [westernDigitsInputFormatter],
                 keyboardType: TextInputType.number,
                 textDirection: TextDirection.ltr,
                 maxLength: 8,
@@ -240,6 +243,7 @@ class _RecoverScreenState extends State<RecoverScreen> {
               const SizedBox(height: 10),
               TextField(
                 controller: _newPin,
+                inputFormatters: const [westernDigitsInputFormatter],
                 obscureText: true,
                 keyboardType: TextInputType.number,
                 textDirection: TextDirection.ltr,
@@ -253,6 +257,7 @@ class _RecoverScreenState extends State<RecoverScreen> {
               const SizedBox(height: 10),
               TextField(
                 controller: _confirmPin,
+                inputFormatters: const [westernDigitsInputFormatter],
                 obscureText: true,
                 keyboardType: TextInputType.number,
                 textDirection: TextDirection.ltr,

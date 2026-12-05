@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/formatters.dart';
 import '../../core/i18n.dart';
 import '../../core/theme.dart';
 import '../../data/auth_repository.dart';
@@ -117,6 +118,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
             const SizedBox(height: 10),
             TextField(
               controller: _phone,
+              inputFormatters: const [westernDigitsInputFormatter],
               keyboardType: TextInputType.phone,
               textDirection: TextDirection.ltr,
               decoration: InputDecoration(
@@ -128,6 +130,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
             const SizedBox(height: 10),
             TextField(
               controller: _pin,
+              inputFormatters: const [westernDigitsInputFormatter],
               obscureText: _obscure,
               keyboardType: TextInputType.number,
               textDirection: TextDirection.ltr,
@@ -146,6 +149,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
             const SizedBox(height: 10),
             TextField(
               controller: _confirm,
+              inputFormatters: const [westernDigitsInputFormatter],
               obscureText: true,
               keyboardType: TextInputType.number,
               textDirection: TextDirection.ltr,

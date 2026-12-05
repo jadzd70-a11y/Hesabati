@@ -60,7 +60,7 @@ jobs:
           fi
 
           TEST_LOG="$(mktemp)"
-          if ! flutter test test/hesabati_test.dart test/auth_test.dart test/savings_test.dart test/ledger_redesign_test.dart test/shop_screen_test.dart test/backup_safety_test.dart test/auth_and_shop_cash_test.dart 2>&1 | tee "${TEST_LOG}"; then
+          if ! flutter test test/hesabati_test.dart test/auth_test.dart test/savings_test.dart test/ledger_redesign_test.dart test/shop_screen_test.dart test/backup_safety_test.dart test/auth_and_shop_cash_test.dart test/reports_and_numerals_test.dart 2>&1 | tee "${TEST_LOG}"; then
             SUMMARY="$(tail -n 30 "${TEST_LOG}" | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g')"
             echo "::error title=flutter test failed::${SUMMARY}"
             exit 1
@@ -68,14 +68,14 @@ jobs:
           PASS_LINE="$(grep -E 'tests passed|All tests passed' "${TEST_LOG}" | tail -n 1 | sed 's/%/%25/g;s/\r//g' || true)"
           echo "::notice title=Flutter Tests Passed::${PASS_LINE:-All tests passed}"
 
-      - name: Launch real HesabatiApp in mobile viewport & capture live screenshot
+      - name: Launch real Hesabati Comprehensive Reports in mobile viewport & capture live screenshot
         run: |
           set -euo pipefail
           flutter config --enable-linux-desktop
           flutter create --platforms=linux .
 
-          # Patch GTK window to undecorated fullscreen mobile portrait (412x915 @ 2x = 824x1830)
-          python3 -c 'p="linux/runner/my_application.cc"; s=open(p).read(); s=s.replace("gtk_window_set_default_size(window, 1280, 720);", "gtk_window_set_decorated(window, FALSE);\n  gtk_window_set_default_size(window, 412, 915);\n  gtk_window_fullscreen(window);"); open(p,"w").write(s)'
+          # Patch GTK window to undecorated fullscreen mobile portrait (412x1360 @ 2x = 824x2720)
+          python3 -c 'p="linux/runner/my_application.cc"; s=open(p).read(); s=s.replace("gtk_window_set_default_size(window, 1280, 720);", "gtk_window_set_decorated(window, FALSE);\n  gtk_window_set_default_size(window, 412, 1360);\n  gtk_window_fullscreen(window);"); open(p,"w").write(s)'
 
           # Temporarily expose sqflite_common_ffi to the Linux desktop runner (reverted right after screenshot)
           python3 -c 'p="pubspec.yaml"; s=open(p).read(); s=s.replace("  sqflite: ^2.4.6\n", "  sqflite: ^2.4.6\n  sqflite_common_ffi: ^2.4.7\n"); open(p,"w").write(s)'
@@ -84,6 +84,7 @@ jobs:
           cat <<'DART' > lib/_live_preview_main.dart
           import 'dart:io';
           import 'package:flutter/material.dart';
+          import 'package:flutter_localizations/flutter_localizations.dart';
           import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
           import 'core/formatters.dart';
@@ -91,15 +92,16 @@ jobs:
           import 'core/theme.dart';
           import 'data/app_database.dart';
           import 'data/auth_repository.dart';
+          import 'data/ledger_repository.dart';
           import 'data/shop_repository.dart';
-          import 'main.dart';
+          import 'ui/reports/reports_screen.dart';
 
           Future<void> main() async {
             WidgetsFlutterBinding.ensureInitialized();
             sqfliteFfiInit();
             databaseFactory = databaseFactoryFfi;
 
-            final tmp = await Directory.systemTemp.createTemp('hesabati_live_preview_');
+            final tmp = await Directory.systemTemp.createTemp('hesabati_reports_preview_');
             final auth = AuthRepository(tmp.path);
             final reg = await auth.register(
               name: 'أحمد الإدريسي',
@@ -109,30 +111,62 @@ jobs:
 
             final dbService = DatabaseService(auth.ledgerPathFor(reg.account!.id));
             final shop = ShopRepository(dbService);
+            final ledger = LedgerRepository(dbService);
+
             final now = DateTime.now();
             final today = DateTime(now.year, now.month, now.day);
-            final yesterday = today.subtract(const Duration(days: 1));
+            final d3 = today.subtract(const Duration(days: 3));
+            final d2 = today.subtract(const Duration(days: 2));
+            final d1 = today.subtract(const Duration(days: 1));
 
-            await shop.saveDay(
-              date: isoDate(yesterday),
-              lacisToday: 2850,
-              worker: 0,
-              dailyProfit: 0,
+            await ledger.saveOpeningBalances(
+              shop: 450,
+              home: 1800,
+              bank: 12000,
+              savings: 3500,
+              startDate: isoDate(d3),
             );
-            await shop.addExpense(isoDate(today), 270, 'فاتورة الكهرباء');
-            await shop.addExpense(isoDate(today), 150, 'أكياس ومستلزمات');
-            await shop.addGoods(isoDate(today), 1200, 'سلعة الجملة');
-            await shop.saveDay(
-              date: isoDate(today),
-              lacisToday: 3400,
-              worker: 800,
-              dailyProfit: 0,
-            );
+
+            await shop.saveDay(date: isoDate(d3), lacisToday: 520, worker: 100, dailyProfit: 650);
+            await shop.addGoods(isoDate(d3), 380, 'تموين السلع');
+
+            await shop.saveDay(date: isoDate(d2), lacisToday: 480, worker: 100, dailyProfit: 720);
+            await shop.addExpense(isoDate(d2), 95, 'مستلزمات المحل');
+
+            await shop.saveDay(date: isoDate(d1), lacisToday: 610, worker: 100, dailyProfit: 840);
+            await shop.addGoods(isoDate(d1), 540, 'بضاعة الجملة');
+
+            await shop.saveDay(date: isoDate(today), lacisToday: 680, worker: 120, dailyProfit: 950);
+            await shop.addExpense(isoDate(today), 140, 'فاتورة الكهرباء');
+            await shop.addGoods(isoDate(today), 620, 'سلع يومية');
+
+            await ledger.addHomeOtherIncome(isoDate(d1), 500, 'مدخول إضافي');
+            await ledger.addHomeExpense(isoDate(today), 210, 'مصاريف البيت');
+            await ledger.bankDeposit(date: isoDate(today), amount: 1500, note: 'إيداع بنكي');
+            await ledger.savingsDeposit(date: isoDate(today), amount: 600, note: 'ادخار شهري');
 
             AppLanguage.instance.setLang(AppLang.ar);
             AppThemeMode.instance.setMode(ThemeMode.light);
 
-            runApp(HesabatiApp(auth: auth, serviceOverride: dbService));
+            runApp(
+              MaterialApp(
+                debugShowCheckedModeBanner: false,
+                locale: const Locale('ar', 'MA'),
+                supportedLocales: const [Locale('ar', 'MA'), Locale('ar'), Locale('fr')],
+                localizationsDelegates: const [
+                  WesternDigitsMaterialLocalizationsDelegate(),
+                  GlobalMaterialLocalizations.delegate,
+                  GlobalWidgetsLocalizations.delegate,
+                  GlobalCupertinoLocalizations.delegate,
+                ],
+                theme: buildHesabatiTheme(),
+                home: ReportsScreen(
+                  service: dbService,
+                  onDashboard: () {},
+                  onOpenSettings: () {},
+                ),
+              ),
+            );
           }
           DART
 
@@ -144,7 +178,7 @@ jobs:
           fi
 
           mkdir -p screenshots
-          Xvfb :99 -screen 0 824x1830x24 -ac +extension GLX +render -noreset &
+          Xvfb :99 -screen 0 824x2720x24 -ac +extension GLX +render -noreset &
           XVFB_PID=$!
           sleep 2
 
@@ -160,23 +194,25 @@ jobs:
           APP_PID=$!
           sleep 7
 
-          import -display :99 -window root screenshots/shop_screen_live.png
+          import -display :99 -window root screenshots/reports_comprehensive_live.png
 
           kill "${APP_PID}" "${OB_PID}" "${XVFB_PID}" 2>/dev/null || true
 
           # Clean temporary Linux files so repository stays 100% clean Android/Flutter
           rm -rf linux build lib/_live_preview_main.dart
           git checkout -- pubspec.yaml pubspec.lock
-          ls -lh screenshots/shop_screen_live.png
+          ls -lh screenshots/reports_comprehensive_live.png
 
       - name: Commit live screenshot to current branch
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add screenshots/shop_screen_live.png
+          git add screenshots/reports_comprehensive_live.png
           if ! git diff --cached --quiet; then
-            git commit -m "Capture live running screenshot of redesigned ShopScreen [skip ci]"
-            git pull --rebase origin "${GITHUB_REF_NAME}"
-            git push origin "HEAD:${GITHUB_REF_NAME}"
+            git commit -m "Capture live running screenshot of Comprehensive ReportsScreen [skip ci]"
+            for attempt in 1 2 3 4; do
+              git pull --rebase origin "${GITHUB_REF_NAME}" && git push origin "HEAD:${GITHUB_REF_NAME}" && break
+              sleep 3
+            done
           fi
