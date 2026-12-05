@@ -13,6 +13,8 @@ import '../../data/app_database.dart';
 import '../../data/auth_repository.dart';
 import '../../data/backup_repository.dart';
 import '../../data/otp_service.dart';
+import '../../services/app_update_service.dart';
+import '../update/update_dialog.dart';
 import '../widgets.dart';
 import 'opening_balances_screen.dart';
 
@@ -23,6 +25,7 @@ class SettingsScreen extends StatefulWidget {
   final HesabatiAccount account;
   final VoidCallback onLoggedOut;
   final VoidCallback? onDataChanged;
+  final AppUpdateService? updateService;
 
   const SettingsScreen({
     super.key,
@@ -31,6 +34,7 @@ class SettingsScreen extends StatefulWidget {
     required this.account,
     required this.onLoggedOut,
     this.onDataChanged,
+    this.updateService,
   });
 
   @override
@@ -797,6 +801,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         icon: Icons.palette_rounded,
                         title: S.langThemeItem,
                         onTap: _openLangAndThemeSheet,
+                      ),
+                      const Divider(height: 1, indent: 16, endIndent: 16),
+                      _settingsMenuTile(
+                        context,
+                        icon: Icons.system_update_rounded,
+                        title: S.checkForUpdatesItem,
+                        onTap: _busy
+                            ? null
+                            : () => AppUpdateCoordinator.checkFromSettings(
+                                  context,
+                                  service: widget.updateService ?? const AppUpdateService(),
+                                ),
                       ),
                       const Divider(height: 1, indent: 16, endIndent: 16),
                       _settingsMenuTile(

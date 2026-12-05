@@ -1,4 +1,4 @@
-name: Build Hesabati Side-by-Side Test APK
+name: Build Hesabati Isolated Preview APK
 
 on:
   push:
@@ -7,11 +7,12 @@ on:
     paths:
       - 'lib/**'
       - 'test/**'
+      - 'android/**'
       - '.github/workflows/build-test-apk.yml'
   workflow_dispatch:
     inputs:
       run_tests:
-        description: 'Run unit tests before building APK'
+        description: 'Run unit & widget tests before building APK'
         required: false
         default: true
         type: boolean
@@ -25,7 +26,7 @@ concurrency:
 
 jobs:
   build-test-apk:
-    name: Build Installable Test APK (ma.hesabati.hesabati.test, arm64)
+    name: Build Isolated Preview APK (ma.hesabati.preview, arm64)
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
@@ -57,7 +58,6 @@ jobs:
           fi
           echo "ANDROID_HOME=${SDK_DIR}" >> "${GITHUB_ENV}"
           echo "ANDROID_SDK_ROOT=${SDK_DIR}" >> "${GITHUB_ENV}"
-          echo "Using Android SDK directory: ${SDK_DIR}"
 
       - name: Set up Android SDK (API 36 & Build Tools 36.0.0)
         uses: android-actions/setup-android@v4
@@ -85,12 +85,10 @@ jobs:
           org.gradle.workers.max=2
           org.gradle.parallel=false
           org.gradle.daemon=false
-          hesabatiTestPackage=true
+          hesabatiPreviewBuild=true
           EOF
 
-          flutter --version
           flutter precache --android
-
           FLUTTER_BIN="$(readlink -f "$(command -v flutter)")"
           FLUTTER_ROOT_DIR="$(cd "$(dirname "${FLUTTER_BIN}")/.." && pwd)"
           WRAPPER_CACHE="${FLUTTER_ROOT_DIR}/bin/cache/artifacts/gradle_wrapper"
@@ -101,15 +99,47 @@ jobs:
             mkdir -p android/gradle/wrapper
             [ -f android/gradle/wrapper/gradle-wrapper.jar ] || cp "${WRAPPER_CACHE}/gradle/wrapper/gradle-wrapper.jar" android/gradle/wrapper/gradle-wrapper.jar
           fi
-
           chmod +x android/gradlew
-          test -f android/gradle/wrapper/gradle-wrapper.properties
-          grep -q "gradle-9.5.0-all.zip" android/gradle/wrapper/gradle-wrapper.properties
+
+      - name: Optional permanent signing keystore if configured in GitHub Secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set +x
+          if [ -n "${KEYSTORE_BASE64}" ] && [ -n "${KEYSTORE_PASSWORD}" ] && [ -n "${KEY_ALIAS}" ] && [ -n "${KEY_PASSWORD}" ]; then
+            python3 - <<'PY'
+          import base64, os
+          b64_raw = "".join(os.environ["KEYSTORE_BASE64"].split())
+          pad = (-len(b64_raw)) % 4
+          ks_bytes = base64.b64decode(b64_raw + ("=" * pad), validate=False)
+          fd = os.open("android/hesabati-release.jks", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+          with os.fdopen(fd, "wb") as f:
+              f.write(ks_bytes)
+          def esc(v):
+              return v.replace("\\", "\\\\").replace("\n", "\\n")
+          props = "\n".join([
+              f"storePassword={esc(os.environ['KEYSTORE_PASSWORD'])}",
+              f"keyPassword={esc(os.environ['KEY_PASSWORD'])}",
+              f"keyAlias={esc(os.environ['KEY_ALIAS'])}",
+              "storeFile=hesabati-release.jks",
+              "",
+          ])
+          fd2 = os.open("android/key.properties", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+          with os.fdopen(fd2, "w", encoding="utf-8") as f:
+              f.write(props)
+          PY
+            echo "Configured permanent signing keystore from GitHub Secrets."
+          else
+            echo "GitHub signing secrets not yet configured — building isolated preview (ma.hesabati.preview) without touching ma.hesabati.app."
+          fi
 
       - name: Install Flutter dependencies
         run: flutter pub get --enforce-lockfile
 
-      - name: Run Flutter analyze & unit tests
+      - name: Run Flutter analyze & full test suite
         if: ${{ github.event_name == 'push' || inputs.run_tests == true }}
         run: |
           set -o pipefail
@@ -119,11 +149,10 @@ jobs:
             echo "::error title=flutter analyze failed::${SUMMARY}"
             exit 1
           fi
-          echo "::notice title=Flutter Analyze::No issues found"
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libsqlite3-dev
           TEST_LOG="$(mktemp)"
-          if ! flutter test test/hesabati_test.dart test/auth_test.dart test/savings_test.dart test/ledger_redesign_test.dart test/shop_screen_test.dart test/backup_safety_test.dart test/auth_and_shop_cash_test.dart test/reports_and_numerals_test.dart 2>&1 | tee "${TEST_LOG}"; then
+          if ! flutter test test/hesabati_test.dart test/auth_test.dart test/savings_test.dart test/ledger_redesign_test.dart test/shop_screen_test.dart test/backup_safety_test.dart test/auth_and_shop_cash_test.dart test/reports_and_numerals_test.dart test/update_service_test.dart 2>&1 | tee "${TEST_LOG}"; then
             SUMMARY="$(tail -n 30 "${TEST_LOG}" | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g')"
             echo "::error title=flutter test failed::${SUMMARY}"
             exit 1
@@ -131,12 +160,12 @@ jobs:
           PASS_LINE="$(grep -E 'tests passed|All tests passed' "${TEST_LOG}" | tail -n 1 | sed 's/%/%25/g;s/\r//g' || true)"
           echo "::notice title=Flutter Tests Passed::${PASS_LINE:-All tests passed}"
 
-      - name: Build Installable 64-bit APK (ma.hesabati.hesabati.test)
+      - name: Build Installable 64-bit Isolated Preview APK (ma.hesabati.preview)
         env:
-          ORG_GRADLE_PROJECT_hesabatiTestPackage: 'true'
+          ORG_GRADLE_PROJECT_hesabatiPreviewBuild: 'true'
         run: |
           set -o pipefail
-          if ! flutter build apk --release --target-platform android-arm64 --build-number=5 2>&1 | tee /tmp/flutter_build.log; then
+          if ! flutter build apk --release --target-platform android-arm64 --build-number=6 2>&1 | tee /tmp/flutter_build.log; then
             TAIL_MSG="$(tail -n 45 /tmp/flutter_build.log | sed 's/%/%25/g; s/\r//g' | awk '{printf "%s%%0A", $0}')"
             echo "::error title=Flutter APK Build Error::${TAIL_MSG}"
             exit 1
@@ -168,8 +197,8 @@ jobs:
           VER_CODE="$(echo "${PKG_LINE}" | sed -n "s/.* versionCode='\([^']*\)'.*/\1/p")"
           VER_NAME="$(echo "${PKG_LINE}" | sed -n "s/.* versionName='\([^']*\)'.*/\1/p")"
 
-          if [ "${PKG_NAME}" != "ma.hesabati.hesabati.test" ]; then
-            echo "::error::Expected package 'ma.hesabati.hesabati.test' but got '${PKG_NAME}'"
+          if [ "${PKG_NAME}" != "ma.hesabati.preview" ]; then
+            echo "::error::Expected package 'ma.hesabati.preview' but got '${PKG_NAME}'"
             exit 1
           fi
 
@@ -179,49 +208,37 @@ jobs:
           fi
 
           mkdir -p dist apk
-          APK_BASENAME="hesabati-test-v${VER_NAME}+${VER_CODE}-arm64.apk"
+          APK_BASENAME="hesabati-preview-v${VER_NAME}+${VER_CODE}-arm64.apk"
           OUT_APK="dist/${APK_BASENAME}"
           cp "${APK_PATH}" "${OUT_APK}"
           (cd dist && sha256sum "${APK_BASENAME}" > "${APK_BASENAME}.sha256")
 
           cp "${OUT_APK}" "apk/${APK_BASENAME}"
           cp "${OUT_APK}.sha256" "apk/${APK_BASENAME}.sha256"
-
-          APK_SIZE="$(du -h "${OUT_APK}" | cut -f1)"
-          APK_SHA256="$(cut -d' ' -f1 "${OUT_APK}.sha256")"
           echo "BUILT_APK_BASENAME=${APK_BASENAME}" >> "${GITHUB_ENV}"
 
-          {
-            echo "### Hesabati Side-by-Side Test APK"
-            echo ""
-            echo "| Property | Value |"
-            echo "|---|---|"
-            echo "| **File** | \`${APK_BASENAME}\` |"
-            echo "| **Application ID** | \`${PKG_NAME}\` |"
-            echo "| **Version** | \`${VER_NAME}\` (\`versionCode=${VER_CODE}\`) |"
-            echo "| **Architecture** | \`arm64-v8a\` (Android 64-bit) |"
-            echo "| **Size** | \`${APK_SIZE}\` |"
-            echo "| **SHA-256** | \`${APK_SHA256}\` |"
-          } >> "${GITHUB_STEP_SUMMARY}"
+      - name: Clean temporary keystore files if any
+        if: always()
+        run: rm -f android/hesabati-release.jks android/key.properties
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v7
         with:
-          name: hesabati-test-arm64-apk
+          name: hesabati-preview-arm64-apk
           path: |
             dist/*.apk
             dist/*.sha256
           if-no-files-found: error
           retention-days: 30
 
-      - name: Publish built test APK to current branch for direct download
+      - name: Publish built preview APK to current branch for direct download
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -f "apk/${BUILT_APK_BASENAME}" "apk/${BUILT_APK_BASENAME}.sha256"
           if ! git diff --cached --quiet; then
-            git commit -m "Publish verified test APK (${BUILT_APK_BASENAME}) [skip ci]"
+            git commit -m "Publish verified isolated preview APK (${BUILT_APK_BASENAME}) [skip ci]"
             git pull --rebase --autostash origin "${GITHUB_REF_NAME}"
             git push origin "HEAD:${GITHUB_REF_NAME}"
           fi

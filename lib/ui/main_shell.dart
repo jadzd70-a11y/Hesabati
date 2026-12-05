@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -11,12 +13,14 @@ import '../data/auth_repository.dart';
 import '../data/backup_repository.dart';
 import '../data/ledger_repository.dart';
 import '../data/shop_repository.dart';
+import '../services/app_update_service.dart';
 import 'bank/bank_screen.dart';
 import 'home_box/home_box_screen.dart';
 import 'reports/reports_screen.dart';
 import 'settings/settings_screen.dart';
 import 'shop/shop_screen.dart';
 import 'transfers/shop_home_transfer_screen.dart';
+import 'update/update_dialog.dart';
 import 'widgets.dart';
 
 class _DashboardData {
@@ -49,6 +53,8 @@ class MainShell extends StatefulWidget {
   final AuthRepository auth;
   final HesabatiAccount account;
   final VoidCallback onLoggedOut;
+  final AppUpdateService? updateService;
+  final bool? autoCheckUpdatesOnStartup;
 
   const MainShell({
     super.key,
@@ -56,6 +62,8 @@ class MainShell extends StatefulWidget {
     required this.auth,
     required this.account,
     required this.onLoggedOut,
+    this.updateService,
+    this.autoCheckUpdatesOnStartup,
   });
 
   @override
@@ -85,6 +93,17 @@ class _MainShellState extends State<MainShell> {
     _backup = BackupRepository(widget.service);
     if (_tab == -1) {
       _dashboardFuture = _loadDashboard();
+    }
+    final shouldAutoCheck =
+        widget.autoCheckUpdatesOnStartup ?? (Platform.isAndroid || widget.updateService != null);
+    if (shouldAutoCheck) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        AppUpdateCoordinator.checkOnStartup(
+          context,
+          service: widget.updateService ?? const AppUpdateService(),
+        );
+      });
     }
   }
 
@@ -177,6 +196,7 @@ class _MainShellState extends State<MainShell> {
           account: widget.account,
           onLoggedOut: widget.onLoggedOut,
           onDataChanged: _reloadAllTabs,
+          updateService: widget.updateService,
         ),
       ),
     );

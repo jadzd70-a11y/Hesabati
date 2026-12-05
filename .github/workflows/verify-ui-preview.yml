@@ -60,7 +60,7 @@ jobs:
           fi
 
           TEST_LOG="$(mktemp)"
-          if ! flutter test test/hesabati_test.dart test/auth_test.dart test/savings_test.dart test/ledger_redesign_test.dart test/shop_screen_test.dart test/backup_safety_test.dart test/auth_and_shop_cash_test.dart test/reports_and_numerals_test.dart 2>&1 | tee "${TEST_LOG}"; then
+          if ! flutter test test/hesabati_test.dart test/auth_test.dart test/savings_test.dart test/ledger_redesign_test.dart test/shop_screen_test.dart test/backup_safety_test.dart test/auth_and_shop_cash_test.dart test/reports_and_numerals_test.dart test/update_service_test.dart 2>&1 | tee "${TEST_LOG}"; then
             SUMMARY="$(tail -n 30 "${TEST_LOG}" | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g')"
             echo "::error title=flutter test failed::${SUMMARY}"
             exit 1
@@ -68,20 +68,21 @@ jobs:
           PASS_LINE="$(grep -E 'tests passed|All tests passed' "${TEST_LOG}" | tail -n 1 | sed 's/%/%25/g;s/\r//g' || true)"
           echo "::notice title=Flutter Tests Passed::${PASS_LINE:-All tests passed}"
 
-      - name: Launch real Hesabati Comprehensive Reports in mobile viewport & capture live screenshot
+      - name: Launch real Hesabati Update UI in mobile viewport & capture live screenshots
         run: |
           set -euo pipefail
           flutter config --enable-linux-desktop
           flutter create --platforms=linux .
 
-          # Patch GTK window to undecorated fullscreen mobile portrait (412x1580 @ 2x = 824x3160)
-          python3 -c 'p="linux/runner/my_application.cc"; s=open(p).read(); s=s.replace("gtk_window_set_default_size(window, 1280, 720);", "gtk_window_set_decorated(window, FALSE);\n  gtk_window_set_default_size(window, 412, 1580);\n  gtk_window_fullscreen(window);"); open(p,"w").write(s)'
+          # Patch GTK window to undecorated fullscreen mobile portrait (412x915 @ 2x = 824x1830)
+          python3 -c 'p="linux/runner/my_application.cc"; s=open(p).read(); s=s.replace("gtk_window_set_default_size(window, 1280, 720);", "gtk_window_set_decorated(window, FALSE);\n  gtk_window_set_default_size(window, 412, 915);\n  gtk_window_fullscreen(window);"); open(p,"w").write(s)'
 
           # Temporarily expose sqflite_common_ffi to the Linux desktop runner (reverted right after screenshot)
           python3 -c 'p="pubspec.yaml"; s=open(p).read(); s=s.replace("  sqflite: ^2.4.6\n", "  sqflite: ^2.4.6\n  sqflite_common_ffi: ^2.4.7\n"); open(p,"w").write(s)'
           flutter pub get
 
           cat <<'DART' > lib/_live_preview_main.dart
+          import 'dart:async';
           import 'dart:io';
           import 'package:flutter/material.dart';
           import 'package:flutter_localizations/flutter_localizations.dart';
@@ -92,64 +93,93 @@ jobs:
           import 'core/theme.dart';
           import 'data/app_database.dart';
           import 'data/auth_repository.dart';
-          import 'data/ledger_repository.dart';
-          import 'data/shop_repository.dart';
-          import 'ui/reports/reports_screen.dart';
+          import 'services/app_update_service.dart';
+          import 'ui/settings/settings_screen.dart';
+          import 'ui/update/update_dialog.dart';
 
           Future<void> main() async {
             WidgetsFlutterBinding.ensureInitialized();
             sqfliteFfiInit();
             databaseFactory = databaseFactoryFfi;
 
-            final tmp = await Directory.systemTemp.createTemp('hesabati_reports_preview_');
+            final tmp = await Directory.systemTemp.createTemp('hesabati_update_preview_');
             final auth = AuthRepository(tmp.path);
             final reg = await auth.register(
               name: 'أحمد الإدريسي',
               phone: '0612345678',
               pin: '1234',
             );
-
-            final dbService = DatabaseService(auth.ledgerPathFor(reg.account!.id));
-            final shop = ShopRepository(dbService);
-            final ledger = LedgerRepository(dbService);
-
-            final now = DateTime.now();
-            final today = DateTime(now.year, now.month, now.day);
-            final d3 = today.subtract(const Duration(days: 3));
-            final d2 = today.subtract(const Duration(days: 2));
-            final d1 = today.subtract(const Duration(days: 1));
-
-            await ledger.saveOpeningBalances(
-              shop: 450,
-              home: 1800,
-              bank: 12000,
-              savings: 3500,
-              startDate: isoDate(d3),
-            );
-
-            await shop.saveDay(date: isoDate(d3), lacisToday: 520, worker: 100, dailyProfit: 650);
-            await shop.addGoods(isoDate(d3), 380, 'تموين السلع');
-
-            await shop.saveDay(date: isoDate(d2), lacisToday: 480, worker: 100, dailyProfit: 720);
-            await shop.addExpense(isoDate(d2), 95, 'مستلزمات المحل');
-
-            await shop.saveDay(date: isoDate(d1), lacisToday: 610, worker: 100, dailyProfit: 840);
-            await shop.addGoods(isoDate(d1), 540, 'بضاعة الجملة');
-
-            await shop.saveDay(date: isoDate(today), lacisToday: 680, worker: 120, dailyProfit: 950);
-            await shop.addExpense(isoDate(today), 140, 'فاتورة الكهرباء');
-            await shop.addGoods(isoDate(today), 620, 'سلع يومية');
-
-            await ledger.addHomeOtherIncome(isoDate(d1), 500, 'مدخول إضافي');
-            await ledger.addHomeExpense(isoDate(today), 210, 'مصاريف البيت');
-            await ledger.bankDeposit(date: isoDate(today), amount: 1500, note: 'إيداع بنكي');
-            await ledger.savingsDeposit(date: isoDate(today), amount: 600, note: 'ادخار شهري');
+            final account = reg.account!;
+            final dbService = DatabaseService(auth.ledgerPathFor(account.id));
+            await dbService.database;
 
             AppLanguage.instance.setLang(AppLang.ar);
             AppThemeMode.instance.setMode(ThemeMode.light);
 
-            runApp(
-              MaterialApp(
+            runApp(_UpdatePreviewHost(auth: auth, account: account, service: dbService));
+          }
+
+          class _UpdatePreviewHost extends StatefulWidget {
+            final AuthRepository auth;
+            final HesabatiAccount account;
+            final DatabaseService service;
+
+            const _UpdatePreviewHost({
+              required this.auth,
+              required this.account,
+              required this.service,
+            });
+
+            @override
+            State<_UpdatePreviewHost> createState() => _UpdatePreviewHostState();
+          }
+
+          class _UpdatePreviewHostState extends State<_UpdatePreviewHost> {
+            final GlobalKey<NavigatorState> _navKey = GlobalKey<NavigatorState>();
+
+            @override
+            void initState() {
+              super.initState();
+              Timer(const Duration(seconds: 7), () {
+                final ctx = _navKey.currentContext;
+                if (ctx == null) return;
+                showUpdateAvailableDialog(
+                  ctx,
+                  installed: const InstalledAppInfo(
+                    packageId: kOfficialReleasePackageId,
+                    versionName: '1.1.0',
+                    versionCode: 6,
+                    signingCertSha256: 'A1B2C3D4E5F60718293A4B5C6D7E8F90A1B2C3D4E5F60718293A4B5C6D7E8F90',
+                    isDebugSigned: false,
+                    canInstallPackages: true,
+                  ),
+                  manifest: const ReleaseManifest(
+                    appName: 'Hesabati',
+                    packageId: kOfficialReleasePackageId,
+                    versionName: '1.2.0',
+                    versionCode: 7,
+                    minSupportedVersionCode: 1,
+                    releaseDate: '2026-12-04',
+                    apkUrl: 'https://github.com/jadzd70-a11y/Hesabati/releases/download/v1.2.0%2B7/hesabati-v1.2.0+7-arm64-release.apk',
+                    apkSizeBytes: 20150000,
+                    sha256: '3C5B7477ADABB6125537C258A67AC1A349983C3ECCBF6DB79CB3C1AD70BAB549',
+                    signingCertSha256: 'A1B2C3D4E5F60718293A4B5C6D7E8F90A1B2C3D4E5F60718293A4B5C6D7E8F90',
+                    changelogAr: [
+                      'إضافة نظام التحديث المباشر الآمن عبر HTTPS دون Play Store',
+                      'التحقق الصارم من بصمة SHA-256 وشهادة التوقيع قبل التثبيت',
+                      'الحفاظ الكامل على جميع حساباتك وبياناتك المحلية 100%',
+                    ],
+                    changelogFr: [],
+                  ),
+                  isMandatory: false,
+                );
+              });
+            }
+
+            @override
+            Widget build(BuildContext context) {
+              return MaterialApp(
+                navigatorKey: _navKey,
                 debugShowCheckedModeBanner: false,
                 locale: const Locale('ar', 'MA'),
                 supportedLocales: const [Locale('ar', 'MA'), Locale('ar'), Locale('fr')],
@@ -160,13 +190,14 @@ jobs:
                   GlobalCupertinoLocalizations.delegate,
                 ],
                 theme: buildHesabatiTheme(),
-                home: ReportsScreen(
-                  service: dbService,
-                  onDashboard: () {},
-                  onOpenSettings: () {},
+                home: SettingsScreen(
+                  service: widget.service,
+                  auth: widget.auth,
+                  account: widget.account,
+                  onLoggedOut: () {},
                 ),
-              ),
-            );
+              );
+            }
           }
           DART
 
@@ -178,7 +209,7 @@ jobs:
           fi
 
           mkdir -p screenshots
-          Xvfb :99 -screen 0 824x3160x24 -ac +extension GLX +render -noreset &
+          Xvfb :99 -screen 0 824x1830x24 -ac +extension GLX +render -noreset &
           XVFB_PID=$!
           sleep 2
 
@@ -192,25 +223,27 @@ jobs:
 
           ./build/linux/x64/debug/bundle/hesabati &
           APP_PID=$!
-          sleep 7
+          sleep 5
 
-          import -display :99 -window root screenshots/reports_comprehensive_live.png
+          import -display :99 -window root screenshots/settings_update_menu_live.png
+          sleep 4
+          import -display :99 -window root screenshots/in_app_update_dialog_live.png
 
           kill "${APP_PID}" "${OB_PID}" "${XVFB_PID}" 2>/dev/null || true
 
           # Clean temporary Linux files so repository stays 100% clean Android/Flutter
           rm -rf linux build lib/_live_preview_main.dart test/widget_test.dart
           git checkout -- pubspec.yaml pubspec.lock .metadata 2>/dev/null || true
-          ls -lh screenshots/reports_comprehensive_live.png
+          ls -lh screenshots/settings_update_menu_live.png screenshots/in_app_update_dialog_live.png
 
-      - name: Commit live screenshot to current branch
+      - name: Commit live screenshots to current branch
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -f screenshots/reports_comprehensive_live.png
+          git add -f screenshots/settings_update_menu_live.png screenshots/in_app_update_dialog_live.png
           if ! git diff --cached --quiet; then
-            git commit -m "Capture live running screenshot of Comprehensive ReportsScreen [skip ci]"
+            git commit -m "Capture live screenshots of In-App OTA Update UI [skip ci]"
             git pull --rebase --autostash origin "${GITHUB_REF_NAME}"
             git push origin "HEAD:${GITHUB_REF_NAME}"
           fi

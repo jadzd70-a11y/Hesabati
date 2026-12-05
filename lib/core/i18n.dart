@@ -378,4 +378,32 @@ class S {
   static String get savingsAdditionsLabel => _s('مجموع الإضافات', 'Total des ajouts');
   static String get savingsWithdrawalsLabel => _s('مجموع السحوبات', 'Total des retraits');
   static String get backToComprehensive => _s('العودة للتقرير الشامل', 'Retour au rapport global');
+
+  // نظام التحديث المباشر الآمن داخل التطبيق (OTA بدون Play Store)
+  static String get checkForUpdatesItem => _s('التحقق من وجود تحديث', 'Vérifier les mises à jour');
+  static String get checkingForUpdates => _s('جاري التحقق من وجود إصدار جديد عبر HTTPS...', 'Vérification des mises à jour via HTTPS...');
+  static String get updateAvailableTitle => _s('إصدار جديد متوفر من حساباتي', 'Nouvelle version disponible');
+  static String get mandatoryUpdateBadge => _s('تحديث مطلوب للاستمرار بأمان', 'Mise à jour requise');
+  static String get currentVersionLabel => _s('الإصدار الحالي', 'Version actuelle');
+  static String get newVersionLabel => _s('الإصدار الجديد', 'Nouvelle version');
+  static String get releaseDateLabel => _s('تاريخ الإصدار', 'Date de publication');
+  static String get whatsNewHeader => _s('مميزات وتحسينات هذا التحديث', 'Nouveautés de cette mise à jour');
+  static String get dataSafeUpdateNote => _s('جميع حساباتك وعملياتك المحلية تبقى محفوظة 100% بعد التحديث', 'Vos comptes et données locales restent 100% préservés');
+  static String get securityVerifiedBadge => _s('محمي عبر HTTPS وبصمة SHA-256 وتطابق التوقيع الرقمي', 'Protégé par HTTPS, empreinte SHA-256 et signature vérifiée');
+  static String get updateNowBtn => _s('تحديث الآن', 'Mettre à jour maintenant');
+  static String get remindLaterBtn => _s('لاحقاً', 'Plus tard');
+  static String get retryDownloadBtn => _s('إعادة المحاولة', 'Réessayer');
+  static String get downloadingUpdateLabel => _s('جاري تحميل التحديث بأمان...', 'Téléchargement sécurisé de la mise à jour...');
+  static String get verifyingUpdateLabel => _s('جاري التحقق من بصمة SHA-256 وتوافق التوقيع الرقمي...', 'Vérification SHA-256 et certificat de signature...');
+  static String get grantInstallPermTitle => _s('مطلوب إذن تثبيت التحديثات', 'Autorisation d’installation requise');
+  static String get grantInstallPermExplain => _s('يرجى تفعيل خيار «السماح من هذا المصدر» لتطبيق حساباتي مرة واحدة فقط ليتمكن من فتح مثبّت أندرويد الرسمي.', 'Veuillez autoriser l’installation depuis cette source pour Hesabati afin d’ouvrir l’installateur Android officiel.');
+  static String get openPermSettingsBtn => _s('فتح إعدادات الإذن', 'Ouvrir les paramètres d’autorisation');
+  static String get continueInstallBtn => _s('فتح مثبّت أندرويد الآن', 'Ouvrir l’installateur Android');
+  static String get installerOpenedTitle => _s('تم فتح مثبّت أندرويد الرسمي', 'Installateur Android officiel ouvert');
+  static String get installerOpenedExplain => _s('تم التحقق من سلامة الملف وتوقيعه الرقمي بنجاح. يرجى الضغط على «تحديث» في نافذة نظام أندرويد لإتمام التثبيت (لا يُعدّ التحديث مكتملاً إلا بعد تأكيد النظام).', 'Fichier et signature vérifiés. Confirmez « Mettre à jour » dans la fenêtre Android pour terminer l’installation.');
+  static String get upToDateTitle => _s('أنت تستخدم أحدث إصدار', 'Vous utilisez la dernière version');
+  static String get upToDateExplain => _s('تطبيق حساباتي محدّث إلى آخر إصدار متوفر، وجميع بياناتك في أمان.', 'Hesabati est à jour avec la dernière version disponible.');
+  static String get updateOfflineMsg => _s('لا يوجد اتصال بالإنترنت حالياً. يرجى التحقق من الشبكة ثم المحاولة مجدداً.', 'Aucune connexion Internet. Vérifiez votre réseau puis réessayez.');
+  static String get previewChannelUpdateNote => _s('هذه نسخة معاينة معزولة للاختبار. التحديثات المباشرة التلقائية مخصّصة للقناة الرسمية الموقّعة بمفتاح Release ثابت (ma.hesabati.app) لضمان عدم تعارض التوقيع.', 'Version d’aperçu isolée. Les mises à jour OTA sont réservées au canal officiel signé Release (ma.hesabati.app).');
 }
+
