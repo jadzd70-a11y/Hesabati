@@ -39,7 +39,7 @@ void main() {
     ShopRepository s,
     LedgerRepository l,
   ) async {
-    await l.saveAllOpenings(
+    await l.saveOpeningBalances(
       shop: 1000,
       home: 500,
       bank: 2000,
@@ -49,12 +49,12 @@ void main() {
     await s.addExpense('2026-12-02', 150, 'كهرباء');
     await s.addGoods('2026-12-02', 600, 'سلعة محل');
     await s.saveDay(date: '2026-12-02', lacisToday: 2400, worker: 200, dailyProfit: 700);
-    await l.addHomeIncome('2026-12-02', 250, 'دخل إضافي');
+    await l.addHomeOtherIncome('2026-12-02', 250, 'دخل إضافي');
     await l.addHomeExpense('2026-12-02', 100, 'مصروف بيت');
     await l.addHomePurchase('2026-12-02', 80, 'خضر');
     await l.addHomeGoods('2026-12-02', 120, 'مؤونة');
     await l.bankDeposit(date: '2026-12-02', amount: 400, note: 'إيداع بنكي');
-    await l.bankWithdrawFromTarget(
+    await l.bankWithdrawal(
       date: '2026-12-02',
       amount: 150,
       target: BankWithdrawTarget.expenses,
@@ -81,7 +81,7 @@ void main() {
     await DatabaseService.validateSqliteFile(snapVacuum, requireLedgerTables: true);
 
     // ب) إضافة عملية جديدة في WAL ثم تصدير بالمسار البديل المتوافق مع كل أجهزة Android (بدون VACUUM INTO)
-    await ledger.addHomeIncome('2026-12-03', 333, 'عملية معلقة في WAL');
+    await ledger.addHomeOtherIncome('2026-12-03', 333, 'عملية معلقة في WAL');
     final expectedHomeAfterWal = await ledger.homeBalance();
     expect(expectedHomeAfterWal, expectedHome + 333);
 
