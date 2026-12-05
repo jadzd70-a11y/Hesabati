@@ -135,6 +135,10 @@ void main() {
       expect(afterTransfers.totalRealIncomes, equals(realIncomesBefore));
       expect(afterTransfers.totalCurrentWealth, equals(wealthBefore));
       expect(afterTransfers.netProfitOverall, equals(beforeTransfers.netProfitOverall));
+      expect(
+        afterTransfers.netProfitOverall,
+        closeTo(afterTransfers.totalRealIncomes - afterTransfers.totalRealExpenses, 0.001),
+      );
 
       // تحقق 1: تطابق كل رصيد في التقرير مع رصيد قسمه الفعلي
       expect(afterTransfers.shopBalanceNow, 50); // آخر لاكيس

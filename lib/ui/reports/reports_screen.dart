@@ -1087,9 +1087,9 @@ class ReportsScreenState extends State<ReportsScreen> {
             spacing: 12,
             runSpacing: 6,
             children: [
-              _chartLegendDot(good, '${S.chartIncomesLegend}: ${fmtMoney(b.totalRealIncomes)}'),
-              _chartLegendDot(bad, '${S.chartExpensesLegend}: ${fmtMoney(b.totalRealExpenses)}'),
-              _chartLegendDot(goldHighlight, '${S.chartNetLegend}: ${fmtMoney(b.netProfitOverall)}'),
+              _chartLegendDot(good, S.chartIncomesLegend, b.totalRealIncomes),
+              _chartLegendDot(bad, S.chartExpensesLegend, b.totalRealExpenses),
+              _chartLegendDot(goldHighlight, S.chartNetLegend, b.netProfitOverall),
             ],
           ),
           const SizedBox(height: 14),
@@ -1114,7 +1114,7 @@ class ReportsScreenState extends State<ReportsScreen> {
     );
   }
 
-  Widget _chartLegendDot(Color color, String text) {
+  Widget _chartLegendDot(Color color, String label, double amount) {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -1128,8 +1128,17 @@ class ReportsScreenState extends State<ReportsScreen> {
         ),
         const SizedBox(width: 5),
         Text(
-          toWesternDigits(text),
+          '$label: ',
           style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+        ),
+        Text(
+          fmtMoney(amount),
+          textDirection: TextDirection.ltr,
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w800,
+            color: color,
+          ),
         ),
       ],
     );
@@ -1171,7 +1180,7 @@ class ReportsScreenState extends State<ReportsScreen> {
         title: S.shopSummaryHeader,
         primaryLabel: S.shopNetProfitLabel,
         primaryAmount: s.netTotal,
-        secondaryLabel: '${S.shopBalanceNowLabel}: ${fmtMoney(b.shopBalanceNow)}',
+        secondaryMetrics: [(S.shopBalanceNowLabel, b.shopBalanceNow)],
         icon: Icons.storefront_rounded,
       ),
       const SizedBox(height: 12),
@@ -1215,7 +1224,7 @@ class ReportsScreenState extends State<ReportsScreen> {
         title: S.homeSummaryHeader,
         primaryLabel: S.homeRemainingBalanceLabel,
         primaryAmount: b.homeBalanceNow,
-        secondaryLabel: '${S.otherIncomeTotal}: ${fmtMoney(h.otherIncome)}',
+        secondaryMetrics: [(S.otherIncomeTotal, h.otherIncome)],
         icon: Icons.home_rounded,
       ),
       const SizedBox(height: 12),
@@ -1257,7 +1266,10 @@ class ReportsScreenState extends State<ReportsScreen> {
         title: S.bankSummaryHeader,
         primaryLabel: S.bankBalanceNowLabel,
         primaryAmount: b.bankBalanceNow,
-        secondaryLabel: '${S.bankDepositsTotal}: ${fmtMoney(bk.deposits)} | ${S.bankWithdrawalsTotal}: ${fmtMoney(bk.withdrawals)}',
+        secondaryMetrics: [
+          (S.bankDepositsTotal, bk.deposits),
+          (S.bankWithdrawalsTotal, bk.withdrawals),
+        ],
         icon: Icons.account_balance_rounded,
       ),
       const SizedBox(height: 12),
@@ -1331,7 +1343,8 @@ class ReportsScreenState extends State<ReportsScreen> {
     required String title,
     required String primaryLabel,
     required double primaryAmount,
-    required String secondaryLabel,
+    String? secondaryLabel,
+    List<(String, double)> secondaryMetrics = const [],
     required IconData icon,
   }) {
     final isNeg = primaryAmount < 0;
@@ -1383,15 +1396,49 @@ class ReportsScreenState extends State<ReportsScreen> {
                     ),
                   ),
                 ),
-                const SizedBox(height: 4),
-                Text(
-                  toWesternDigits(secondaryLabel),
-                  style: TextStyle(
-                    color: kIvory.withValues(alpha: 0.88),
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
+                if (secondaryLabel != null) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    toWesternDigits(secondaryLabel),
+                    style: TextStyle(
+                      color: kIvory.withValues(alpha: 0.88),
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
-                ),
+                ],
+                if (secondaryMetrics.isNotEmpty) ...[
+                  const SizedBox(height: 5),
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 4,
+                    children: [
+                      for (final m in secondaryMetrics)
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              '${m.$1}: ',
+                              style: TextStyle(
+                                color: kIvory.withValues(alpha: 0.88),
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            Text(
+                              fmtMoney(m.$2),
+                              textDirection: TextDirection.ltr,
+                              style: const TextStyle(
+                                color: _kGoldBright,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ],
+                        ),
+                    ],
+                  ),
+                ],
               ],
             ),
           ),

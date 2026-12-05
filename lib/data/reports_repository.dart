@@ -216,8 +216,8 @@ class ComprehensiveReportBundle {
   /// مجموع المصاريف الفعلية للفترة (المحل + البيت، دون مضاعفة السحوبات البنكية المباشرة للمصاريف/السلع)
   double get totalRealExpenses => shop.totalOutflows + home.totalOutflows;
 
-  /// صافي الربح العام للفترة (صافي ربح المحل المعتمد + مداخيل البيت الأخرى − مصاريف ومشتريات البيت)
-  double get netProfitOverall => shop.netTotal + home.otherIncome - home.totalOutflows;
+  /// صافي الربح العام للفترة (مجموع المداخيل الفعلية − مجموع المصاريف الفعلية، مع بقاء صافي ربح المحل داخل تقرير المحل مطابقاً لدفتر المحل)
+  double get netProfitOverall => totalRealIncomes - totalRealExpenses;
 }
 
 /// مستودع التقارير المالية الشاملة — جميع البيانات من قاعدة SQLite الحقيقية حصراً

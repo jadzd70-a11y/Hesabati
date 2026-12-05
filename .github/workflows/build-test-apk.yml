@@ -136,7 +136,7 @@ jobs:
           ORG_GRADLE_PROJECT_hesabatiTestPackage: 'true'
         run: |
           set -o pipefail
-          if ! flutter build apk --release --target-platform android-arm64 --build-number=4 2>&1 | tee /tmp/flutter_build.log; then
+          if ! flutter build apk --release --target-platform android-arm64 --build-number=5 2>&1 | tee /tmp/flutter_build.log; then
             TAIL_MSG="$(tail -n 45 /tmp/flutter_build.log | sed 's/%/%25/g; s/\r//g' | awk '{printf "%s%%0A", $0}')"
             echo "::error title=Flutter APK Build Error::${TAIL_MSG}"
             exit 1
@@ -222,6 +222,6 @@ jobs:
           git add -f "apk/${BUILT_APK_BASENAME}" "apk/${BUILT_APK_BASENAME}.sha256"
           if ! git diff --cached --quiet; then
             git commit -m "Publish verified test APK (${BUILT_APK_BASENAME}) [skip ci]"
-            git pull --rebase origin "${GITHUB_REF_NAME}"
+            git pull --rebase --autostash origin "${GITHUB_REF_NAME}"
             git push origin "HEAD:${GITHUB_REF_NAME}"
           fi

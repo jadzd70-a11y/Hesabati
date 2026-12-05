@@ -347,7 +347,7 @@ class S {
   static String get totalWealthExplain => _s('الرصيد الفعلي الحالي في المحل + البيت + البنك + المدخرات دون تكرار التحويلات', 'Solde actuel réel (Boutique + Maison + Banque + Épargne) sans doublon');
   static String get totalIncomesExplain => _s('عائدات المحل + مداخيل البيت الخارجية (لا تشمل التحويلات الداخلية)', 'Revenus boutique + revenus externes maison (hors virements internes)');
   static String get totalExpensesExplain => _s('مصاريف وسلع وأجور المحل + مصاريف ومشتريات البيت الفعلية', 'Charges boutique + dépenses et achats réels de la maison');
-  static String get netProfitExplain => _s('صافي ربح المحل + مداخيل البيت الأخرى − مصاريف البيت', 'Bénéfice net boutique + autres revenus maison − dépenses maison');
+  static String get netProfitExplain => _s('مجموع المداخيل الفعلية ناقص مجموع المصاريف الفعلية للفترة', 'Total des revenus réels moins total des dépenses réelles');
   static String get accountsBreakdownTitle => _s('تفاصيل الأموال حسب الحساب', 'Détail des fonds par compte');
   static String get colAccount => _s('الحساب', 'Compte');
   static String get colInfo => _s('المعلومات', 'Détails');
