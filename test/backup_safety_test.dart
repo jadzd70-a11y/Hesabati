@@ -213,7 +213,8 @@ void main() {
         'home_purchases': <Object?>[],
         // لاحظ: لا يوجد جدول home_goods هنا مطلقاً!
         'transfers': [
-          {'id': 1, 'kind': 'home_to_savings', 'date': '2026-11-01', 'amount': 150, 'note': null, 'created_at': '2026-11-01'},
+          {'id': 1, 'kind': 'shop_to_home', 'date': '2026-11-01', 'amount': 800, 'note': null, 'created_at': '2026-11-01'},
+          {'id': 2, 'kind': 'home_to_savings', 'date': '2026-11-01', 'amount': 150, 'note': null, 'created_at': '2026-11-01'},
         ],
         'openings': [
           {'box': 'home', 'amount': 100},

@@ -47,7 +47,7 @@ class DatabaseService {
   final String dbPath;
   Database? _db;
   Future<void> _serial = Future<void>.value();
-  bool _inTransition = false;
+  int _lifecycleOps = 0;
 
   DatabaseService(this.dbPath);
 
@@ -81,7 +81,7 @@ class DatabaseService {
 
   Future<Database> get database async {
     final existing = _db;
-    if (existing != null && existing.isOpen && !_inTransition) {
+    if (existing != null && existing.isOpen && _lifecycleOps == 0) {
       return existing;
     }
     return _synchronized<Database>(() => _openUnlocked());
@@ -113,7 +113,16 @@ class DatabaseService {
     final db = _db;
     _db = null;
     if (db != null && db.isOpen) {
-      await db.close();
+      // إمهال أي استعلام حصل على المرجع في نفس دورة الحدث وإفراغ طابور sqflite قبل الإغلاق الفعلي
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      try {
+        if (db.isOpen) {
+          await db.transaction((_) async {});
+        }
+      } catch (_) {}
+      if (db.isOpen) {
+        await db.close();
+      }
     }
   }
 
@@ -311,64 +320,67 @@ class DatabaseService {
       throw const HesabatiException('لا يمكن التصدير فوق ملف قاعدة البيانات النشط نفسه');
     }
 
-    await _synchronized<void>(() async {
-      _inTransition = true;
-      final destDir = Directory(p.dirname(destPath));
-      await destDir.create(recursive: true);
-      final stamp = DateTime.now().microsecondsSinceEpoch;
-      final tmpPath = '$destPath.tmp.$stamp';
+    _lifecycleOps++;
+    try {
+      await _synchronized<void>(() async {
+        final destDir = Directory(p.dirname(destPath));
+        await destDir.create(recursive: true);
+        final stamp = DateTime.now().microsecondsSinceEpoch;
+        final tmpPath = '$destPath.tmp.$stamp';
 
-      try {
-        final db = await _openUnlocked();
-        var exportedViaVacuum = false;
+        try {
+          final db = await _openUnlocked();
+          var exportedViaVacuum = false;
 
-        if (allowVacuumInto) {
-          try {
-            final existingTmp = File(tmpPath);
-            if (await existingTmp.exists()) {
-              await existingTmp.delete();
+          if (allowVacuumInto) {
+            try {
+              final existingTmp = File(tmpPath);
+              if (await existingTmp.exists()) {
+                await existingTmp.delete();
+              }
+              final escaped = tmpPath.replaceAll("'", "''");
+              await db.execute("VACUUM INTO '$escaped'");
+              await validateSqliteFile(tmpPath, requireLedgerTables: true);
+              exportedViaVacuum = true;
+            } catch (_) {
+              exportedViaVacuum = false;
+              final partial = File(tmpPath);
+              if (await partial.exists()) {
+                try {
+                  await partial.delete();
+                } catch (_) {}
+              }
             }
-            final escaped = tmpPath.replaceAll("'", "''");
-            await db.execute("VACUUM INTO '$escaped'");
+          }
+
+          if (!exportedViaVacuum) {
+            // مسار متوافق مع جميع أجهزة Android: تفريغ WAL ثم إغلاق الاتصال لدفع كل الإطارات للملف الرئيسي
+            try {
+              await db.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
+            } catch (_) {}
+            await _closeUnlocked();
+
+            final source = File(dbPath);
+            if (!await source.exists()) {
+              throw const HesabatiException('قاعدة البيانات غير موجودة بعد');
+            }
+            await source.copy(tmpPath);
             await validateSqliteFile(tmpPath, requireLedgerTables: true);
-            exportedViaVacuum = true;
-          } catch (_) {
-            exportedViaVacuum = false;
-            final partial = File(tmpPath);
-            if (await partial.exists()) {
-              try {
-                await partial.delete();
-              } catch (_) {}
-            }
+          }
+
+          await _moveReplace(tmpPath, destPath);
+        } finally {
+          final leftover = File(tmpPath);
+          if (await leftover.exists()) {
+            try {
+              await leftover.delete();
+            } catch (_) {}
           }
         }
-
-        if (!exportedViaVacuum) {
-          // مسار متوافق مع جميع أجهزة Android: تفريغ WAL ثم إغلاق الاتصال لدفع كل الإطارات للملف الرئيسي
-          try {
-            await db.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
-          } catch (_) {}
-          await _closeUnlocked();
-
-          final source = File(dbPath);
-          if (!await source.exists()) {
-            throw const HesabatiException('قاعدة البيانات غير موجودة بعد');
-          }
-          await source.copy(tmpPath);
-          await validateSqliteFile(tmpPath, requireLedgerTables: true);
-        }
-
-        await _moveReplace(tmpPath, destPath);
-      } finally {
-        final leftover = File(tmpPath);
-        if (await leftover.exists()) {
-          try {
-            await leftover.delete();
-          } catch (_) {}
-        }
-        _inTransition = false;
-      }
-    });
+      });
+    } finally {
+      _lifecycleOps--;
+    }
   }
 
   /// استبدال ملف القاعدة بملف آخر بعد التحقق من سلامته مع حماية كاملة وتراجع تلقائي عند الفشل
@@ -380,77 +392,80 @@ class DatabaseService {
     // 1) التحقق الكامل من الملف الجديد قبل لمس القاعدة الحالية
     await validateSqliteFile(sourcePath, requireLedgerTables: true);
 
-    await _synchronized<void>(() async {
-      _inTransition = true;
-      final dir = Directory(p.dirname(dbPath));
-      await dir.create(recursive: true);
-      final stamp = DateTime.now().microsecondsSinceEpoch;
-      final incomingTmp = '$dbPath.incoming.$stamp.tmp';
-      final rollbackTmp = '$dbPath.rollback.$stamp.tmp';
-      var hadOriginal = false;
+    _lifecycleOps++;
+    try {
+      await _synchronized<void>(() async {
+        final dir = Directory(p.dirname(dbPath));
+        await dir.create(recursive: true);
+        final stamp = DateTime.now().microsecondsSinceEpoch;
+        final incomingTmp = '$dbPath.incoming.$stamp.tmp';
+        final rollbackTmp = '$dbPath.rollback.$stamp.tmp';
+        var hadOriginal = false;
 
-      try {
-        await File(sourcePath).copy(incomingTmp);
-
-        // 2) إغلاق الاتصال الحالي بأمان لدفع أي WAL قائم في القاعدة الأصلية قبل أخذ نسخة التراجع
         try {
-          if (_db != null && _db!.isOpen) {
-            await _db!.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
-          }
-        } catch (_) {}
-        await _closeUnlocked();
+          await File(sourcePath).copy(incomingTmp);
 
-        final liveFile = File(dbPath);
-        if (await liveFile.exists() && await liveFile.length() > 0) {
-          await liveFile.copy(rollbackTmp);
-          hadOriginal = true;
-        }
-
-        await _deleteSidecars(dbPath);
-        await _moveReplace(incomingTmp, dbPath);
-
-        // 3) فتح القاعدة المستبدلة لتطبيق أي جداول إضافية ناقصة (مثل home_goods للنسخ القديمة) والتأكد من سلامتها
-        try {
-          final opened = await _openUnlocked();
-          final check = await opened.rawQuery('PRAGMA quick_check');
-          final ok = check.isNotEmpty &&
-              check.every((r) => (r.values.first?.toString().toLowerCase() ?? '') == 'ok');
-          if (!ok) {
-            throw const HesabatiException('فشل فحص سلامة القاعدة بعد الاستبدال');
-          }
-        } catch (e) {
+          // 2) إغلاق الاتصال الحالي بأمان لدفع أي WAL قائم في القاعدة الأصلية قبل أخذ نسخة التراجع
+          try {
+            if (_db != null && _db!.isOpen) {
+              await _db!.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
+            }
+          } catch (_) {}
           await _closeUnlocked();
+
+          final liveFile = File(dbPath);
+          if (await liveFile.exists() && await liveFile.length() > 0) {
+            await liveFile.copy(rollbackTmp);
+            hadOriginal = true;
+          }
+
           await _deleteSidecars(dbPath);
-          if (hadOriginal && await File(rollbackTmp).exists()) {
-            await _moveReplace(rollbackTmp, dbPath);
-            await _openUnlocked();
+          await _moveReplace(incomingTmp, dbPath);
+
+          // 3) فتح القاعدة المستبدلة لتطبيق أي جداول إضافية ناقصة (مثل home_goods للنسخ القديمة) والتأكد من سلامتها
+          try {
+            final opened = await _openUnlocked();
+            final check = await opened.rawQuery('PRAGMA quick_check');
+            final ok = check.isNotEmpty &&
+                check.every((r) => (r.values.first?.toString().toLowerCase() ?? '') == 'ok');
+            if (!ok) {
+              throw const HesabatiException('فشل فحص سلامة القاعدة بعد الاستبدال');
+            }
+          } catch (e) {
+            await _closeUnlocked();
+            await _deleteSidecars(dbPath);
+            if (hadOriginal && await File(rollbackTmp).exists()) {
+              await _moveReplace(rollbackTmp, dbPath);
+              await _openUnlocked();
+            }
+            if (e is HesabatiException) rethrow;
+            throw HesabatiException('تعذر تفعيل النسخة المسترجعة وتم الحفاظ على القاعدة الأصلية: $e');
           }
-          if (e is HesabatiException) rethrow;
-          throw HesabatiException('تعذر تفعيل النسخة المسترجعة وتم الحفاظ على القاعدة الأصلية: $e');
-        }
-      } finally {
-        for (final tmp in [incomingTmp, rollbackTmp]) {
-          final f = File(tmp);
-          if (await f.exists()) {
-            try {
-              await f.delete();
-            } catch (_) {}
+        } finally {
+          for (final tmp in [incomingTmp, rollbackTmp]) {
+            final f = File(tmp);
+            if (await f.exists()) {
+              try {
+                await f.delete();
+              } catch (_) {}
+            }
           }
         }
-        _inTransition = false;
-      }
-    });
+      });
+    } finally {
+      _lifecycleOps--;
+    }
   }
 
   Future<void> close() async {
-    await _synchronized<void>(() async {
-      _inTransition = true;
-      try {
+    _lifecycleOps++;
+    try {
+      await _synchronized<void>(() async {
         await _closeUnlocked();
-      } finally {
-        _inTransition = false;
-      }
-    });
+      });
+    } finally {
+      _lifecycleOps--;
+    }
   }
 
   static Future<void> _deleteSidecars(String baseDbPath) async {
