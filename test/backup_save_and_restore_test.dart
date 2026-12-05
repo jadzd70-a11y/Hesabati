@@ -80,10 +80,25 @@ class _FakeBackupExportPlatform implements BackupExportPlatform {
 Future<void> _pumpRealAsync(WidgetTester tester, {int steps = 15}) async {
   for (int i = 0; i < steps; i++) {
     await tester.runAsync(() async {
-      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await Future<void>.delayed(const Duration(milliseconds: 25));
     });
-    await tester.pump(const Duration(milliseconds: 40));
+    await tester.pump(const Duration(milliseconds: 50));
   }
+}
+
+Future<void> _pumpUntil(
+  WidgetTester tester,
+  bool Function() predicate, {
+  int maxSteps = 150,
+}) async {
+  for (int i = 0; i < maxSteps; i++) {
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 25));
+    });
+    await tester.pump(const Duration(milliseconds: 50));
+    if (predicate()) break;
+  }
+  await _pumpRealAsync(tester, steps: 12);
 }
 
 void main() {
@@ -357,36 +372,36 @@ void main() {
     await tester.ensureVisible(find.text(S.saveDbToPhoneBtn));
     await tester.pump(const Duration(milliseconds: 100));
     await tester.tap(find.text(S.saveDbToPhoneBtn));
-    await _pumpRealAsync(tester, steps: 15);
+    await _pumpUntil(tester, () => fakePlatform.saveCalls == 1);
     expect(find.text(S.successModalTitle), findsNothing);
 
     // 2) سيناريو الحفظ الفعلي في الهاتف: تظهر نافذة النجاح مع اسم ملف .db المحفوظ
     await tester.ensureVisible(find.text(S.backupDataItem));
     await tester.pump(const Duration(milliseconds: 100));
     await tester.tap(find.text(S.backupDataItem));
-    await _pumpRealAsync(tester, steps: 10);
+    await _pumpUntil(tester, () => find.text(S.saveDbToPhoneBtn).evaluate().isNotEmpty);
 
     await tester.ensureVisible(find.text(S.saveDbToPhoneBtn));
     await tester.pump(const Duration(milliseconds: 100));
     await tester.tap(find.text(S.saveDbToPhoneBtn));
-    await _pumpRealAsync(tester, steps: 20);
+    await _pumpUntil(tester, () => find.text(S.successModalTitle).evaluate().isNotEmpty);
 
     expect(find.text(S.successModalTitle), findsOneWidget);
     expect(fakePlatform.lastSavedFilePath, isNotNull);
     await tester.ensureVisible(find.text(S.okAgreeBtn));
     await tester.tap(find.text(S.okAgreeBtn));
-    await _pumpRealAsync(tester, steps: 8);
+    await _pumpUntil(tester, () => find.text(S.successModalTitle).evaluate().isEmpty);
 
     // 3) سيناريو المشاركة الحالية: تبقى تعمل وتفتح المشاركة بنجاح
     await tester.ensureVisible(find.text(S.backupDataItem));
     await tester.pump(const Duration(milliseconds: 100));
     await tester.tap(find.text(S.backupDataItem));
-    await _pumpRealAsync(tester, steps: 10);
+    await _pumpUntil(tester, () => find.text(S.shareDbBtn).evaluate().isNotEmpty);
 
     await tester.ensureVisible(find.text(S.shareDbBtn));
     await tester.pump(const Duration(milliseconds: 100));
     await tester.tap(find.text(S.shareDbBtn));
-    await _pumpRealAsync(tester, steps: 15);
+    await _pumpUntil(tester, () => fakePlatform.shareCalls == 1);
 
     expect(fakePlatform.shareCalls, 1);
     expect(find.text(S.backupShared), findsOneWidget);
