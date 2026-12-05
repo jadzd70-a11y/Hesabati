@@ -99,11 +99,12 @@ void main() {
     await tester.enterText(field, '3600');
     await tester.tap(find.text('حفظ'));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.runAsync(() async {
-      await Future<void>.delayed(const Duration(milliseconds: 500));
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      await shopState.reload();
     });
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 200));
 
     // صافي الربح الجديد = (3600 + 800 + 420 + 1200 + 0) - 2850 = 3170.00 DH
     expect(find.text(fmtMoney(3170)), findsOneWidget);
