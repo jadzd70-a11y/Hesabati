@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
@@ -143,17 +145,110 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _restore() async {
+    final safetyFiles = await _backup.listSafetyBackups();
+    if (!mounted) return;
+    if (safetyFiles.isEmpty) {
+      await _restoreFromPickedFile();
+      return;
+    }
+
+    final isAr = AppLanguage.instance.value == AppLang.ar;
+    final night = nightOf(context);
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        padding: const EdgeInsets.fromLTRB(18, 14, 18, 24),
+        decoration: BoxDecoration(
+          color: night ? kNightBg : kIvory,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        ),
+        child: SafeArea(
+          top: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SectionHeader(icon: Icons.cloud_download_rounded, title: S.restoreDataItem),
+              const SizedBox(height: 14),
+              PrimaryButton(
+                label: S.restoreFromFile,
+                icon: Icons.folder_open_rounded,
+                onPressed: () {
+                  Navigator.of(ctx).pop();
+                  _restoreFromPickedFile();
+                },
+              ),
+              const SizedBox(height: 10),
+              SecondaryButton(
+                label: isAr
+                    ? 'استرجاع آخر نسخة أمان تلقائية (${safetyFiles.length})'
+                    : 'Restaurer la sauvegarde de sécurité (${safetyFiles.length})',
+                icon: Icons.shield_rounded,
+                onPressed: () {
+                  Navigator.of(ctx).pop();
+                  _restoreFromSafetyBackup(safetyFiles.first);
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _restoreFromPickedFile() async {
     try {
-      final files = await FilePicker.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: ['db', 'sqlite', 'json'],
-      );
+      final files = await FilePicker.pickFiles(type: FileType.any);
       if (files.isEmpty) return;
       final pickedPath = files.first.path;
       if (pickedPath == null) return;
       setState(() => _busy = true);
-      final dir = await getTemporaryDirectory();
-      await _backup.restoreFromFile(pickedPath, safetyDir: dir.path);
+      await _backup.restoreFromFile(pickedPath);
+      widget.onDataChanged?.call();
+      if (mounted) {
+        await showHesabatiSuccessDialog(context, subtitle: S.restoreDone);
+      }
+    } catch (e) {
+      if (mounted) showSnack(context, '${S.errorGeneric}: $e', isError: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _restoreFromSafetyBackup(File safetyFile) async {
+    final isAr = AppLanguage.instance.value == AppLang.ar;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+        title: Text(
+          isAr ? 'استرجاع نسخة الأمان' : 'Restaurer la copie de sécurité',
+          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+        ),
+        content: Text(
+          isAr
+              ? 'سيتم استرجاع قاعدة البيانات من نسخة الأمان المحفوظة:\n${p.basename(safetyFile.path)}'
+              : 'Restaurer les données depuis la copie de sécurité :\n${p.basename(safetyFile.path)}',
+          style: const TextStyle(fontSize: 13.5, height: 1.5),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(S.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(S.confirm),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    setState(() => _busy = true);
+    try {
+      await _backup.restoreSafetyBackup(safetyFile.path);
       widget.onDataChanged?.call();
       if (mounted) {
         await showHesabatiSuccessDialog(context, subtitle: S.restoreDone);

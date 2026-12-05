@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
@@ -14,11 +15,53 @@ class HesabatiException implements Exception {
 /// خدمة قاعدة البيانات المحلية — ملف واحد لكل مستخدم على الجهاز
 /// المخطط additive-only: لا نحذف ولا نغيّر أي جدول أو عمود موجود، فقط نضيف ما ينقص.
 class DatabaseService {
+  /// جميع جداول دفتر الحسابات المالي بالترتيب المعتمد للتصدير والاسترجاع والمسح
+  static const List<String> ledgerTables = <String>[
+    'shop_days',
+    'shop_expenses',
+    'shop_goods',
+    'home_income',
+    'home_expenses',
+    'home_purchases',
+    'home_goods',
+    'transfers',
+    'openings',
+    'meta',
+    'audit_log',
+  ];
+
+  /// الجداول الأساسية للتحقق من أن ملف SQLite يخص دفتر حساباتي فعلاً (وليس ملفاً غريباً أو قاعدة الحسابات)
+  static const Set<String> _coreIdentityTables = <String>{
+    'shop_days',
+    'shop_expenses',
+    'home_expenses',
+    'transfers',
+    'openings',
+  };
+
+  static const List<int> sqliteMagicHeader = <int>[
+    0x53, 0x51, 0x4C, 0x69, 0x74, 0x65, 0x20, 0x66,
+    0x6F, 0x72, 0x6D, 0x61, 0x74, 0x20, 0x33, 0x00,
+  ];
+
   final String dbPath;
   Database? _db;
-  Future<Database>? _opening;
+  Future<void> _serial = Future<void>.value();
+  bool _inTransition = false;
 
   DatabaseService(this.dbPath);
+
+  /// تنفيذ متسلسل يمنع تداخل فتح القاعدة مع الإغلاق أو الاستبدال أو التصدير
+  Future<T> _synchronized<T>(Future<T> Function() action) {
+    final prev = _serial;
+    final completer = Completer<void>();
+    _serial = completer.future;
+    return prev.then((_) => action()).whenComplete(() {
+      if (!completer.isCompleted) {
+        completer.complete();
+      }
+    });
+  }
 
   /// جذر قواعد بيانات التطبيق (أندرويد: مجلد databases؛ غيره: مجلد مؤقت)
   static Future<String> appDatabasesDirectory() async {
@@ -38,11 +81,17 @@ class DatabaseService {
 
   Future<Database> get database async {
     final existing = _db;
-    if (existing != null) return existing;
-    return _opening ??= _open();
+    if (existing != null && existing.isOpen && !_inTransition) {
+      return existing;
+    }
+    return _synchronized<Database>(() => _openUnlocked());
   }
 
-  Future<Database> _open() async {
+  Future<Database> _openUnlocked() async {
+    final existing = _db;
+    if (existing != null && existing.isOpen) {
+      return existing;
+    }
     final dir = Directory(p.dirname(dbPath));
     await dir.create(recursive: true);
     final db = await openDatabase(
@@ -52,10 +101,20 @@ class DatabaseService {
         await db.rawQuery('PRAGMA foreign_keys = ON');
       },
       onCreate: (db, version) => _ensureSchema(db),
+      onUpgrade: (db, oldVersion, newVersion) => _ensureSchema(db),
+      onDowngrade: (db, oldVersion, newVersion) => _ensureSchema(db),
       onOpen: (db) => _ensureSchema(db),
     );
     _db = db;
     return db;
+  }
+
+  Future<void> _closeUnlocked() async {
+    final db = _db;
+    _db = null;
+    if (db != null && db.isOpen) {
+      await db.close();
+    }
   }
 
   /// مخطط إضافي فقط — كل جدول يُنشأ إن لم يوجد، ولا يُحذف أو يُعدّل شيء
@@ -161,36 +220,272 @@ class DatabaseService {
   /// مسح كامل لكل الجداول (يُستخدم قبل الاسترجاع من نسخة احتياطية — بعد أخذ نسخة أمان)
   Future<void> wipeAll() async {
     final db = await database;
-    const tables = <String>[
-      'shop_days', 'shop_expenses', 'shop_goods',
-      'home_income', 'home_expenses', 'home_purchases', 'home_goods',
-      'transfers', 'openings', 'meta', 'audit_log',
-    ];
     await db.transaction((txn) async {
-      for (final t in tables) {
+      for (final t in ledgerTables) {
         await txn.delete(t);
       }
     });
   }
 
-  /// استبدال ملف القاعدة بملف آخر (استرجاع SQLite كامل) — يغلق الاتصال أولاً
-  Future<void> replaceWithFile(String sourcePath) async {
-    await close();
-    final dir = Directory(p.dirname(dbPath));
-    await dir.create(recursive: true);
-    for (final suffix in ['-wal', '-shm', '-journal']) {
-      final side = File('$dbPath$suffix');
-      if (await side.exists()) await side.delete();
+  /// فحص شامل لسلامة ملف SQLite قبل قبوله أو اعتماده كنسخة أمان
+  static Future<void> validateSqliteFile(
+    String filePath, {
+    bool requireLedgerTables = false,
+  }) async {
+    final file = File(filePath);
+    if (!await file.exists()) {
+      throw HesabatiException('ملف قاعدة البيانات غير موجود: $filePath');
     }
-    await File(sourcePath).copy(dbPath);
+    final size = await file.length();
+    if (size < 100) {
+      throw const HesabatiException('ملف قاعدة البيانات فارغ أو تالف');
+    }
+
+    final headerChunks = await file.openRead(0, 16).toList();
+    final header = <int>[for (final c in headerChunks) ...c];
+    if (header.length < 16 || !_bytesEqual(header, sqliteMagicHeader)) {
+      throw const HesabatiException('هذا الملف ليس قاعدة SQLite صالحة');
+    }
+
+    // فحص القاعدة عبر نسخة فحص مؤقتة معزولة حتى لا ننشئ ملفات WAL بجانب ملف المستخدم أو نعدله
+    final inspectDir = await Directory.systemTemp.createTemp('hesabati_sqlite_check_');
+    final inspectPath = p.join(inspectDir.path, 'inspect.db');
+    Database? inspectDb;
+    try {
+      await file.copy(inspectPath);
+      inspectDb = await openDatabase(
+        inspectPath,
+        readOnly: true,
+        singleInstance: false,
+      );
+      final checkRows = await inspectDb.rawQuery('PRAGMA quick_check');
+      if (checkRows.isEmpty) {
+        throw const HesabatiException('تعذر التحقق من سلامة قاعدة البيانات');
+      }
+      for (final row in checkRows) {
+        final val = row.values.isEmpty ? '' : (row.values.first?.toString().toLowerCase() ?? '');
+        if (val != 'ok') {
+          throw const HesabatiException('ملف قاعدة البيانات تالف ولا يمكن استرجاعه');
+        }
+      }
+
+      if (requireLedgerTables) {
+        final masterRows = await inspectDb.rawQuery(
+          "SELECT name FROM sqlite_master WHERE type = 'table'",
+        );
+        final names = masterRows
+            .map((r) => r['name']?.toString() ?? '')
+            .where((n) => n.isNotEmpty)
+            .toSet();
+        if (names.contains('accounts') && !names.any(_coreIdentityTables.contains)) {
+          throw const HesabatiException('هذا الملف يخص قاعدة الحسابات وليس دفتر العمليات المالي');
+        }
+        if (!names.any(_coreIdentityTables.contains)) {
+          throw const HesabatiException('ملف SQLite لا يحتوي على جداول دفتر حساباتي');
+        }
+      }
+    } on HesabatiException {
+      rethrow;
+    } catch (_) {
+      throw const HesabatiException('ملف قاعدة البيانات تالف أو غير متوافق');
+    } finally {
+      try {
+        if (inspectDb != null && inspectDb.isOpen) {
+          await inspectDb.close();
+        }
+      } catch (_) {}
+      try {
+        await inspectDir.delete(recursive: true);
+      } catch (_) {}
+    }
+  }
+
+  /// تصدير لقطة SQLite متكاملة تشمل جميع تغييرات WAL على كل إصدارات Android
+  /// يجرّب VACUUM INTO أولاً، وإن لم يكن مدعوماً في إصدار SQLite على الهاتف ينفّذ
+  /// wal_checkpoint(TRUNCATE) مع إغلاق متسلسل آمن ونسخ ذري ثم فحص PRAGMA quick_check.
+  Future<void> exportConsistentSnapshotTo(
+    String destPath, {
+    bool allowVacuumInto = true,
+  }) async {
+    if (_samePath(destPath, dbPath)) {
+      throw const HesabatiException('لا يمكن التصدير فوق ملف قاعدة البيانات النشط نفسه');
+    }
+
+    await _synchronized<void>(() async {
+      _inTransition = true;
+      final destDir = Directory(p.dirname(destPath));
+      await destDir.create(recursive: true);
+      final stamp = DateTime.now().microsecondsSinceEpoch;
+      final tmpPath = '$destPath.tmp.$stamp';
+
+      try {
+        final db = await _openUnlocked();
+        var exportedViaVacuum = false;
+
+        if (allowVacuumInto) {
+          try {
+            final existingTmp = File(tmpPath);
+            if (await existingTmp.exists()) {
+              await existingTmp.delete();
+            }
+            final escaped = tmpPath.replaceAll("'", "''");
+            await db.execute("VACUUM INTO '$escaped'");
+            await validateSqliteFile(tmpPath, requireLedgerTables: true);
+            exportedViaVacuum = true;
+          } catch (_) {
+            exportedViaVacuum = false;
+            final partial = File(tmpPath);
+            if (await partial.exists()) {
+              try {
+                await partial.delete();
+              } catch (_) {}
+            }
+          }
+        }
+
+        if (!exportedViaVacuum) {
+          // مسار متوافق مع جميع أجهزة Android: تفريغ WAL ثم إغلاق الاتصال لدفع كل الإطارات للملف الرئيسي
+          try {
+            await db.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
+          } catch (_) {}
+          await _closeUnlocked();
+
+          final source = File(dbPath);
+          if (!await source.exists()) {
+            throw const HesabatiException('قاعدة البيانات غير موجودة بعد');
+          }
+          await source.copy(tmpPath);
+          await validateSqliteFile(tmpPath, requireLedgerTables: true);
+        }
+
+        await _moveReplace(tmpPath, destPath);
+      } finally {
+        final leftover = File(tmpPath);
+        if (await leftover.exists()) {
+          try {
+            await leftover.delete();
+          } catch (_) {}
+        }
+        _inTransition = false;
+      }
+    });
+  }
+
+  /// استبدال ملف القاعدة بملف آخر بعد التحقق من سلامته مع حماية كاملة وتراجع تلقائي عند الفشل
+  Future<void> replaceWithFile(String sourcePath) async {
+    if (_samePath(sourcePath, dbPath)) {
+      throw const HesabatiException('لا يمكن استبدال قاعدة البيانات بنفس المسار النشط');
+    }
+
+    // 1) التحقق الكامل من الملف الجديد قبل لمس القاعدة الحالية
+    await validateSqliteFile(sourcePath, requireLedgerTables: true);
+
+    await _synchronized<void>(() async {
+      _inTransition = true;
+      final dir = Directory(p.dirname(dbPath));
+      await dir.create(recursive: true);
+      final stamp = DateTime.now().microsecondsSinceEpoch;
+      final incomingTmp = '$dbPath.incoming.$stamp.tmp';
+      final rollbackTmp = '$dbPath.rollback.$stamp.tmp';
+      var hadOriginal = false;
+
+      try {
+        await File(sourcePath).copy(incomingTmp);
+
+        // 2) إغلاق الاتصال الحالي بأمان لدفع أي WAL قائم في القاعدة الأصلية قبل أخذ نسخة التراجع
+        try {
+          if (_db != null && _db!.isOpen) {
+            await _db!.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
+          }
+        } catch (_) {}
+        await _closeUnlocked();
+
+        final liveFile = File(dbPath);
+        if (await liveFile.exists() && await liveFile.length() > 0) {
+          await liveFile.copy(rollbackTmp);
+          hadOriginal = true;
+        }
+
+        await _deleteSidecars(dbPath);
+        await _moveReplace(incomingTmp, dbPath);
+
+        // 3) فتح القاعدة المستبدلة لتطبيق أي جداول إضافية ناقصة (مثل home_goods للنسخ القديمة) والتأكد من سلامتها
+        try {
+          final opened = await _openUnlocked();
+          final check = await opened.rawQuery('PRAGMA quick_check');
+          final ok = check.isNotEmpty &&
+              check.every((r) => (r.values.first?.toString().toLowerCase() ?? '') == 'ok');
+          if (!ok) {
+            throw const HesabatiException('فشل فحص سلامة القاعدة بعد الاستبدال');
+          }
+        } catch (e) {
+          await _closeUnlocked();
+          await _deleteSidecars(dbPath);
+          if (hadOriginal && await File(rollbackTmp).exists()) {
+            await _moveReplace(rollbackTmp, dbPath);
+            await _openUnlocked();
+          }
+          if (e is HesabatiException) rethrow;
+          throw HesabatiException('تعذر تفعيل النسخة المسترجعة وتم الحفاظ على القاعدة الأصلية: $e');
+        }
+      } finally {
+        for (final tmp in [incomingTmp, rollbackTmp]) {
+          final f = File(tmp);
+          if (await f.exists()) {
+            try {
+              await f.delete();
+            } catch (_) {}
+          }
+        }
+        _inTransition = false;
+      }
+    });
   }
 
   Future<void> close() async {
-    final db = _db;
-    _db = null;
-    _opening = null;
-    if (db != null && db.isOpen) {
-      await db.close();
+    await _synchronized<void>(() async {
+      _inTransition = true;
+      try {
+        await _closeUnlocked();
+      } finally {
+        _inTransition = false;
+      }
+    });
+  }
+
+  static Future<void> _deleteSidecars(String baseDbPath) async {
+    for (final suffix in ['-wal', '-shm', '-journal']) {
+      final side = File('$baseDbPath$suffix');
+      if (await side.exists()) {
+        await side.delete();
+      }
     }
+  }
+
+  static Future<void> _moveReplace(String fromPath, String toPath) async {
+    final from = File(fromPath);
+    final to = File(toPath);
+    try {
+      if (await to.exists()) {
+        await to.delete();
+      }
+      await from.rename(toPath);
+    } on FileSystemException {
+      await from.copy(toPath);
+      if (await from.exists()) {
+        await from.delete();
+      }
+    }
+  }
+
+  static bool _samePath(String a, String b) =>
+      p.normalize(p.absolute(a)) == p.normalize(p.absolute(b));
+
+  static bool _bytesEqual(List<int> a, List<int> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
   }
 }
