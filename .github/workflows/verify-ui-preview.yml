@@ -1,6 +1,15 @@
 name: Verify UI & Capture Live App Screenshot (No APK)
 
 on:
+  push:
+    branches:
+      - 'arena/38ef2884-hesabati'
+    paths:
+      - 'lib/**'
+      - 'test/**'
+      - 'assets/**'
+      - 'pubspec.yaml'
+      - '.github/workflows/verify-ui-preview.yml'
   workflow_dispatch:
 
 permissions:
