@@ -320,9 +320,37 @@ void main() {
       await _pumpRealAsync(tester, maxSteps: 15);
       expect(find.text(S.totalWealthAndBalances), findsOneWidget);
       expect(find.text(S.accountsBreakdownTitle), findsOneWidget);
-      expect(find.text(S.chartSectionTitle), findsOneWidget);
-      expect(find.text(S.fullOpsLogTitle), findsOneWidget);
       _assertAllVisibleTextsUseWesternDigits(tester);
+
+      // التمرير لأسفل داخل قائمة التقارير للتحقق من الرسم البياني وسجل العمليات الكامل وتحويل الملاحظات
+      final reportsScrollable = find.descendant(
+        of: find.byType(ReportsScreen),
+        matching: find.byType(Scrollable),
+      ).first;
+      await tester.scrollUntilVisible(
+        find.text(S.chartSectionTitle),
+        220,
+        scrollable: reportsScrollable,
+      );
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text(S.chartSectionTitle), findsOneWidget);
+      _assertAllVisibleTextsUseWesternDigits(tester);
+
+      await tester.scrollUntilVisible(
+        find.text(S.fullOpsLogTitle),
+        220,
+        scrollable: reportsScrollable,
+      );
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text(S.fullOpsLogTitle), findsOneWidget);
+      await tester.drag(find.byType(ReportsScreen), const Offset(0, -280));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('منظفات 12'), findsOneWidget);
+      _assertAllVisibleTextsUseWesternDigits(tester);
+
+      // العودة لأعلى الصفحة لتجربة التبديل بين الفترات والتبويبات
+      await tester.drag(find.byType(ReportsScreen), const Offset(0, 900));
+      await tester.pump(const Duration(milliseconds: 250));
 
       // تجربة التبديل بين الفترات (اليوم -> الأسبوع -> السنة -> الشهر)
       await tester.tap(find.text(S.periodDay).first);

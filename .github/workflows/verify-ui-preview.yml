@@ -74,8 +74,8 @@ jobs:
           flutter config --enable-linux-desktop
           flutter create --platforms=linux .
 
-          # Patch GTK window to undecorated fullscreen mobile portrait (412x1360 @ 2x = 824x2720)
-          python3 -c 'p="linux/runner/my_application.cc"; s=open(p).read(); s=s.replace("gtk_window_set_default_size(window, 1280, 720);", "gtk_window_set_decorated(window, FALSE);\n  gtk_window_set_default_size(window, 412, 1360);\n  gtk_window_fullscreen(window);"); open(p,"w").write(s)'
+          # Patch GTK window to undecorated fullscreen mobile portrait (412x1580 @ 2x = 824x3160)
+          python3 -c 'p="linux/runner/my_application.cc"; s=open(p).read(); s=s.replace("gtk_window_set_default_size(window, 1280, 720);", "gtk_window_set_decorated(window, FALSE);\n  gtk_window_set_default_size(window, 412, 1580);\n  gtk_window_fullscreen(window);"); open(p,"w").write(s)'
 
           # Temporarily expose sqflite_common_ffi to the Linux desktop runner (reverted right after screenshot)
           python3 -c 'p="pubspec.yaml"; s=open(p).read(); s=s.replace("  sqflite: ^2.4.6\n", "  sqflite: ^2.4.6\n  sqflite_common_ffi: ^2.4.7\n"); open(p,"w").write(s)'
@@ -178,7 +178,7 @@ jobs:
           fi
 
           mkdir -p screenshots
-          Xvfb :99 -screen 0 824x2720x24 -ac +extension GLX +render -noreset &
+          Xvfb :99 -screen 0 824x3160x24 -ac +extension GLX +render -noreset &
           XVFB_PID=$!
           sleep 2
 
