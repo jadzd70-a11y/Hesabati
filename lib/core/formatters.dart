@@ -431,7 +431,7 @@ class _WesternArabicMaterialLocalizations extends DefaultMaterialLocalizations {
   @override
   String get invalidDateRangeLabel => _base.invalidDateRangeLabel;
   @override
-  String get outOfRangeLabel => _base.outOfRangeLabel;
+  String get dateOutOfRangeLabel => _base.dateOutOfRangeLabel;
   @override
   String get backButtonTooltip => _base.backButtonTooltip;
   @override
