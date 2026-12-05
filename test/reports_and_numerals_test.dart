@@ -322,7 +322,30 @@ void main() {
       expect(find.text(S.accountsBreakdownTitle), findsOneWidget);
       _assertAllVisibleTextsUseWesternDigits(tester);
 
-      // التمرير لأسفل داخل قائمة التقارير للتحقق من الرسم البياني وسجل العمليات الكامل وتحويل الملاحظات
+      // تجربة التبديل بين الفترات (اليوم -> السنة -> الشهر) بينما شريط الفترة ظاهر في الأعلى
+      await tester.tap(find.text(S.periodDay).first);
+      await _pumpRealAsync(tester, maxSteps: 12);
+      _assertAllVisibleTextsUseWesternDigits(tester);
+
+      await tester.tap(find.text(S.periodYear).first);
+      await _pumpRealAsync(tester, maxSteps: 12);
+      _assertAllVisibleTextsUseWesternDigits(tester);
+
+      await tester.tap(find.text(S.periodMonth).first);
+      await _pumpRealAsync(tester, maxSteps: 12);
+      _assertAllVisibleTextsUseWesternDigits(tester);
+
+      // الدخول لتفاصيل المحل والبيت والبنك والمدخرات داخل التقارير ثم العودة للشامل
+      for (final tabLabel in [S.shopReport, S.homeReport, S.bankReport, S.savingsReport]) {
+        await tester.tap(find.text(tabLabel).first);
+        await tester.pump(const Duration(milliseconds: 250));
+        _assertAllVisibleTextsUseWesternDigits(tester);
+      }
+      await tester.tap(find.text(S.comprehensiveTab).first);
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.text(S.totalWealthAndBalances), findsOneWidget);
+
+      // التمرير لأسفل داخل التقرير الشامل للتحقق من الرسم البياني وسجل العمليات الكامل وتحويل الملاحظات
       final reportsScrollable = find.descendant(
         of: find.byType(ReportsScreen),
         matching: find.byType(Scrollable),
@@ -347,35 +370,6 @@ void main() {
       await tester.pump(const Duration(milliseconds: 200));
       expect(find.text('منظفات 12'), findsOneWidget);
       _assertAllVisibleTextsUseWesternDigits(tester);
-
-      // العودة لأعلى الصفحة لتجربة التبديل بين الفترات والتبويبات
-      await tester.drag(find.byType(ReportsScreen), const Offset(0, 900));
-      await tester.pump(const Duration(milliseconds: 250));
-
-      // تجربة التبديل بين الفترات (اليوم -> الأسبوع -> السنة -> الشهر)
-      await tester.tap(find.text(S.periodDay).first);
-      await _pumpRealAsync(tester, maxSteps: 12);
-      _assertAllVisibleTextsUseWesternDigits(tester);
-
-      await tester.tap(find.text(S.periodYear).first);
-      await _pumpRealAsync(tester, maxSteps: 12);
-      _assertAllVisibleTextsUseWesternDigits(tester);
-
-      await tester.tap(find.text(S.periodMonth).first);
-      await _pumpRealAsync(tester, maxSteps: 12);
-      _assertAllVisibleTextsUseWesternDigits(tester);
-
-      // الدخول لتفاصيل المحل والبيت والبنك والمدخرات داخل التقارير
-      for (final tabLabel in [S.shopReport, S.homeReport, S.bankReport, S.savingsReport]) {
-        await tester.tap(find.text(tabLabel).first);
-        await tester.pump(const Duration(milliseconds: 250));
-        _assertAllVisibleTextsUseWesternDigits(tester);
-      }
-
-      // العودة للتبويب الشامل
-      await tester.tap(find.text(S.comprehensiveTab).first);
-      await tester.pump(const Duration(milliseconds: 250));
-      expect(find.text(S.totalWealthAndBalances), findsOneWidget);
 
       // إغلاق التطبيق بالكامل وإعادة فتحه للتحقق من ثبات الجلسة والبيانات
       await tester.pumpWidget(const SizedBox.shrink());
