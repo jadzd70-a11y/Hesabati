@@ -145,7 +145,7 @@ class AppUpdateCoordinator {
         await _showStatusDialog(
           context,
           icon: Icons.gpp_maybe_rounded,
-          iconColor: kRed,
+          iconColor: kBad,
           title: S.checkForUpdatesItem,
           message: errMsg,
           installed: res.installed,
@@ -825,7 +825,7 @@ class _UpdateAvailableDialogState extends State<UpdateAvailableDialog> {
                     style: const TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w800,
-                      color: kRed,
+                      color: kBad,
                     ),
                   ),
                 ),
@@ -977,9 +977,9 @@ class _UpdateAvailableDialogState extends State<UpdateAvailableDialog> {
         return Container(
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
-            color: kRed.withValues(alpha: 0.08),
+            color: kBad.withValues(alpha: 0.08),
             borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: kRed.withValues(alpha: 0.35)),
+            border: Border.all(color: kBad.withValues(alpha: 0.35)),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -989,7 +989,7 @@ class _UpdateAvailableDialogState extends State<UpdateAvailableDialog> {
                 children: [
                   Icon(
                     _isSecurityBlock ? Icons.gpp_bad_rounded : Icons.error_outline_rounded,
-                    color: kRed,
+                    color: kBad,
                     size: 20,
                   ),
                   const SizedBox(width: 8),
@@ -1000,7 +1000,7 @@ class _UpdateAvailableDialogState extends State<UpdateAvailableDialog> {
                         fontSize: 12,
                         height: 1.4,
                         fontWeight: FontWeight.w700,
-                        color: kRed,
+                        color: kBad,
                       ),
                     ),
                   ),

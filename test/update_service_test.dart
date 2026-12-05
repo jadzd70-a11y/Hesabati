@@ -31,15 +31,11 @@ String _sha256HexOfBytes(List<int> bytes) {
 class _FakePlatformBridge implements UpdatePlatformBridge {
   InstalledAppInfo installed;
   VerifiedArchiveInfo Function(String apkPath)? archiveInspector;
-  bool canInstall;
+  bool canInstall = true;
   int openedPermSettingsCount = 0;
   final List<String> launchedInstallerPaths = [];
 
-  _FakePlatformBridge({
-    required this.installed,
-    this.archiveInspector,
-    this.canInstall = true,
-  });
+  _FakePlatformBridge({required this.installed});
 
   @override
   Future<InstalledAppInfo> getInstalledAppInfo() async => installed;
@@ -79,16 +75,14 @@ class _FakePlatformBridge implements UpdatePlatformBridge {
 }
 
 class _FakeHttpsTransport implements SecureUpdateTransport {
-  bool online;
-  int manifestStatusCode;
+  bool online = true;
+  int manifestStatusCode = 200;
   String manifestBody;
   Uint8List apkPayload;
   bool failNextDownload;
   int downloadAttempts = 0;
 
   _FakeHttpsTransport({
-    this.online = true,
-    this.manifestStatusCode = 200,
     required this.manifestBody,
     required this.apkPayload,
     this.failNextDownload = false,
