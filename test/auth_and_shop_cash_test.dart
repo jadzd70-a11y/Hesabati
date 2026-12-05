@@ -69,12 +69,19 @@ void main() {
       await tester.enterText(regFields.at(3), '2580');
 
       // تنفيذ الإنشاء (PBKDF2 + SQLite داخل runAsync)
-      await tester.tap(find.text(S.registerBtn));
+      await tester.tap(find.text(S.register));
       await tester.pump();
       await tester.runAsync(() async {
-        for (int i = 0; i < 40; i++) {
-          final hasAcc = await auth.hasAnyAccount();
-          if (hasAcc) break;
+        for (int i = 0; i < 60; i++) {
+          if (await File(auth.accountsPath).exists()) {
+            final checkDb = await databaseFactory.openDatabase(
+              auth.accountsPath,
+              options: OpenDatabaseOptions(singleInstance: false, readOnly: true),
+            );
+            final rows = await checkDb.query('accounts', where: 'phone = ?', whereArgs: ['0612345678']);
+            await checkDb.close();
+            if (rows.isNotEmpty) break;
+          }
           await Future<void>.delayed(const Duration(milliseconds: 50));
         }
         await Future<void>.delayed(const Duration(milliseconds: 100));
@@ -93,8 +100,15 @@ void main() {
 
       // التحقق 3: الحساب حُفظ فعلياً في القاعدة ولم يُسجَّل دخوله تلقائياً قبل صفحة الدخول
       await tester.runAsync(() async {
-        expect(await auth.hasAnyAccount(), isTrue);
-        expect(await auth.currentSession(), isNull);
+        final checkDb = await databaseFactory.openDatabase(
+          auth.accountsPath,
+          options: OpenDatabaseOptions(singleInstance: false, readOnly: true),
+        );
+        final rows = await checkDb.query('accounts', where: 'phone = ?', whereArgs: ['0612345678']);
+        await checkDb.close();
+        expect(rows.length, 1);
+        expect(rows.first['name'], equals('أنس التاجر'));
+        expect(await auth.currentAccount(), isNull);
       });
       expect(loggedInAccount, isNull);
 
@@ -122,7 +136,7 @@ void main() {
       expect(loggedInAccount!.phone, equals('0612345678'));
 
       await tester.runAsync(() async {
-        final session = await auth.currentSession();
+        final session = await auth.currentAccount();
         expect(session, isNotNull);
         expect(session!.id, equals(loggedInAccount!.id));
         await auth.close();
