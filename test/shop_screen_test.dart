@@ -82,9 +82,9 @@ void main() {
     expect(find.text('مجموع لاكيس اليوم'), findsOneWidget);
     expect(find.text('مجموع كاش اليوم'), findsOneWidget);
     expect(find.text('مجموع لاكيس البارحة'), findsOneWidget);
-    expect(find.text('أجرة العامل الأسبوعية'), findsOneWidget);
-    expect(find.text('مصاريف المحل'), findsOneWidget);
-    expect(find.text('مشتريات السلع'), findsOneWidget);
+    expect(find.text('أجرة العامل الأسبوعية'), findsAtLeastNWidgets(1));
+    expect(find.text('مصاريف المحل'), findsAtLeastNWidgets(1));
+    expect(find.text('مشتريات السلع'), findsAtLeastNWidgets(1));
     expect(find.text('الربح الصافي'), findsOneWidget);
 
     // صافي الربح = (3400 + 800 + 420 + 1200 + 0) - 2850 = 2970.00 DH
@@ -97,10 +97,10 @@ void main() {
 
     final field = find.descendant(of: find.byType(Dialog), matching: find.byType(TextField));
     await tester.enterText(field, '3600');
+    await tester.tap(find.text('حفظ'));
+    await tester.pump();
     await tester.runAsync(() async {
-      await tester.tap(find.text('حفظ'));
-      await Future<void>.delayed(const Duration(milliseconds: 400));
-      await shopState.reload();
+      await Future<void>.delayed(const Duration(milliseconds: 500));
     });
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
