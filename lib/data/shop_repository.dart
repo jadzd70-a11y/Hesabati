@@ -39,6 +39,9 @@ class ShopDayView {
   final double prevLacis;
   final double net;
 
+  /// مجموع الكاش المسحوب من صندوق المحل لليوم والمحوَّل إلى صندوق البيت (مستقل تماماً عن مجموع لاكيس اليوم)
+  double get cashToday => dailyProfit;
+
   const ShopDayView({
     required this.date,
     required this.exists,
@@ -165,7 +168,65 @@ class ShopRepository {
     );
   }
 
-  /// حفظ يوم المحل — يلغي أي تحويل «محل ← بيت» سابق لنفس اليوم ويعيد حسابه (لا تكرار أبداً)
+  /// مزامنة تحويل واحد فقط لليوم (`shop_to_home`) في جدول `transfers` دون أي تكرار
+  Future<void> _syncShopToHomeTransfer(
+    DatabaseExecutor txn, {
+    required String date,
+    required double cashToday,
+    required String now,
+    String? note,
+  }) async {
+    final existing = await txn.query(
+      'transfers',
+      columns: ['id', 'note'],
+      where: "kind = 'shop_to_home' AND date = ?",
+      whereArgs: [date],
+      orderBy: 'id ASC',
+    );
+    if (cashToday == 0) {
+      if (existing.isNotEmpty) {
+        await txn.delete('transfers', where: "kind = 'shop_to_home' AND date = ?", whereArgs: [date]);
+        await _service.audit(txn, 'transfers', 'delete', 'shop_to_home $date cleared');
+      }
+      return;
+    }
+
+    if (existing.isEmpty) {
+      await txn.insert('transfers', {
+        'kind': 'shop_to_home',
+        'date': date,
+        'amount': cashToday,
+        'note': note?.trim().isEmpty == true ? null : note?.trim(),
+        'created_at': now,
+      });
+      await _service.audit(txn, 'transfers', 'upsert', 'shop_to_home $date amount=$cashToday');
+      return;
+    }
+
+    final keepId = (existing.first['id'] as num).toInt();
+    final existingNote = existing.first['note'] as String?;
+    final effectiveNote = (note != null && note.trim().isNotEmpty) ? note.trim() : existingNote;
+
+    await txn.update(
+      'transfers',
+      {
+        'amount': cashToday,
+        'note': effectiveNote,
+      },
+      where: 'id = ?',
+      whereArgs: [keepId],
+    );
+    if (existing.length > 1) {
+      await txn.delete(
+        'transfers',
+        where: "kind = 'shop_to_home' AND date = ? AND id != ?",
+        whereArgs: [date, keepId],
+      );
+    }
+    await _service.audit(txn, 'transfers', 'upsert', 'shop_to_home $date amount=$cashToday');
+  }
+
+  /// حفظ يوم المحل — يلغي أي تحويل «محل ← بيت» سابق لنفس اليوم أو يحدثه (لا تكرار أبداً)
   Future<void> saveDay({
     required String date,
     required num lacisToday,
@@ -202,18 +263,49 @@ class ShopRepository {
       await _service.audit(txn, 'shop_days', existing.isEmpty ? 'create' : 'update',
           'date=$date lacis=$lacis worker=$wrk profit=$profit');
 
-      // مزامنة التحويل التلقائي من الربح اليومي إلى صندوق البيت
-      await txn.delete('transfers', where: "kind = 'shop_to_home' AND date = ?", whereArgs: [date]);
-      if (profit != 0) {
-        await txn.insert('transfers', {
-          'kind': 'shop_to_home',
+      await _syncShopToHomeTransfer(txn, date: date, cashToday: profit, now: now);
+    });
+  }
+
+  /// حفظ أو تعديل «مجموع الكاش اليوم» بشكل مستقل تماماً عن «مجموع لاكيس اليوم»،
+  /// مع تحويله مرة واحدة فقط لليوم إلى صندوق البيت (`shop_to_home`) دون أي ازدواجية.
+  Future<void> saveCashToday({
+    required String date,
+    required num cashToday,
+    String? note,
+  }) async {
+    final cash = cashToday.toDouble();
+    if (!cash.isFinite || cash < 0) {
+      throw const HesabatiException('المبلغ غير صالح');
+    }
+    final db = await _service.database;
+    await db.transaction((txn) async {
+      final existing = await txn.query('shop_days', where: 'date = ?', whereArgs: [date], limit: 1);
+      final now = DateTime.now().toIso8601String();
+      if (existing.isEmpty) {
+        await txn.insert('shop_days', {
           'date': date,
-          'amount': profit,
-          'note': null,
+          'lacis': 0.0,
+          'worker': 0.0,
+          'daily_profit': cash,
           'created_at': now,
+          'updated_at': now,
         });
-        await _service.audit(txn, 'transfers', 'upsert', 'shop_to_home $date amount=$profit');
+      } else {
+        await txn.update(
+          'shop_days',
+          {'daily_profit': cash, 'updated_at': now},
+          where: 'date = ?',
+          whereArgs: [date],
+        );
       }
+      await _service.audit(
+        txn,
+        'shop_days',
+        existing.isEmpty ? 'create' : 'update',
+        'date=$date cashToday=$cash (independent of lacis)',
+      );
+      await _syncShopToHomeTransfer(txn, date: date, cashToday: cash, now: now, note: note);
     });
   }
 

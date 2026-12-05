@@ -164,47 +164,77 @@ class AuthRepository {
 
   // ---------- التسجيل ----------
 
-  Future<AuthResult> register({required String name, required String phone, required String pin}) async {
+  Future<AuthResult> register({
+    required String name,
+    required String phone,
+    required String pin,
+    bool autoLogin = true,
+  }) async {
     final cleanName = name.trim();
     if (cleanName.isEmpty) return AuthResult.error(AuthErrorCode.nameRequired);
     final digits = normalizePhone(phone);
     if (!isValidPhone(digits)) return AuthResult.error(AuthErrorCode.invalidPhone);
     if (pin.length < 4) return AuthResult.error(AuthErrorCode.pinTooShort);
 
-    final db = await _database;
-    final existing = await db.query('accounts', columns: ['id'], where: 'phone = ?', whereArgs: [digits], limit: 1);
-    if (existing.isNotEmpty) return AuthResult.error(AuthErrorCode.phoneTaken);
+    try {
+      final db = await _database;
+      final existing = await db.query('accounts', columns: ['id'], where: 'phone = ?', whereArgs: [digits], limit: 1);
+      if (existing.isNotEmpty) return AuthResult.error(AuthErrorCode.phoneTaken);
 
-    final salt = _randomSalt();
-    final hash = _hashPin(pin, salt);
-    final now = DateTime.now().toIso8601String();
-    final id = await db.insert('accounts', {
-      'name': cleanName,
-      'phone': digits,
-      'pin_hash': hash,
-      'salt': _toHex(salt),
-      'fail_count': 0,
-      'locked_until': null,
-      'created_at': now,
-    });
+      final salt = _randomSalt();
+      final hash = _hashPin(pin, salt);
+      final now = DateTime.now().toIso8601String();
+      final id = await db.insert('accounts', {
+        'name': cleanName,
+        'phone': digits,
+        'pin_hash': hash,
+        'salt': _toHex(salt),
+        'fail_count': 0,
+        'locked_until': null,
+        'created_at': now,
+      });
+      if (id <= 0) {
+        return AuthResult.error(AuthErrorCode.generic);
+      }
 
-    // أول حساب على هذا الهاتف يرث القاعدة القديمة hesabati.db بالنسخ (لا النقل)
-    final count = Sqflite.firstIntValue(await db.rawQuery('SELECT COUNT(*) FROM accounts')) ?? 0;
-    if (count == 1) {
-      final legacy = File(legacyPath);
-      final target = File(ledgerPathFor(id));
-      if (await legacy.exists() && !await target.exists()) {
-        try {
-          await legacy.copy(target.path);
-        } catch (_) {
-          // فشل النسخ لا يمنع التسجيل — المستخدم يبدأ بقاعدة نظيفة
+      // التحقق الفعلي من أن الحساب حُفظ في قاعدة البيانات قبل إعلان النجاح
+      final savedRows = await db.query(
+        'accounts',
+        columns: ['id', 'name', 'phone'],
+        where: 'id = ? AND phone = ?',
+        whereArgs: [id, digits],
+        limit: 1,
+      );
+      if (savedRows.isEmpty) {
+        return AuthResult.error(AuthErrorCode.generic);
+      }
+
+      // أول حساب على هذا الهاتف يرث القاعدة القديمة hesabati.db بالنسخ (لا النقل)
+      final count = Sqflite.firstIntValue(await db.rawQuery('SELECT COUNT(*) FROM accounts')) ?? 0;
+      if (count == 1) {
+        final legacy = File(legacyPath);
+        final target = File(ledgerPathFor(id));
+        if (await legacy.exists() && !await target.exists()) {
+          try {
+            await legacy.copy(target.path);
+          } catch (_) {
+            // فشل النسخ لا يمنع التسجيل — المستخدم يبدأ بقاعدة نظيفة
+          }
         }
       }
-    }
 
-    final account = HesabatiAccount(id: id, name: cleanName, phone: digits);
-    await _setSession(db, id);
-    return AuthResult.ok(account);
+      final account = HesabatiAccount(
+        id: (savedRows.first['id'] as num).toInt(),
+        name: savedRows.first['name'] as String,
+        phone: savedRows.first['phone'] as String,
+      );
+      if (autoLogin) {
+        await _setSession(db, account.id);
+      }
+      return AuthResult.ok(account);
+    } catch (_) {
+      return AuthResult.error(AuthErrorCode.generic);
+    }
   }
 
   // ---------- الدخول ----------

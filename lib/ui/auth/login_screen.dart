@@ -19,11 +19,14 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
+  static const String _kRegisterSuccessMsg = 'تم إنشاء حسابك بنجاح، يمكنك الآن تسجيل الدخول';
+
   final _phone = TextEditingController();
   final _pin = TextEditingController();
   bool _obscure = true;
   bool _busy = false;
   String? _error;
+  String? _successMessage;
 
   @override
   void dispose() {
@@ -32,27 +35,55 @@ class _LoginScreenState extends State<LoginScreen> {
     super.dispose();
   }
 
+  Future<void> _openRegister() async {
+    final created = await Navigator.of(context).push<HesabatiAccount>(
+      MaterialPageRoute(
+        builder: (_) => RegisterScreen(
+          auth: widget.auth,
+          onAuthenticated: widget.onAuthenticated,
+        ),
+      ),
+    );
+    if (created != null && mounted) {
+      setState(() {
+        _phone.text = created.phone;
+        _pin.clear();
+        _error = null;
+        _successMessage = _kRegisterSuccessMsg;
+      });
+    }
+  }
+
   Future<void> _submit() async {
+    if (_busy) return;
     setState(() {
       _busy = true;
       _error = null;
     });
-    final result = await widget.auth.login(phone: _phone.text, pin: _pin.text);
-    if (!mounted) return;
-    if (result.ok) {
-      await widget.onAuthenticated(result.account!);
-      return;
+    try {
+      final result = await widget.auth.login(phone: _phone.text, pin: _pin.text);
+      if (!mounted) return;
+      if (result.ok && result.account != null) {
+        await widget.onAuthenticated(result.account!);
+        return;
+      }
+      setState(() {
+        _busy = false;
+        _error = switch (result.errorCode) {
+          AuthErrorCode.invalidPhone => S.invalidPhone,
+          AuthErrorCode.notFound => S.accountNotFound,
+          AuthErrorCode.wrongPin => S.wrongPinRetry,
+          AuthErrorCode.locked => S.lockedOut,
+          _ => S.errorGeneric,
+        };
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = S.errorGeneric;
+      });
     }
-    setState(() {
-      _busy = false;
-      _error = switch (result.errorCode) {
-        AuthErrorCode.invalidPhone => S.invalidPhone,
-        AuthErrorCode.notFound => S.accountNotFound,
-        AuthErrorCode.wrongPin => S.wrongPinRetry,
-        AuthErrorCode.locked => S.lockedOut,
-        _ => S.errorGeneric,
-      };
-    });
   }
 
   @override
@@ -73,6 +104,34 @@ class _LoginScreenState extends State<LoginScreen> {
               textAlign: TextAlign.center,
               style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17, color: kEmeraldDark),
             ),
+            if (_successMessage != null) ...[
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: kEmerald.withValues(alpha: 0.10),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: kEmerald.withValues(alpha: 0.40)),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.check_circle_rounded, color: kEmerald, size: 20),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        _successMessage!,
+                        style: const TextStyle(
+                          color: kEmeraldDark,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 12.5,
+                          height: 1.4,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: 16),
             TextField(
               controller: _phone,
@@ -130,11 +189,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   child: Text(S.forgotPin, style: const TextStyle(color: kEmerald, fontWeight: FontWeight.w700, fontSize: 12.5)),
                 ),
                 TextButton(
-                  onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => RegisterScreen(auth: widget.auth, onAuthenticated: widget.onAuthenticated),
-                    ),
-                  ),
+                  onPressed: _openRegister,
                   child: Text(S.createAccount, style: const TextStyle(color: kEmerald, fontWeight: FontWeight.w700, fontSize: 12.5)),
                 ),
               ],

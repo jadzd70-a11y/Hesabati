@@ -5,7 +5,6 @@ import '../../core/i18n.dart';
 import '../../core/theme.dart';
 import '../../data/app_database.dart';
 import '../../data/shop_repository.dart';
-import '../transfers/shop_home_transfer_screen.dart';
 import '../widgets.dart';
 
 /// صفحة المحل — هوية بصرية كريمية وزمردية وذهبية مطابقة للمرجع:
@@ -194,35 +193,18 @@ class ShopScreenState extends State<ShopScreen> {
     );
   }
 
-  Future<void> _openTransferScreen() async {
-    final transferred = await Navigator.of(context).push<bool>(
-      MaterialPageRoute(
-        builder: (_) => ShopHomeTransferScreen(
-          service: widget.service,
-          initialDate: _date,
-        ),
-      ),
-    );
-    if (transferred == true && mounted) {
-      await _load();
-      _notifyChanged();
-    }
-  }
-
-  Future<void> _editDailyProfitDirect() async {
+  Future<void> _editCashToday() async {
     final val = await showSingleValueDialog(
       context,
-      title: S.dailyProfit,
-      icon: Icons.swap_horiz_rounded,
-      initialValue: _view.dailyProfit,
+      title: S.cashTodayCard,
+      icon: Icons.account_balance_wallet_rounded,
+      initialValue: _view.cashToday,
     );
     if (val == null) return;
     try {
-      await _shop.saveDay(
+      await _shop.saveCashToday(
         date: _dateIso,
-        lacisToday: _view.lacisToday,
-        worker: _view.worker,
-        dailyProfit: val,
+        cashToday: val,
       );
       await _load();
       _notifyChanged();
@@ -274,13 +256,13 @@ class ShopScreenState extends State<ShopScreen> {
                                   width: cardWidth,
                                   child: _buildSmallShopCard(
                                     title: S.cashTodayCard,
-                                    amount: _view.lacisToday,
+                                    amount: _view.cashToday,
                                     customIcon: SizedBox(
                                       width: 32,
                                       height: 32,
                                       child: CustomPaint(painter: _GoldenCoinsPainter()),
                                     ),
-                                    onTap: _editLacisToday,
+                                    onTap: _editCashToday,
                                   ),
                                 ),
                                 SizedBox(
@@ -331,10 +313,10 @@ class ShopScreenState extends State<ShopScreen> {
                                   width: cardWidth,
                                   child: _buildSmallShopCard(
                                     title: S.transferFromShopCard,
-                                    amount: _view.dailyProfit,
+                                    amount: _view.cashToday,
                                     icon: Icons.swap_horiz_rounded,
                                     iconColor: kEmerald,
-                                    onTap: _openTransferScreen,
+                                    onTap: _editCashToday,
                                   ),
                                 ),
                               ],
@@ -745,7 +727,11 @@ class ShopScreenState extends State<ShopScreen> {
 
   /// بطاقة سجل عمليات المحل لليوم (عاجية نظيفة مع أزرار إضافة وتعديل العمليات)
   Widget _buildOperationsLog(BuildContext context) {
-    final hasAny = _expenses.isNotEmpty || _goods.isNotEmpty || _view.worker > 0 || _view.dailyProfit != 0;
+    final hasAny = _expenses.isNotEmpty ||
+        _goods.isNotEmpty ||
+        _view.lacisToday > 0 ||
+        _view.worker > 0 ||
+        _view.cashToday != 0;
 
     return Container(
       padding: const EdgeInsets.all(15),
@@ -800,6 +786,22 @@ class ShopScreenState extends State<ShopScreen> {
           if (!hasAny)
             EmptyState(icon: Icons.receipt_long_outlined, message: S.noShopOpsToday)
           else ...[
+            if (_view.lacisToday > 0)
+              _buildFixedLogRow(
+                icon: Icons.monetization_on_rounded,
+                tint: kEmerald,
+                title: 'لاكيس المحل المتبقي',
+                amount: _view.lacisToday,
+                onEdit: _editLacisToday,
+              ),
+            if (_view.cashToday != 0)
+              _buildFixedLogRow(
+                icon: Icons.swap_horiz_rounded,
+                tint: const Color(0xFFC29024),
+                title: S.opShopProfit,
+                amount: _view.cashToday,
+                onEdit: _editCashToday,
+              ),
             if (_view.worker > 0)
               _buildFixedLogRow(
                 icon: Icons.person_rounded,
@@ -807,14 +809,6 @@ class ShopScreenState extends State<ShopScreen> {
                 title: S.workerWeeklyCard,
                 amount: _view.worker,
                 onEdit: _editWorker,
-              ),
-            if (_view.dailyProfit != 0)
-              _buildFixedLogRow(
-                icon: Icons.swap_horiz_rounded,
-                tint: const Color(0xFFC29024),
-                title: S.opShopProfit,
-                amount: _view.dailyProfit,
-                onEdit: _editDailyProfitDirect,
               ),
             for (final e in _expenses)
               _buildEditableLogRow(

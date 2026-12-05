@@ -1,12 +1,19 @@
 name: Build Hesabati Side-by-Side Test APK
 
 on:
+  push:
+    branches:
+      - 'arena/38ef2884-hesabati'
+    paths:
+      - 'lib/**'
+      - 'test/**'
+      - '.github/workflows/build-test-apk.yml'
   workflow_dispatch:
     inputs:
       run_tests:
         description: 'Run unit tests before building APK'
         required: false
-        default: false
+        default: true
         type: boolean
 
 permissions:
@@ -102,8 +109,8 @@ jobs:
       - name: Install Flutter dependencies
         run: flutter pub get --enforce-lockfile
 
-      - name: Run Flutter analyze & unit tests (optional)
-        if: ${{ inputs.run_tests == true }}
+      - name: Run Flutter analyze & unit tests
+        if: ${{ github.event_name == 'push' || inputs.run_tests == true }}
         run: |
           set -o pipefail
           ANALYZE_LOG="$(mktemp)"
@@ -112,21 +119,24 @@ jobs:
             echo "::error title=flutter analyze failed::${SUMMARY}"
             exit 1
           fi
+          echo "::notice title=Flutter Analyze::No issues found"
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libsqlite3-dev
           TEST_LOG="$(mktemp)"
-          if ! flutter test test/hesabati_test.dart test/auth_test.dart test/savings_test.dart test/ledger_redesign_test.dart test/shop_screen_test.dart test/backup_safety_test.dart 2>&1 | tee "${TEST_LOG}"; then
+          if ! flutter test test/hesabati_test.dart test/auth_test.dart test/savings_test.dart test/ledger_redesign_test.dart test/shop_screen_test.dart test/backup_safety_test.dart test/auth_and_shop_cash_test.dart 2>&1 | tee "${TEST_LOG}"; then
             SUMMARY="$(tail -n 30 "${TEST_LOG}" | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g')"
             echo "::error title=flutter test failed::${SUMMARY}"
             exit 1
           fi
+          PASS_LINE="$(grep -E 'All tests passed!' "${TEST_LOG}" | tail -n 1 | sed 's/%/%25/g;s/\r//g')"
+          echo "::notice title=Flutter Tests Passed::${PASS_LINE}"
 
       - name: Build Installable 64-bit APK (ma.hesabati.hesabati.test)
         env:
           ORG_GRADLE_PROJECT_hesabatiTestPackage: 'true'
         run: |
           set -o pipefail
-          if ! flutter build apk --release --target-platform android-arm64 --build-number=3 2>&1 | tee /tmp/flutter_build.log; then
+          if ! flutter build apk --release --target-platform android-arm64 --build-number=4 2>&1 | tee /tmp/flutter_build.log; then
             TAIL_MSG="$(tail -n 45 /tmp/flutter_build.log | sed 's/%/%25/g; s/\r//g' | awk '{printf "%s%%0A", $0}')"
             echo "::error title=Flutter APK Build Error::${TAIL_MSG}"
             exit 1

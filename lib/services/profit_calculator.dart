@@ -1,14 +1,16 @@
-/// معادلة الربح الصافي المتفق عليها — حرفياً، لا تتغير:
-/// الربح الصافي = (لاكيس اليوم + العامل + المصروفات + السلع + الربح اليومي) − لاكيس البارحة
+/// معادلة الربح الصافي المعتمدة:
+/// الربح الصافي = (مجموع لاكيس اليوم + مجموع الكاش اليوم + أجرة العامل + مصاريف المحل + مشتريات السلع) − مجموع لاكيس البارحة
 class ProfitCalculator {
   static double netProfit({
     required num lacisToday,
     required num worker,
     required num expensesTotal,
     required num goodsTotal,
-    required num dailyProfit,
+    num dailyProfit = 0,
+    num? cashToday,
     required num prevLacis,
   }) {
-    return ((lacisToday + worker + expensesTotal + goodsTotal + dailyProfit) - prevLacis).toDouble();
+    final effectiveCashToday = cashToday ?? dailyProfit;
+    return ((lacisToday + effectiveCashToday + worker + expensesTotal + goodsTotal) - prevLacis).toDouble();
   }
 }

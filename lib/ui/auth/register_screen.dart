@@ -35,6 +35,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
   }
 
   Future<void> _submit() async {
+    if (_busy) return;
     setState(() {
       _busy = true;
       _error = null;
@@ -46,22 +47,36 @@ class _RegisterScreenState extends State<RegisterScreen> {
       });
       return;
     }
-    final result = await widget.auth.register(name: _name.text, phone: _phone.text, pin: _pin.text);
-    if (!mounted) return;
-    if (result.ok) {
-      await widget.onAuthenticated(result.account!);
-      return;
+    try {
+      final result = await widget.auth.register(
+        name: _name.text,
+        phone: _phone.text,
+        pin: _pin.text,
+        autoLogin: false,
+      );
+      if (!mounted) return;
+      if (result.ok && result.account != null) {
+        // العودة مباشرةً إلى صفحة تسجيل الدخول بعد التحقق الفعلي من حفظ الحساب
+        Navigator.of(context).pop<HesabatiAccount>(result.account!);
+        return;
+      }
+      setState(() {
+        _busy = false;
+        _error = switch (result.errorCode) {
+          AuthErrorCode.nameRequired => S.nameRequired,
+          AuthErrorCode.invalidPhone => S.invalidPhone,
+          AuthErrorCode.phoneTaken => S.phoneTaken,
+          AuthErrorCode.pinTooShort => S.pinTooShort,
+          _ => S.errorGeneric,
+        };
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = S.errorGeneric;
+      });
     }
-    setState(() {
-      _busy = false;
-      _error = switch (result.errorCode) {
-        AuthErrorCode.nameRequired => S.nameRequired,
-        AuthErrorCode.invalidPhone => S.invalidPhone,
-        AuthErrorCode.phoneTaken => S.phoneTaken,
-        AuthErrorCode.pinTooShort => S.pinTooShort,
-        _ => S.errorGeneric,
-      };
-    });
   }
 
   @override
