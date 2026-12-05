@@ -109,7 +109,11 @@ void main() {
     // صافي الربح الجديد = (3600 + 800 + 420 + 1200 + 0) - 2850 = 3170.00 DH
     expect(find.text(fmtMoney(3170)), findsOneWidget);
 
+    // إنهاء مؤقت SnackBar وإلغاء الشجرة قبل إغلاق قاعدة البيانات
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpWidget(const SizedBox.shrink());
     await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 300));
       await db.close();
       await auth.close();
     });
