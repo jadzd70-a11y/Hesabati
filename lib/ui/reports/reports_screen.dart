@@ -1115,8 +1115,9 @@ class ReportsScreenState extends State<ReportsScreen> {
   }
 
   Widget _chartLegendDot(Color color, String label, double amount) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
+    return Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 4,
       children: [
         Container(
           width: 10,
@@ -1126,9 +1127,8 @@ class ReportsScreenState extends State<ReportsScreen> {
             borderRadius: BorderRadius.circular(3),
           ),
         ),
-        const SizedBox(width: 5),
         Text(
-          '$label: ',
+          '$label:',
           style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
         ),
         Text(
@@ -1410,15 +1410,16 @@ class ReportsScreenState extends State<ReportsScreen> {
                 if (secondaryMetrics.isNotEmpty) ...[
                   const SizedBox(height: 5),
                   Wrap(
-                    spacing: 12,
+                    spacing: 10,
                     runSpacing: 4,
                     children: [
                       for (final m in secondaryMetrics)
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
+                        Wrap(
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 4,
                           children: [
                             Text(
-                              '${m.$1}: ',
+                              '${m.$1}:',
                               style: TextStyle(
                                 color: kIvory.withValues(alpha: 0.88),
                                 fontSize: 11,
