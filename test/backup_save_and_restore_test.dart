@@ -205,12 +205,10 @@ void main() {
     final origHome = await ledger.homeBalance();
     final origBank = await ledger.bankBalance();
     final origSavings = await ledger.savingsBalance();
-    final origComprehensive = await reports.loadComprehensiveReport(
-      range: const ReportDateRange(
-        kind: ReportPeriodKind.custom,
-        fromDate: '2026-12-01',
-        toDate: '2026-12-04',
-      ),
+    final origComprehensive = await reports.loadComprehensive(
+      fromDate: DateTime(2026, 12, 1),
+      toDate: DateTime(2026, 12, 4),
+      periodKind: 'custom',
     );
 
     // 1) حفظ النسخة مباشرة في الهاتف عبر مسار Android Save As / Create Document
@@ -250,18 +248,16 @@ void main() {
     expect(await ledger.bankBalance(), origBank);
     expect(await ledger.savingsBalance(), origSavings);
 
-    final restoredComprehensive = await reports.loadComprehensiveReport(
-      range: const ReportDateRange(
-        kind: ReportPeriodKind.custom,
-        fromDate: '2026-12-01',
-        toDate: '2026-12-04',
-      ),
+    final restoredComprehensive = await reports.loadComprehensive(
+      fromDate: DateTime(2026, 12, 1),
+      toDate: DateTime(2026, 12, 4),
+      periodKind: 'custom',
     );
-    expect(restoredComprehensive.totalCurrentMoney, origComprehensive.totalCurrentMoney);
-    expect(restoredComprehensive.netProfit, origComprehensive.netProfit);
+    expect(restoredComprehensive.totalCurrentWealth, origComprehensive.totalCurrentWealth);
+    expect(restoredComprehensive.netProfitOverall, origComprehensive.netProfitOverall);
     expect(restoredComprehensive.operations.length, origComprehensive.operations.length);
 
-    final loginCheck = await auth.login(accountId: account.id, pin: '2580');
+    final loginCheck = await auth.login(phone: account.phone, pin: '2580');
     expect(loginCheck.ok, isTrue);
   });
 
