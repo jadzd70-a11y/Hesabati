@@ -1,19 +1,17 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
-import 'package:share_plus/share_plus.dart';
 
 import '../core/formatters.dart';
 import '../core/i18n.dart';
 import '../core/theme.dart';
 import '../data/app_database.dart';
 import '../data/auth_repository.dart';
-import '../data/backup_repository.dart';
 import '../data/ledger_repository.dart';
 import '../data/shop_repository.dart';
 import '../services/app_update_service.dart';
+import '../services/backup_export_service.dart';
+import 'backup/backup_options_sheet.dart';
 import 'bank/bank_screen.dart';
 import 'home_box/home_box_screen.dart';
 import 'reports/reports_screen.dart';
@@ -54,6 +52,7 @@ class MainShell extends StatefulWidget {
   final HesabatiAccount account;
   final VoidCallback onLoggedOut;
   final AppUpdateService? updateService;
+  final BackupExportService? backupExportService;
   final bool? autoCheckUpdatesOnStartup;
 
   const MainShell({
@@ -63,6 +62,7 @@ class MainShell extends StatefulWidget {
     required this.account,
     required this.onLoggedOut,
     this.updateService,
+    this.backupExportService,
     this.autoCheckUpdatesOnStartup,
   });
 
@@ -81,7 +81,6 @@ class _MainShellState extends State<MainShell> {
 
   late final LedgerRepository _ledger;
   late final ShopRepository _shop;
-  late final BackupRepository _backup;
   Future<_DashboardData>? _dashboardFuture;
   bool _backingUp = false;
 
@@ -90,7 +89,6 @@ class _MainShellState extends State<MainShell> {
     super.initState();
     _ledger = LedgerRepository(widget.service);
     _shop = ShopRepository(widget.service);
-    _backup = BackupRepository(widget.service);
     if (_tab == -1) {
       _dashboardFuture = _loadDashboard();
     }
@@ -173,15 +171,11 @@ class _MainShellState extends State<MainShell> {
     if (_backingUp) return;
     setState(() => _backingUp = true);
     try {
-      final dir = await getTemporaryDirectory();
-      final stamp = isoDate(DateTime.now()).replaceAll('-', '');
-      final path = p.join(dir.path, 'hesabati_backup_$stamp.json');
-      await _backup.exportJsonTo(path);
-      if (!mounted) return;
-      await Share.shareXFiles([XFile(path)], subject: 'Hesabati backup');
-      if (mounted) showSnack(context, S.backupShared);
-    } catch (_) {
-      if (mounted) showSnack(context, S.errorGeneric, isError: true);
+      await showBackupOptionsSheet(
+        context,
+        databaseService: widget.service,
+        exportService: widget.backupExportService,
+      );
     } finally {
       if (mounted) setState(() => _backingUp = false);
     }
@@ -197,6 +191,7 @@ class _MainShellState extends State<MainShell> {
           onLoggedOut: widget.onLoggedOut,
           onDataChanged: _reloadAllTabs,
           updateService: widget.updateService,
+          backupExportService: widget.backupExportService,
         ),
       ),
     );

@@ -3,8 +3,6 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
-import 'package:share_plus/share_plus.dart';
 
 import '../../core/formatters.dart';
 import '../../core/i18n.dart';
@@ -14,6 +12,8 @@ import '../../data/auth_repository.dart';
 import '../../data/backup_repository.dart';
 import '../../data/otp_service.dart';
 import '../../services/app_update_service.dart';
+import '../../services/backup_export_service.dart';
+import '../backup/backup_options_sheet.dart';
 import '../update/update_dialog.dart';
 import '../widgets.dart';
 import 'opening_balances_screen.dart';
@@ -26,6 +26,7 @@ class SettingsScreen extends StatefulWidget {
   final VoidCallback onLoggedOut;
   final VoidCallback? onDataChanged;
   final AppUpdateService? updateService;
+  final BackupExportService? backupExportService;
 
   const SettingsScreen({
     super.key,
@@ -35,6 +36,7 @@ class SettingsScreen extends StatefulWidget {
     required this.onLoggedOut,
     this.onDataChanged,
     this.updateService,
+    this.backupExportService,
   });
 
   @override
@@ -75,77 +77,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
     super.dispose();
   }
 
-  Future<void> _exportDb() async {
-    setState(() => _busy = true);
-    try {
-      final dir = await getTemporaryDirectory();
-      final path = p.join(dir.path, 'hesabati_full_${isoDate(DateTime.now())}.db');
-      await _backup.exportDatabaseTo(path);
-      await Share.shareXFiles([XFile(path)], subject: 'Hesabati DB Backup', text: 'نسخة SQLite كاملة من حساباتي');
-      if (mounted) showSnack(context, S.backupShared);
-    } catch (e) {
-      if (mounted) showSnack(context, '${S.errorGeneric}: $e', isError: true);
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _exportJson() async {
-    setState(() => _busy = true);
-    try {
-      final dir = await getTemporaryDirectory();
-      final path = p.join(dir.path, 'hesabati_backup_${isoDate(DateTime.now())}.json');
-      await _backup.exportJsonTo(path);
-      await Share.shareXFiles([XFile(path)], subject: 'Hesabati JSON Backup', text: 'نسخة JSON من حساباتي');
-      if (mounted) showSnack(context, S.backupShared);
-    } catch (e) {
-      if (mounted) showSnack(context, '${S.errorGeneric}: $e', isError: true);
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
   Future<void> _openBackupChoices() async {
-    final night = nightOf(context);
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => Container(
-        padding: const EdgeInsets.fromLTRB(18, 14, 18, 24),
-        decoration: BoxDecoration(
-          color: night ? kNightBg : kIvory,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-        ),
-        child: SafeArea(
-          top: false,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              SectionHeader(icon: Icons.cloud_upload_rounded, title: S.backupSection),
-              const SizedBox(height: 14),
-              PrimaryButton(
-                label: S.exportDb,
-                icon: Icons.storage_rounded,
-                onPressed: () {
-                  Navigator.of(ctx).pop();
-                  _exportDb();
-                },
-              ),
-              const SizedBox(height: 10),
-              SecondaryButton(
-                label: S.exportJson,
-                icon: Icons.data_object_rounded,
-                onPressed: () {
-                  Navigator.of(ctx).pop();
-                  _exportJson();
-                },
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await showBackupOptionsSheet(
+        context,
+        databaseService: widget.service,
+        exportService: widget.backupExportService,
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   Future<void> _restore() async {

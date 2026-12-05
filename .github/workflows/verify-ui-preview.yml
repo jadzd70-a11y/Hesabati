@@ -93,16 +93,15 @@ jobs:
           import 'core/theme.dart';
           import 'data/app_database.dart';
           import 'data/auth_repository.dart';
-          import 'services/app_update_service.dart';
+          import 'ui/backup/backup_options_sheet.dart';
           import 'ui/settings/settings_screen.dart';
-          import 'ui/update/update_dialog.dart';
 
           Future<void> main() async {
             WidgetsFlutterBinding.ensureInitialized();
             sqfliteFfiInit();
             databaseFactory = databaseFactoryFfi;
 
-            final tmp = await Directory.systemTemp.createTemp('hesabati_update_preview_');
+            final tmp = await Directory.systemTemp.createTemp('hesabati_backup_preview_');
             final auth = AuthRepository(tmp.path);
             final reg = await auth.register(
               name: 'أحمد الإدريسي',
@@ -116,62 +115,36 @@ jobs:
             AppLanguage.instance.setLang(AppLang.ar);
             AppThemeMode.instance.setMode(ThemeMode.light);
 
-            runApp(_UpdatePreviewHost(auth: auth, account: account, service: dbService));
+            runApp(_BackupPreviewHost(auth: auth, account: account, service: dbService));
           }
 
-          class _UpdatePreviewHost extends StatefulWidget {
+          class _BackupPreviewHost extends StatefulWidget {
             final AuthRepository auth;
             final HesabatiAccount account;
             final DatabaseService service;
 
-            const _UpdatePreviewHost({
+            const _BackupPreviewHost({
               required this.auth,
               required this.account,
               required this.service,
             });
 
             @override
-            State<_UpdatePreviewHost> createState() => _UpdatePreviewHostState();
+            State<_BackupPreviewHost> createState() => _BackupPreviewHostState();
           }
 
-          class _UpdatePreviewHostState extends State<_UpdatePreviewHost> {
+          class _BackupPreviewHostState extends State<_BackupPreviewHost> {
             final GlobalKey<NavigatorState> _navKey = GlobalKey<NavigatorState>();
 
             @override
             void initState() {
               super.initState();
-              Timer(const Duration(seconds: 7), () {
+              Timer(const Duration(seconds: 4), () {
                 final ctx = _navKey.currentContext;
                 if (ctx == null) return;
-                showUpdateAvailableDialog(
+                showBackupOptionsSheet(
                   ctx,
-                  installed: const InstalledAppInfo(
-                    packageId: kOfficialReleasePackageId,
-                    versionName: '1.1.0',
-                    versionCode: 6,
-                    signingCertSha256: 'A1B2C3D4E5F60718293A4B5C6D7E8F90A1B2C3D4E5F60718293A4B5C6D7E8F90',
-                    isDebugSigned: false,
-                    canInstallPackages: true,
-                  ),
-                  manifest: const ReleaseManifest(
-                    appName: 'Hesabati',
-                    packageId: kOfficialReleasePackageId,
-                    versionName: '1.2.0',
-                    versionCode: 7,
-                    minSupportedVersionCode: 1,
-                    releaseDate: '2026-12-04',
-                    apkUrl: 'https://github.com/jadzd70-a11y/Hesabati/releases/download/v1.2.0%2B7/hesabati-v1.2.0+7-arm64-release.apk',
-                    apkSizeBytes: 20150000,
-                    sha256: '3C5B7477ADABB6125537C258A67AC1A349983C3ECCBF6DB79CB3C1AD70BAB549',
-                    signingCertSha256: 'A1B2C3D4E5F60718293A4B5C6D7E8F90A1B2C3D4E5F60718293A4B5C6D7E8F90',
-                    changelogAr: [
-                      'إضافة نظام التحديث المباشر الآمن عبر HTTPS دون Play Store',
-                      'التحقق الصارم من بصمة SHA-256 وشهادة التوقيع قبل التثبيت',
-                      'الحفاظ الكامل على جميع حساباتك وبياناتك المحلية 100%',
-                    ],
-                    changelogFr: [],
-                  ),
-                  isMandatory: false,
+                  databaseService: widget.service,
                 );
               });
             }
@@ -223,27 +196,25 @@ jobs:
 
           ./build/linux/x64/debug/bundle/hesabati &
           APP_PID=$!
-          sleep 5
+          sleep 7
 
-          import -display :99 -window root screenshots/settings_update_menu_live.png
-          sleep 4
-          import -display :99 -window root screenshots/in_app_update_dialog_live.png
+          import -display :99 -window root screenshots/backup_save_options_live.png
 
           kill "${APP_PID}" "${OB_PID}" "${XVFB_PID}" 2>/dev/null || true
 
           # Clean temporary Linux files so repository stays 100% clean Android/Flutter
           rm -rf linux build lib/_live_preview_main.dart test/widget_test.dart
           git checkout -- pubspec.yaml pubspec.lock .metadata 2>/dev/null || true
-          ls -lh screenshots/settings_update_menu_live.png screenshots/in_app_update_dialog_live.png
+          ls -lh screenshots/backup_save_options_live.png
 
       - name: Commit live screenshots to current branch
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -f screenshots/settings_update_menu_live.png screenshots/in_app_update_dialog_live.png
+          git add -f screenshots/backup_save_options_live.png
           if ! git diff --cached --quiet; then
-            git commit -m "Capture live screenshots of In-App OTA Update UI [skip ci]"
+            git commit -m "Capture live screenshot of Backup Save As & Share options sheet [skip ci]"
             git pull --rebase --autostash origin "${GITHUB_REF_NAME}"
             git push origin "HEAD:${GITHUB_REF_NAME}"
           fi

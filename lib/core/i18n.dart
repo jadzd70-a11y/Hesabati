@@ -405,5 +405,15 @@ class S {
   static String get upToDateExplain => _s('تطبيق حساباتي محدّث إلى آخر إصدار متوفر، وجميع بياناتك في أمان.', 'Hesabati est à jour avec la dernière version disponible.');
   static String get updateOfflineMsg => _s('لا يوجد اتصال بالإنترنت حالياً. يرجى التحقق من الشبكة ثم المحاولة مجدداً.', 'Aucune connexion Internet. Vérifiez votre réseau puis réessayez.');
   static String get previewChannelUpdateNote => _s('هذه نسخة معاينة معزولة للاختبار. التحديثات المباشرة التلقائية مخصّصة للقناة الرسمية الموقّعة بمفتاح Release ثابت (ma.hesabati.app) لضمان عدم تعارض التوقيع.', 'Version d’aperçu isolée. Les mises à jour OTA sont réservées au canal officiel signé Release (ma.hesabati.app).');
+
+  // حفظ ومشاركة النسخ الاحتياطية (SQLite الأصلية + JSON)
+  static String get backupSheetSubtitle => _s('اختر حفظ النسخة الأصلية مباشرة في هاتفك أو مشاركتها — قابلة للاستعادة 100%', 'Enregistrez la sauvegarde originale sur votre téléphone ou partagez-la — 100% restaurable');
+  static String get sqlitePrimaryGroupLabel => _s('نسخة قاعدة البيانات الأصلية الكاملة (.db)', 'Base SQLite originale complète (.db)');
+  static String get saveDbToPhoneBtn => _s('حفظ النسخة الاحتياطية في الهاتف (.db)', 'Enregistrer sur le téléphone (.db)');
+  static String get shareDbBtn => _s('مشاركة النسخة الاحتياطية (.db)', 'Partager la sauvegarde (.db)');
+  static String get jsonSupportGroupLabel => _s('نسخة نصية مساندة (JSON)', 'Copie JSON complémentaire');
+  static String get saveJsonToPhoneBtn => _s('حفظ JSON في الهاتف', 'Enregistrer JSON');
+  static String get shareJsonBtn => _s('مشاركة JSON', 'Partager JSON');
+  static String get backupSavedSuccessPrefix => _s('تم حفظ النسخة الاحتياطية بنجاح في الهاتف:', 'Sauvegarde enregistrée sur le téléphone :');
 }
 

@@ -1,11 +1,13 @@
 package ma.hesabati.hesabati
 
+import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.content.pm.Signature
 import android.net.Uri
 import android.os.Build
+import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import androidx.core.content.pm.PackageInfoCompat
@@ -14,6 +16,8 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
@@ -22,7 +26,12 @@ import java.util.Locale
 class MainActivity : FlutterActivity() {
     companion object {
         private const val CHANNEL = "hesabati/updater"
+        private const val BACKUP_SAF_CHANNEL = "hesabati/backup_saf"
+        private const val REQ_CREATE_BACKUP_DOCUMENT = 49021
     }
+
+    private var pendingSaveResult: MethodChannel.Result? = null
+    private var pendingSaveSourcePath: String? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -76,6 +85,204 @@ class MainActivity : FlutterActivity() {
                     result.error("UPDATER_NATIVE_ERROR", e.message ?: e.javaClass.simpleName, null)
                 }
             }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, BACKUP_SAF_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                try {
+                    when (call.method) {
+                        "saveDocumentAs" -> {
+                            val sourcePath = call.argument<String>("sourcePath")
+                            val suggestedName = call.argument<String>("suggestedName")
+                            val mimeType = call.argument<String>("mimeType") ?: "application/octet-stream"
+                            if (sourcePath.isNullOrBlank() || suggestedName.isNullOrBlank()) {
+                                result.error("INVALID_ARG", "sourcePath and suggestedName are required", null)
+                            } else {
+                                launchSaveDocumentPicker(
+                                    sourcePath = sourcePath,
+                                    suggestedName = suggestedName,
+                                    mimeType = mimeType,
+                                    result = result
+                                )
+                            }
+                        }
+                        else -> result.notImplemented()
+                    }
+                } catch (e: Exception) {
+                    result.error("BACKUP_SAF_ERROR", e.message ?: e.javaClass.simpleName, null)
+                }
+            }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun launchSaveDocumentPicker(
+        sourcePath: String,
+        suggestedName: String,
+        mimeType: String,
+        result: MethodChannel.Result
+    ) {
+        if (pendingSaveResult != null) {
+            result.error("BUSY", "Another save operation is already in progress", null)
+            return
+        }
+
+        val srcFile = File(sourcePath)
+        if (!srcFile.exists() || !srcFile.isFile || srcFile.length() <= 0L) {
+            result.error("MISSING_SOURCE", "Backup source file does not exist or is empty", null)
+            return
+        }
+
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = mimeType
+            putExtra(Intent.EXTRA_TITLE, suggestedName)
+        }
+
+        pendingSaveResult = result
+        pendingSaveSourcePath = srcFile.absolutePath
+
+        try {
+            startActivityForResult(intent, REQ_CREATE_BACKUP_DOCUMENT)
+        } catch (e: Exception) {
+            pendingSaveResult = null
+            pendingSaveSourcePath = null
+            result.error("NO_DOCUMENT_PICKER", e.message ?: e.javaClass.simpleName, null)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_CREATE_BACKUP_DOCUMENT) {
+            return
+        }
+
+        val callback = pendingSaveResult
+        val srcPath = pendingSaveSourcePath
+        pendingSaveResult = null
+        pendingSaveSourcePath = null
+        if (callback == null) {
+            return
+        }
+
+        val targetUri: Uri? = if (resultCode == Activity.RESULT_OK) data?.data else null
+        if (targetUri == null) {
+            callback.success(
+                mapOf(
+                    "status" to "CANCELLED",
+                )
+            )
+            return
+        }
+
+        try {
+            if (srcPath.isNullOrBlank()) {
+                callback.error("MISSING_SOURCE", "Source backup file path missing", null)
+                return
+            }
+            val srcFile = File(srcPath)
+            if (!srcFile.exists() || !srcFile.isFile || srcFile.length() <= 0L) {
+                callback.error("MISSING_SOURCE", "Source backup file missing or empty", null)
+                return
+            }
+
+            val expectedBytes = srcFile.length()
+            val writtenBytes = copyFileToSafUri(srcFile, targetUri)
+            if (writtenBytes != expectedBytes || writtenBytes <= 0L) {
+                callback.error(
+                    "INCOMPLETE_WRITE",
+                    "Expected $expectedBytes bytes, wrote $writtenBytes bytes",
+                    null
+                )
+                return
+            }
+
+            val resolvedName = resolveDisplayName(targetUri) ?: srcFile.name
+            callback.success(
+                mapOf(
+                    "status" to "SAVED",
+                    "uri" to targetUri.toString(),
+                    "displayName" to resolvedName,
+                    "bytesWritten" to writtenBytes,
+                )
+            )
+        } catch (e: Exception) {
+            callback.error("SAVE_FAILED", e.message ?: e.javaClass.simpleName, null)
+        }
+    }
+
+    private fun copyFileToSafUri(srcFile: File, targetUri: Uri): Long {
+        var writtenBytes = 0L
+        val pfd = try {
+            contentResolver.openFileDescriptor(targetUri, "wt")
+        } catch (_: Exception) {
+            null
+        } ?: try {
+            contentResolver.openFileDescriptor(targetUri, "w")
+        } catch (_: Exception) {
+            null
+        }
+
+        if (pfd != null) {
+            pfd.use { descriptor ->
+                FileOutputStream(descriptor.fileDescriptor).use { outStream ->
+                    FileInputStream(srcFile).use { inStream ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            val read = inStream.read(buffer)
+                            if (read <= 0) break
+                            outStream.write(buffer, 0, read)
+                            writtenBytes += read
+                        }
+                        outStream.flush()
+                        try {
+                            descriptor.fileDescriptor.sync()
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
+            }
+            return writtenBytes
+        }
+
+        val out = contentResolver.openOutputStream(targetUri)
+            ?: throw IllegalStateException("Could not open selected destination for writing")
+        out.use { outStream ->
+            FileInputStream(srcFile).use { inStream ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val read = inStream.read(buffer)
+                    if (read <= 0) break
+                    outStream.write(buffer, 0, read)
+                    writtenBytes += read
+                }
+                outStream.flush()
+            }
+        }
+        return writtenBytes
+    }
+
+    private fun resolveDisplayName(uri: Uri): String? {
+        return try {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0 && cursor.moveToFirst()) cursor.getString(idx) else null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    override fun onDestroy() {
+        val pending = pendingSaveResult
+        pendingSaveResult = null
+        pendingSaveSourcePath = null
+        if (pending != null) {
+            try {
+                pending.success(mapOf("status" to "CANCELLED"))
+            } catch (_: Exception) {
+            }
+        }
+        super.onDestroy()
     }
 
     private fun readInstalledAppInfo(): Map<String, Any?> {
