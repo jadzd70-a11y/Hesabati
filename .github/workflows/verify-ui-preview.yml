@@ -199,8 +199,8 @@ jobs:
           kill "${APP_PID}" "${OB_PID}" "${XVFB_PID}" 2>/dev/null || true
 
           # Clean temporary Linux files so repository stays 100% clean Android/Flutter
-          rm -rf linux build lib/_live_preview_main.dart
-          git checkout -- pubspec.yaml pubspec.lock
+          rm -rf linux build lib/_live_preview_main.dart test/widget_test.dart
+          git checkout -- .
           ls -lh screenshots/reports_comprehensive_live.png
 
       - name: Commit live screenshot to current branch
@@ -208,11 +208,9 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add screenshots/reports_comprehensive_live.png
+          git add -f screenshots/reports_comprehensive_live.png
           if ! git diff --cached --quiet; then
             git commit -m "Capture live running screenshot of Comprehensive ReportsScreen [skip ci]"
-            for attempt in 1 2 3 4; do
-              git pull --rebase origin "${GITHUB_REF_NAME}" && git push origin "HEAD:${GITHUB_REF_NAME}" && break
-              sleep 3
-            done
+            git pull --rebase --autostash origin "${GITHUB_REF_NAME}"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
           fi
