@@ -83,7 +83,9 @@ class _MainShellState extends State<MainShell> {
     _ledger = LedgerRepository(widget.service);
     _shop = ShopRepository(widget.service);
     _backup = BackupRepository(widget.service);
-    _dashboardFuture = _loadDashboard();
+    if (_tab == -1) {
+      _dashboardFuture = _loadDashboard();
+    }
   }
 
   Future<_DashboardData> _loadDashboard() async {
