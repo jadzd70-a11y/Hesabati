@@ -200,7 +200,7 @@ jobs:
 
           # Clean temporary Linux files so repository stays 100% clean Android/Flutter
           rm -rf linux build lib/_live_preview_main.dart test/widget_test.dart
-          git checkout -- .
+          git checkout -- pubspec.yaml pubspec.lock .metadata 2>/dev/null || true
           ls -lh screenshots/reports_comprehensive_live.png
 
       - name: Commit live screenshot to current branch
