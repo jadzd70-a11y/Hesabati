@@ -179,8 +179,9 @@ class _LoginScreenState extends State<LoginScreen> {
               onPressed: _busy ? null : _submit,
             ),
             const SizedBox(height: 4),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 TextButton(
                   onPressed: () => Navigator.of(context).push(
