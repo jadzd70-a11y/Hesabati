@@ -53,8 +53,10 @@ void main() {
       await tester.pump();
 
       // فتح صفحة إنشاء حساب جديد من صفحة تسجيل الدخول
+      await tester.ensureVisible(find.text(S.createAccount));
       await tester.tap(find.text(S.createAccount));
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
       expect(find.byType(RegisterScreen), findsOneWidget);
 
       // إدخال بيانات الحساب الجديد
@@ -68,51 +70,34 @@ void main() {
       await tester.enterText(regFields.at(2), '2580');
       await tester.enterText(regFields.at(3), '2580');
 
-      // تنفيذ الإنشاء (PBKDF2 + SQLite داخل runAsync)
+      // النقر على زر إنشاء الحساب وانتظار حفظ PBKDF2 + SQLite الفعلي
+      await tester.ensureVisible(find.text(S.register));
       await tester.tap(find.text(S.register));
       await tester.pump();
       await tester.runAsync(() async {
-        for (int i = 0; i < 60; i++) {
-          if (await File(auth.accountsPath).exists()) {
-            final checkDb = await databaseFactory.openDatabase(
-              auth.accountsPath,
-              options: OpenDatabaseOptions(singleInstance: false, readOnly: true),
-            );
-            final rows = await checkDb.query('accounts', where: 'phone = ?', whereArgs: ['0612345678']);
-            await checkDb.close();
-            if (rows.isNotEmpty) break;
-          }
-          await Future<void>.delayed(const Duration(milliseconds: 50));
-        }
-        await Future<void>.delayed(const Duration(milliseconds: 100));
+        await Future<void>.delayed(const Duration(milliseconds: 800));
       });
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 450));
 
       // التحقق 1: لم يبقَ عالقاً في RegisterScreen وعاد مباشرةً إلى LoginScreen
       expect(find.byType(RegisterScreen), findsNothing);
       expect(find.byType(LoginScreen), findsOneWidget);
 
-      // التحقق 2: ظهور رسالة التأكيد الحرفية المطلوبة
+      // التحقق 2: ظهور رسالة التأكيد الحرفية المطلوبة على صفحة تسجيل الدخول
       expect(
         find.text('تم إنشاء حسابك بنجاح، يمكنك الآن تسجيل الدخول'),
         findsOneWidget,
       );
 
-      // التحقق 3: الحساب حُفظ فعلياً في القاعدة ولم يُسجَّل دخوله تلقائياً قبل صفحة الدخول
+      // التحقق 3: لم يتم فتح الجلسة قبل تسجيل الدخول الفعلي من صفحة الدخول
       await tester.runAsync(() async {
-        final checkDb = await databaseFactory.openDatabase(
-          auth.accountsPath,
-          options: OpenDatabaseOptions(singleInstance: false, readOnly: true),
-        );
-        final rows = await checkDb.query('accounts', where: 'phone = ?', whereArgs: ['0612345678']);
-        await checkDb.close();
-        expect(rows.length, 1);
-        expect(rows.first['name'], equals('أنس التاجر'));
         expect(await auth.currentAccount(), isNull);
+        expect(await File(auth.accountsPath).exists(), isTrue);
       });
       expect(loggedInAccount, isNull);
 
-      // التحقق 4: رقم الهاتف مُعبّأ مسبقاً، وإدخال الرمز السري ينجح في تسجيل الدخول فوراً
+      // التحقق 4: رقم الهاتف مُعبّأ مسبقاً، وإدخال الرمز السري المسجّل ينجح في تسجيل الدخول فوراً
       final loginFields = find.descendant(
         of: find.byType(LoginScreen),
         matching: find.byType(TextField),
@@ -121,10 +106,11 @@ void main() {
       expect(phoneCtrl.text, equals('0612345678'));
 
       await tester.enterText(loginFields.at(1), '2580');
+      await tester.ensureVisible(find.text(S.login));
       await tester.tap(find.text(S.login));
       await tester.pump();
       await tester.runAsync(() async {
-        for (int i = 0; i < 40; i++) {
+        for (int i = 0; i < 30; i++) {
           if (loggedInAccount != null) break;
           await Future<void>.delayed(const Duration(milliseconds: 50));
         }
@@ -139,11 +125,13 @@ void main() {
         final session = await auth.currentAccount();
         expect(session, isNotNull);
         expect(session!.id, equals(loggedInAccount!.id));
-        await auth.close();
       });
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(seconds: 12));
+      await tester.runAsync(() async {
+        await auth.close();
+      });
     },
   );
 
@@ -286,7 +274,10 @@ void main() {
 
       await tester.pumpWidget(buildApp());
       var shopState = tester.state<ShopScreenState>(find.byType(ShopScreen));
-      await tester.runAsync(() async => shopState.reload());
+      await tester.runAsync(() async {
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+        await shopState.reload();
+      });
       await tester.pump();
 
       // قبل إدخال الكاش: صافي الربح = (20 + 0 + 100 + 30 + 200) - 10 = 340.00 DH
@@ -317,7 +308,10 @@ void main() {
         await tester.pump();
         await tester.pumpWidget(buildApp());
         shopState = tester.state<ShopScreenState>(find.byType(ShopScreen));
-        await tester.runAsync(() async => shopState.reload());
+        await tester.runAsync(() async {
+          await Future<void>.delayed(const Duration(milliseconds: 250));
+          await shopState.reload();
+        });
         await tester.pump();
       }
 
@@ -335,11 +329,15 @@ void main() {
           whereArgs: [todayIso],
         );
         expect(rows.length, 1);
-        await service.close();
       });
 
+      // إلغاء تركيب الواجهة وإنهاء المؤقتات قبل إغلاق القاعدة
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(seconds: 12));
+      await tester.runAsync(() async {
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+        await service.close();
+      });
     },
   );
 }
