@@ -15,6 +15,22 @@ import 'package:hesabati/ui/auth/register_screen.dart';
 import 'package:hesabati/ui/shop/shop_screen.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+/// ضخّ متناوب بين الوقت الحقيقي (لعمليات SQLite FFI متعددة الخطوات) وFakeAsync في اختبارات الواجهة
+Future<void> _pumpRealAsync(
+  WidgetTester tester, {
+  int maxSteps = 30,
+  bool Function()? until,
+}) async {
+  for (int i = 0; i < maxSteps; i++) {
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    await tester.pump(const Duration(milliseconds: 50));
+    if (until != null && until()) break;
+  }
+  await tester.pump(const Duration(milliseconds: 350));
+}
+
 void main() {
   sqfliteFfiInit();
   databaseFactory = databaseFactoryFfi;
@@ -70,15 +86,15 @@ void main() {
       await tester.enterText(regFields.at(2), '2580');
       await tester.enterText(regFields.at(3), '2580');
 
-      // النقر على زر إنشاء الحساب وانتظار حفظ PBKDF2 + SQLite الفعلي
+      // النقر على زر إنشاء الحساب وضخّ الخطوات غير المتزامنة لـ SQLite FFI + PBKDF2
       await tester.ensureVisible(find.text(S.register));
       await tester.tap(find.text(S.register));
       await tester.pump();
-      await tester.runAsync(() async {
-        await Future<void>.delayed(const Duration(milliseconds: 800));
-      });
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 450));
+      await _pumpRealAsync(
+        tester,
+        maxSteps: 35,
+        until: () => find.byType(RegisterScreen).evaluate().isEmpty,
+      );
 
       // التحقق 1: لم يبقَ عالقاً في RegisterScreen وعاد مباشرةً إلى LoginScreen
       expect(find.byType(RegisterScreen), findsNothing);
@@ -90,7 +106,7 @@ void main() {
         findsOneWidget,
       );
 
-      // التحقق 3: لم يتم فتح الجلسة قبل تسجيل الدخول الفعلي من صفحة الدخول
+      // التحقق 3: لم يتم فتح الجلسة قبل تسجيل الدخول الفعلي من صفحة الدخول، وملف القاعدة حُفظ فعلياً
       await tester.runAsync(() async {
         expect(await auth.currentAccount(), isNull);
         expect(await File(auth.accountsPath).exists(), isTrue);
@@ -109,13 +125,11 @@ void main() {
       await tester.ensureVisible(find.text(S.login));
       await tester.tap(find.text(S.login));
       await tester.pump();
-      await tester.runAsync(() async {
-        for (int i = 0; i < 30; i++) {
-          if (loggedInAccount != null) break;
-          await Future<void>.delayed(const Duration(milliseconds: 50));
-        }
-      });
-      await tester.pump();
+      await _pumpRealAsync(
+        tester,
+        maxSteps: 35,
+        until: () => loggedInAccount != null,
+      );
 
       expect(loggedInAccount, isNotNull);
       expect(loggedInAccount!.name, equals('أنس التاجر'));
@@ -129,9 +143,6 @@ void main() {
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(seconds: 12));
-      await tester.runAsync(() async {
-        await auth.close();
-      });
     },
   );
 
@@ -273,9 +284,9 @@ void main() {
           );
 
       await tester.pumpWidget(buildApp());
+      await _pumpRealAsync(tester, maxSteps: 12);
       var shopState = tester.state<ShopScreenState>(find.byType(ShopScreen));
       await tester.runAsync(() async {
-        await Future<void>.delayed(const Duration(milliseconds: 250));
         await shopState.reload();
       });
       await tester.pump();
@@ -292,9 +303,8 @@ void main() {
       await tester.enterText(cashField, '600');
       await tester.tap(find.text('حفظ'));
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
+      await _pumpRealAsync(tester, maxSteps: 15);
       await tester.runAsync(() async {
-        await Future<void>.delayed(const Duration(milliseconds: 300));
         await shopState.reload();
       });
       await tester.pump();
@@ -307,9 +317,9 @@ void main() {
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump();
         await tester.pumpWidget(buildApp());
+        await _pumpRealAsync(tester, maxSteps: 12);
         shopState = tester.state<ShopScreenState>(find.byType(ShopScreen));
         await tester.runAsync(() async {
-          await Future<void>.delayed(const Duration(milliseconds: 250));
           await shopState.reload();
         });
         await tester.pump();
@@ -331,13 +341,9 @@ void main() {
         expect(rows.length, 1);
       });
 
-      // إلغاء تركيب الواجهة وإنهاء المؤقتات قبل إغلاق القاعدة
+      // إلغاء تركيب الواجهة وإنهاء مؤقتات SnackBar وتحذير sqflite_common (10 ثوانٍ)
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(seconds: 12));
-      await tester.runAsync(() async {
-        await Future<void>.delayed(const Duration(milliseconds: 200));
-        await service.close();
-      });
     },
   );
 }
