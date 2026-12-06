@@ -20,7 +20,7 @@ class OwnershipProofCheck {
 ///
 /// الصيغة:  HSB1-<accountId>-<expiryMillis>-<nonce8>-<mac12>
 ///
-/// توليد الكود يتم في أداة الدعم `tool/issue_claim_code.dart` (لا داخل التطبيق)،
+/// توليد الكود يتم في أداة الدعم `tool/issue_claim_code.dart` (لا تُضمَّن في التطبيق)،
 /// وتسليمه للمستخدم يمر عبر قناة تحقّق خارج التطبيق. التطبيق يتحقق فقط.
 class OwnershipProof {
   const OwnershipProof._();
