@@ -50,3 +50,12 @@ app.*.map.json
 # Local pre-change safety snapshots
 /backups_project/
 
+# Signing material — NEVER commit keystores or signing properties
+*.p12
+*.jks
+*.keystore
+*.pepk
+android/key.properties
+android/hesabati-preview.p12
+android/hesabati-release.jks
+

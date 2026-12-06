@@ -104,6 +104,104 @@ jobs:
       - name: Install Flutter dependencies
         run: flutter pub get --enforce-lockfile
 
+      - name: Decode permanent Preview keystore (fixed signing key)
+        env:
+          PREVIEW_KEYSTORE_BASE64: ${{ secrets.PREVIEW_KEYSTORE_BASE64 }}
+          PREVIEW_KEYSTORE_PASSWORD: ${{ secrets.PREVIEW_KEYSTORE_PASSWORD }}
+          PREVIEW_KEY_ALIAS: ${{ secrets.PREVIEW_KEY_ALIAS }}
+          PREVIEW_KEY_PASSWORD: ${{ secrets.PREVIEW_KEY_PASSWORD }}
+        run: |
+          set +x
+          set -euo pipefail
+          missing=()
+          [ -z "${PREVIEW_KEYSTORE_BASE64:-}" ] && missing+=("PREVIEW_KEYSTORE_BASE64")
+          [ -z "${PREVIEW_KEYSTORE_PASSWORD:-}" ] && missing+=("PREVIEW_KEYSTORE_PASSWORD")
+          [ -z "${PREVIEW_KEY_ALIAS:-}" ] && missing+=("PREVIEW_KEY_ALIAS")
+          [ -z "${PREVIEW_KEY_PASSWORD:-}" ] && missing+=("PREVIEW_KEY_PASSWORD")
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::Preview build aborted: missing GitHub Secret(s): ${missing[*]}"
+            echo "Add them in GitHub Settings > Secrets and variables > Actions (see docs/PREVIEW_SIGNING.md)."
+            echo "Refusing to build with an ephemeral debug key so every Preview stays updatable."
+            exit 1
+          fi
+
+          python3 - <<'PY'
+          import base64
+          import binascii
+          import os
+          import sys
+
+          b64_raw = "".join(os.environ["PREVIEW_KEYSTORE_BASE64"].split())
+          try:
+              ks_bytes = base64.b64decode(b64_raw, validate=True)
+          except binascii.Error:
+              pad = (-len(b64_raw)) % 4
+              try:
+                  ks_bytes = base64.b64decode(b64_raw + ("=" * pad), validate=False)
+              except Exception:
+                  print("::error::PREVIEW_KEYSTORE_BASE64 is not valid Base64 data.", file=sys.stderr)
+                  sys.exit(1)
+
+          if len(ks_bytes) < 32:
+              print("::error::Decoded Preview keystore is unexpectedly small or empty.", file=sys.stderr)
+              sys.exit(1)
+
+          ks_path = os.path.join("android", "hesabati-preview.p12")
+          fd = os.open(ks_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+          with os.fdopen(fd, "wb") as f:
+              f.write(ks_bytes)
+
+          def escape_prop(val: str) -> str:
+              out = []
+              for idx, ch in enumerate(val):
+                  code = ord(ch)
+                  if ch == "\\":
+                      out.append("\\\\")
+                  elif ch == "\n":
+                      out.append("\\n")
+                  elif ch == "\r":
+                      out.append("\\r")
+                  elif ch == "\t":
+                      out.append("\\t")
+                  elif ch == "\f":
+                      out.append("\\f")
+                  elif ch in ("=", ":", "#", "!") or (idx == 0 and ch == " "):
+                      out.append("\\" + ch)
+                  elif code < 0x20 or code > 0x7E:
+                      u16 = ch.encode("utf-16-be")
+                      for i in range(0, len(u16), 2):
+                          unit = (u16[i] << 8) | u16[i + 1]
+                          out.append(f"\\u{unit:04x}")
+                  else:
+                      out.append(ch)
+              return "".join(out)
+
+          props_content = "\n".join([
+              f"storePassword={escape_prop(os.environ['PREVIEW_KEYSTORE_PASSWORD'])}",
+              f"keyPassword={escape_prop(os.environ['PREVIEW_KEY_PASSWORD'])}",
+              f"keyAlias={escape_prop(os.environ['PREVIEW_KEY_ALIAS'])}",
+              "storeFile=hesabati-preview.p12",
+              "",
+          ])
+
+          props_path = os.path.join("android", "key.properties")
+          fd_props = os.open(props_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+          with os.fdopen(fd_props, "w", encoding="ascii") as f:
+              f.write(props_content)
+          PY
+
+          EXPECTED_FP="$(tr -d ' \r\n' < android/preview-signing.sha256 | tr '[:upper:]' '[:lower:]')"
+          KS_FP="$(keytool -list -v -keystore android/hesabati-preview.p12 -storepass "${PREVIEW_KEYSTORE_PASSWORD}" -alias "${PREVIEW_KEY_ALIAS}" 2>/dev/null | grep -i 'SHA256:' | head -n 1 | sed 's/.*SHA256: *//' | tr -d ':' | tr '[:upper:]' '[:lower:]' | tr -d ' \r')"
+          if [ -z "${KS_FP}" ]; then
+            echo "::error::Could not read Preview keystore fingerprint (wrong password or alias?)."
+            exit 1
+          fi
+          if [ "${KS_FP}" != "${EXPECTED_FP}" ]; then
+            echo "::error::Preview keystore fingerprint (${KS_FP}) does not match recorded fingerprint (${EXPECTED_FP})!"
+            exit 1
+          fi
+          echo "Permanent Preview signing key verified: ${KS_FP}"
+
       - name: Run Flutter analyze & full test suite
         if: ${{ github.event_name == 'push' || inputs.run_tests == true }}
         run: |
@@ -152,6 +250,19 @@ jobs:
 
           "${APKSIGNER}" verify --verbose "${APK_PATH}"
 
+          EXPECTED_FP="$(tr -d ' \r\n' < android/preview-signing.sha256 | tr '[:upper:]' '[:lower:]')"
+          APK_FP="$("${APKSIGNER}" verify --print-certs "${APK_PATH}" 2>/dev/null | grep -i 'SHA-256' | head -n 1 | sed 's/.*: *//' | tr -d ':' | tr '[:upper:]' '[:lower:]' | tr -d ' \r')"
+          if [ -z "${APK_FP}" ]; then
+            echo "::error::Could not read APK signing certificate fingerprint."
+            exit 1
+          fi
+          if [ "${APK_FP}" != "${EXPECTED_FP}" ]; then
+            echo "::error::APK certificate SHA-256 (${APK_FP}) does not match permanent Preview key (${EXPECTED_FP})!"
+            echo "This build would NOT be updatable over previous Previews. Aborting."
+            exit 1
+          fi
+          echo "APK signed with permanent Preview key: ${APK_FP}"
+
           BADGING="$("${AAPT2}" dump badging "${APK_PATH}")"
           PKG_LINE="$(echo "${BADGING}" | grep -m1 "^package:")"
           NATIVE_LINE="$(echo "${BADGING}" | grep -m1 "^native-code:" || true)"
@@ -184,7 +295,7 @@ jobs:
 
       - name: Clean temporary keystore files if any
         if: always()
-        run: rm -f android/hesabati-release.jks android/key.properties
+        run: rm -f android/hesabati-release.jks android/hesabati-preview.p12 android/key.properties
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v7
