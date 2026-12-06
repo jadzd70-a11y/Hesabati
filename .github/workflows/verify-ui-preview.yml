@@ -1,0 +1,220 @@
+name: Verify UI & Capture Live App Screenshot (No APK)
+
+on:
+  push:
+    branches:
+      - 'arena/38ef2884-hesabati'
+    paths:
+      - 'lib/**'
+      - 'test/**'
+      - 'assets/**'
+      - 'pubspec.yaml'
+      - '.github/workflows/verify-ui-preview.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: verify-ui-preview-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-and-capture:
+    name: Analyze, Test & Capture Real Running Flutter Screenshot
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.ref_name }}
+          fetch-depth: 0
+
+      - name: Set up Flutter 3.50.1
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          flutter-version: '3.50.1'
+          cache: true
+          pub-cache: true
+
+      - name: Install Linux desktop & SQLite dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev \
+            libsqlite3-dev xvfb openbox imagemagick
+
+      - name: Install pub dependencies & run analyze + unit tests
+        run: |
+          set -o pipefail
+          flutter pub get --enforce-lockfile
+
+          ANALYZE_LOG="$(mktemp)"
+          if ! flutter analyze --no-fatal-infos 2>&1 | tee "${ANALYZE_LOG}"; then
+            SUMMARY="$(grep -E 'error •|warning •|issues found' "${ANALYZE_LOG}" | tail -n 25 | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g')"
+            echo "::error title=flutter analyze failed::${SUMMARY}"
+            exit 1
+          fi
+
+          TEST_LOG="$(mktemp)"
+          if ! flutter test test/hesabati_test.dart test/auth_test.dart test/savings_test.dart test/ledger_redesign_test.dart test/shop_screen_test.dart test/backup_safety_test.dart test/auth_and_shop_cash_test.dart test/reports_and_numerals_test.dart test/update_service_test.dart test/backup_save_and_restore_test.dart test/upgrade_preserves_data_test.dart 2>&1 | tee "${TEST_LOG}"; then
+            SUMMARY="$(tail -n 30 "${TEST_LOG}" | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g')"
+            echo "::error title=flutter test failed::${SUMMARY}"
+            exit 1
+          fi
+          PASS_LINE="$(grep -E 'tests passed|All tests passed' "${TEST_LOG}" | tail -n 1 | sed 's/%/%25/g;s/\r//g' || true)"
+          echo "::notice title=Flutter Tests Passed::${PASS_LINE:-All tests passed}"
+
+      - name: Launch real Hesabati Update UI in mobile viewport & capture live screenshots
+        run: |
+          set -euo pipefail
+          flutter config --enable-linux-desktop
+          flutter create --platforms=linux .
+
+          # Patch GTK window to undecorated fullscreen mobile portrait (412x915 @ 2x = 824x1830)
+          python3 -c 'p="linux/runner/my_application.cc"; s=open(p).read(); s=s.replace("gtk_window_set_default_size(window, 1280, 720);", "gtk_window_set_decorated(window, FALSE);\n  gtk_window_set_default_size(window, 412, 915);\n  gtk_window_fullscreen(window);"); open(p,"w").write(s)'
+
+          # Temporarily expose sqflite_common_ffi to the Linux desktop runner (reverted right after screenshot)
+          python3 -c 'p="pubspec.yaml"; s=open(p).read(); s=s.replace("  sqflite: ^2.4.6\n", "  sqflite: ^2.4.6\n  sqflite_common_ffi: ^2.4.7\n"); open(p,"w").write(s)'
+          flutter pub get
+
+          cat <<'DART' > lib/_live_preview_main.dart
+          import 'dart:async';
+          import 'dart:io';
+          import 'package:flutter/material.dart';
+          import 'package:flutter_localizations/flutter_localizations.dart';
+          import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+          import 'core/formatters.dart';
+          import 'core/i18n.dart';
+          import 'core/theme.dart';
+          import 'data/app_database.dart';
+          import 'data/auth_repository.dart';
+          import 'ui/backup/backup_options_sheet.dart';
+          import 'ui/settings/settings_screen.dart';
+
+          Future<void> main() async {
+            WidgetsFlutterBinding.ensureInitialized();
+            sqfliteFfiInit();
+            databaseFactory = databaseFactoryFfi;
+
+            final tmp = await Directory.systemTemp.createTemp('hesabati_backup_preview_');
+            final auth = AuthRepository(tmp.path);
+            final reg = await auth.register(
+              name: 'أحمد الإدريسي',
+              phone: '0612345678',
+              pin: '1234',
+            );
+            final account = reg.account!;
+            final dbService = DatabaseService(auth.ledgerPathFor(account.id));
+            await dbService.database;
+
+            AppLanguage.instance.setLang(AppLang.ar);
+            AppThemeMode.instance.setMode(ThemeMode.light);
+
+            runApp(_BackupPreviewHost(auth: auth, account: account, service: dbService));
+          }
+
+          class _BackupPreviewHost extends StatefulWidget {
+            final AuthRepository auth;
+            final HesabatiAccount account;
+            final DatabaseService service;
+
+            const _BackupPreviewHost({
+              required this.auth,
+              required this.account,
+              required this.service,
+            });
+
+            @override
+            State<_BackupPreviewHost> createState() => _BackupPreviewHostState();
+          }
+
+          class _BackupPreviewHostState extends State<_BackupPreviewHost> {
+            final GlobalKey<NavigatorState> _navKey = GlobalKey<NavigatorState>();
+
+            @override
+            void initState() {
+              super.initState();
+              Timer(const Duration(seconds: 4), () {
+                final ctx = _navKey.currentContext;
+                if (ctx == null) return;
+                showBackupOptionsSheet(
+                  ctx,
+                  databaseService: widget.service,
+                );
+              });
+            }
+
+            @override
+            Widget build(BuildContext context) {
+              return MaterialApp(
+                navigatorKey: _navKey,
+                debugShowCheckedModeBanner: false,
+                locale: const Locale('ar', 'MA'),
+                supportedLocales: const [Locale('ar', 'MA'), Locale('ar'), Locale('fr')],
+                localizationsDelegates: const [
+                  WesternDigitsMaterialLocalizationsDelegate(),
+                  GlobalMaterialLocalizations.delegate,
+                  GlobalWidgetsLocalizations.delegate,
+                  GlobalCupertinoLocalizations.delegate,
+                ],
+                theme: buildHesabatiTheme(),
+                home: SettingsScreen(
+                  service: widget.service,
+                  auth: widget.auth,
+                  account: widget.account,
+                  onLoggedOut: () {},
+                ),
+              );
+            }
+          }
+          DART
+
+          BUILD_LOG="$(mktemp)"
+          if ! flutter build linux --debug -t lib/_live_preview_main.dart 2>&1 | tee "${BUILD_LOG}"; then
+            SUMMARY="$(tail -n 35 "${BUILD_LOG}" | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g')"
+            echo "::error title=Linux preview build failed::${SUMMARY}"
+            exit 1
+          fi
+
+          mkdir -p screenshots
+          Xvfb :99 -screen 0 824x1830x24 -ac +extension GLX +render -noreset &
+          XVFB_PID=$!
+          sleep 2
+
+          export DISPLAY=:99
+          export GDK_SCALE=2
+          export LIBGL_ALWAYS_SOFTWARE=1
+
+          openbox &
+          OB_PID=$!
+          sleep 1
+
+          ./build/linux/x64/debug/bundle/hesabati &
+          APP_PID=$!
+          sleep 7
+
+          import -display :99 -window root screenshots/backup_save_options_live.png
+
+          kill "${APP_PID}" "${OB_PID}" "${XVFB_PID}" 2>/dev/null || true
+
+          # Clean temporary Linux files so repository stays 100% clean Android/Flutter
+          rm -rf linux build lib/_live_preview_main.dart test/widget_test.dart
+          git checkout -- pubspec.yaml pubspec.lock .metadata 2>/dev/null || true
+          ls -lh screenshots/backup_save_options_live.png
+
+      - name: Commit live screenshots to current branch
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f screenshots/backup_save_options_live.png
+          if ! git diff --cached --quiet; then
+            git commit -m "Capture live screenshot of Backup Save As & Share options sheet [skip ci]"
+            git pull --rebase --autostash origin "${GITHUB_REF_NAME}"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
