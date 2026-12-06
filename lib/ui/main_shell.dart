@@ -1,0 +1,565 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+
+import '../core/formatters.dart';
+import '../core/i18n.dart';
+import '../core/theme.dart';
+import '../data/app_database.dart';
+import '../data/auth_repository.dart';
+import '../data/ledger_repository.dart';
+import '../data/shop_repository.dart';
+import '../services/app_update_service.dart';
+import '../services/backup_export_service.dart';
+import 'backup/backup_options_sheet.dart';
+import 'bank/bank_screen.dart';
+import 'home_box/home_box_screen.dart';
+import 'reports/reports_screen.dart';
+import 'settings/settings_screen.dart';
+import 'shop/shop_screen.dart';
+import 'transfers/shop_home_transfer_screen.dart';
+import 'update/update_dialog.dart';
+import 'widgets.dart';
+
+class _DashboardData {
+  final double shop;
+  final double home;
+  final double bank;
+  final double savings;
+  final double todayIncome;
+  final double todayExpenses;
+  final double todayNet;
+  final List<OpEntry> recentOps;
+
+  const _DashboardData({
+    required this.shop,
+    required this.home,
+    required this.bank,
+    required this.savings,
+    required this.todayIncome,
+    required this.todayExpenses,
+    required this.todayNet,
+    required this.recentOps,
+  });
+
+  double get total => shop + home + bank + savings;
+}
+
+/// الغلاف الرئيسي — لوحة القيادة الموحّدة + ٤ أقسام دائماً عبر الشريط السفلي الزمردي
+class MainShell extends StatefulWidget {
+  final DatabaseService service;
+  final AuthRepository auth;
+  final HesabatiAccount account;
+  final VoidCallback onLoggedOut;
+  final AppUpdateService? updateService;
+  final BackupExportService? backupExportService;
+  final bool? autoCheckUpdatesOnStartup;
+
+  const MainShell({
+    super.key,
+    required this.service,
+    required this.auth,
+    required this.account,
+    required this.onLoggedOut,
+    this.updateService,
+    this.backupExportService,
+    this.autoCheckUpdatesOnStartup,
+  });
+
+  @override
+  State<MainShell> createState() => _MainShellState();
+}
+
+class _MainShellState extends State<MainShell> {
+  /// يفتح مباشرةً على صفحة المحل (0) بدلاً من اللوحة القديمة (-1)
+  int _tab = 0;
+
+  final _shopKey = GlobalKey<ShopScreenState>();
+  final _homeKey = GlobalKey<HomeBoxScreenState>();
+  final _bankKey = GlobalKey<BankScreenState>();
+  final _reportsKey = GlobalKey<ReportsScreenState>();
+
+  late final LedgerRepository _ledger;
+  late final ShopRepository _shop;
+  Future<_DashboardData>? _dashboardFuture;
+  bool _backingUp = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _ledger = LedgerRepository(widget.service);
+    _shop = ShopRepository(widget.service);
+    if (_tab == -1) {
+      _dashboardFuture = _loadDashboard();
+    }
+    final shouldAutoCheck =
+        widget.autoCheckUpdatesOnStartup ?? (Platform.isAndroid || widget.updateService != null);
+    if (shouldAutoCheck) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        AppUpdateCoordinator.checkOnStartup(
+          context,
+          service: widget.updateService ?? const AppUpdateService(),
+        );
+      });
+    }
+  }
+
+  Future<_DashboardData> _loadDashboard() async {
+    final today = isoDate(DateTime.now());
+    final results = await Future.wait<double>([
+      _shop.shopBalance(),
+      _ledger.homeBalance(),
+      _ledger.bankBalance(),
+      _ledger.savingsBalance(),
+    ]);
+    final shopView = await _shop.getDay(today);
+    final homeView = await _ledger.homeDayView(today);
+    final recent = await _ledger.recentOperations(limit: 6);
+    final shopNet = shopView.exists ? shopView.net : 0.0;
+    final homeOutflows = homeView.totalExpenses + homeView.purchases + homeView.goods;
+    return _DashboardData(
+      shop: results[0],
+      home: results[1],
+      bank: results[2],
+      savings: results[3],
+      todayIncome: homeView.otherIncome + (shopView.exists ? shopView.dailyProfit : 0.0),
+      todayExpenses: homeOutflows + (shopView.exists ? shopView.expensesTotal + shopView.goodsTotal : 0.0),
+      todayNet: shopNet + (homeView.otherIncome - homeOutflows),
+      recentOps: recent,
+    );
+  }
+
+  void _refreshDashboard() {
+    setState(() {
+      _dashboardFuture = _loadDashboard();
+    });
+  }
+
+  void _reloadAllTabs() {
+    _refreshDashboard();
+    _shopKey.currentState?.reload();
+    _homeKey.currentState?.reload();
+    _bankKey.currentState?.reload();
+    _reportsKey.currentState?.reload();
+  }
+
+  void _selectTab(int index) {
+    setState(() => _tab = index);
+    switch (index) {
+      case -1:
+        _refreshDashboard();
+        break;
+      case 0:
+        _shopKey.currentState?.reload();
+        break;
+      case 1:
+        _homeKey.currentState?.reload();
+        break;
+      case 2:
+        _bankKey.currentState?.reload();
+        break;
+      case 3:
+        _reportsKey.currentState?.reload();
+        break;
+    }
+  }
+
+  void _goDashboard() => _selectTab(-1);
+
+  Future<void> _quickBackup() async {
+    if (_backingUp) return;
+    setState(() => _backingUp = true);
+    try {
+      await showBackupOptionsSheet(
+        context,
+        databaseService: widget.service,
+        exportService: widget.backupExportService,
+      );
+    } finally {
+      if (mounted) setState(() => _backingUp = false);
+    }
+  }
+
+  Future<void> _openSettings() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => SettingsScreen(
+          service: widget.service,
+          auth: widget.auth,
+          account: widget.account,
+          onLoggedOut: widget.onLoggedOut,
+          onDataChanged: _reloadAllTabs,
+          updateService: widget.updateService,
+          backupExportService: widget.backupExportService,
+        ),
+      ),
+    );
+    if (mounted) {
+      _reloadAllTabs();
+    }
+  }
+
+  Future<void> _openQuickTransfer() async {
+    final ok = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => ShopHomeTransferScreen(service: widget.service),
+      ),
+    );
+    if (ok == true && mounted) {
+      _reloadAllTabs();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: nightOf(context) ? kNightBg : kIvory,
+      body: IndexedStack(
+        index: _tab + 1, // dashboard = 0
+        children: [
+          _buildDashboard(),
+          ShopScreen(
+            key: _shopKey,
+            service: widget.service,
+            onDashboard: _goDashboard,
+            onOpenSettings: _openSettings,
+            onDataChanged: _reloadAllTabs,
+          ),
+          HomeBoxScreen(
+            key: _homeKey,
+            service: widget.service,
+            onDashboard: _goDashboard,
+            onOpenSettings: _openSettings,
+            onDataChanged: _reloadAllTabs,
+          ),
+          BankScreen(
+            key: _bankKey,
+            service: widget.service,
+            onDashboard: _goDashboard,
+            onOpenSettings: _openSettings,
+            onDataChanged: _reloadAllTabs,
+          ),
+          ReportsScreen(
+            key: _reportsKey,
+            service: widget.service,
+            onDashboard: _goDashboard,
+            onOpenSettings: _openSettings,
+            onDataChanged: _reloadAllTabs,
+          ),
+        ],
+      ),
+      bottomNavigationBar: HesabatiBottomBar(activeIndex: _tab, onSelect: _selectTab),
+    );
+  }
+
+  // ---------------- لوحة القيادة الموحّدة ----------------
+
+  Widget _buildDashboard() {
+    return FutureBuilder<_DashboardData>(
+      future: _dashboardFuture,
+      builder: (context, snapshot) {
+        final data = snapshot.data;
+        final loading = snapshot.connectionState != ConnectionState.done;
+        return CustomScrollView(
+          slivers: [
+            SliverToBoxAdapter(child: _buildHeader()),
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(14, 14, 14, 24),
+              sliver: SliverList(
+                delegate: SliverChildListDelegate([
+                  HeroBalanceCard(
+                    label: S.totalsBox,
+                    amount: data?.total ?? 0,
+                    icon: Icons.account_balance_wallet_rounded,
+                    onTap: _refreshDashboard,
+                  ),
+                  const SizedBox(height: 12),
+                  _buildBalanceGrid(data, loading),
+                  const SizedBox(height: 14),
+                  _buildTodaySummary(data, loading),
+                  const SizedBox(height: 14),
+                  _buildRecentOps(data, loading),
+                ]),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildHeader() {
+    return Container(
+      width: double.infinity,
+      padding: EdgeInsets.fromLTRB(14, MediaQuery.of(context).padding.top + 12, 8, 20),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFF075640), kEmeraldDark],
+        ),
+        borderRadius: const BorderRadius.vertical(bottom: Radius.circular(28)),
+        border: Border(
+          bottom: BorderSide(color: kGold.withValues(alpha: 0.45), width: 1.2),
+        ),
+      ),
+      child: Row(
+        children: [
+          const AppLogo(size: 48, withGlow: false),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Hesabati',
+                  style: TextStyle(
+                    color: kGoldLight,
+                    fontSize: 19,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 1.0,
+                    height: 1.1,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  '${S.greeting}، ${widget.account.name}',
+                  style: TextStyle(
+                    color: kWhite.withValues(alpha: 0.85),
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ),
+          ),
+          const LanguageToggle(compact: true),
+          IconButton(
+            tooltip: S.backupAction,
+            onPressed: _backingUp ? null : _quickBackup,
+            icon: _backingUp
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: kGold),
+                  )
+                : const Icon(Icons.ios_share_rounded, color: kWhite),
+          ),
+          IconButton(
+            tooltip: S.settingsTitle,
+            onPressed: _openSettings,
+            icon: const Icon(Icons.settings_rounded, color: kWhite),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBalanceGrid(_DashboardData? data, bool loading) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final double width = (constraints.maxWidth - 10) / 2;
+        return Wrap(
+          spacing: 10,
+          runSpacing: 10,
+          children: [
+            SizedBox(
+              width: width,
+              child: UnifiedMetricCard(
+                title: S.balanceShop,
+                amount: data?.shop ?? 0,
+                icon: Icons.storefront_rounded,
+                iconColor: const Color(0xFFC29024),
+                onTap: () => _selectTab(0),
+              ),
+            ),
+            SizedBox(
+              width: width,
+              child: UnifiedMetricCard(
+                title: S.balanceHome,
+                amount: data?.home ?? 0,
+                icon: Icons.home_rounded,
+                iconColor: kEmerald,
+                onTap: () => _selectTab(1),
+              ),
+            ),
+            SizedBox(
+              width: width,
+              child: UnifiedMetricCard(
+                title: S.balanceBank,
+                amount: data?.bank ?? 0,
+                icon: Icons.account_balance_rounded,
+                iconColor: kEmerald,
+                onTap: () => _selectTab(2),
+              ),
+            ),
+            SizedBox(
+              width: width,
+              child: UnifiedMetricCard(
+                title: S.balanceSavings,
+                amount: data?.savings ?? 0,
+                icon: Icons.savings_rounded,
+                iconColor: const Color(0xFFC29024),
+                onTap: () => _selectTab(1),
+              ),
+            ),
+            SizedBox(
+              width: width,
+              child: UnifiedMetricCard(
+                title: S.transferFromShopCard,
+                amount: 0,
+                icon: Icons.swap_horiz_rounded,
+                iconColor: kEmerald,
+                badge: S.transferShopHomeTitle,
+                onTap: _openQuickTransfer,
+              ),
+            ),
+            SizedBox(
+              width: width,
+              child: UnifiedMetricCard(
+                title: S.navReports,
+                amount: data?.todayNet ?? 0,
+                icon: Icons.emoji_events_rounded,
+                highlighted: true,
+                onTap: () => _selectTab(3),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildTodaySummary(_DashboardData? data, bool loading) {
+    return PremiumCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SectionHeader(icon: Icons.today_rounded, title: S.todaySummary),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              Expanded(child: _summaryStat(S.todayIncome, data?.todayIncome ?? 0, darkSafeGood(context))),
+              Container(width: 1, height: 46, color: nightOf(context) ? kNightBorder : const Color(0x14033629)),
+              Expanded(child: _summaryStat(S.todayExpenses, data?.todayExpenses ?? 0, darkSafeBad(context))),
+              Container(width: 1, height: 46, color: nightOf(context) ? kNightBorder : const Color(0x14033629)),
+              Expanded(child: _summaryStat(S.todayNet, data?.todayNet ?? 0, nightOf(context) ? kNightText : kEmeraldDark)),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _summaryStat(String label, double amount, Color color) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            label,
+            textAlign: TextAlign.center,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 10.5, color: nightOf(context) ? kNightMuted : kMuted, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 5),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              fmtMoney(amount),
+              textDirection: TextDirection.ltr,
+              maxLines: 1,
+              style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w900, color: color),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRecentOps(_DashboardData? data, bool loading) {
+    final ops = data?.recentOps ?? const <OpEntry>[];
+    return PremiumCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SectionHeader(icon: Icons.receipt_long_rounded, title: S.latestOperations),
+          const SizedBox(height: 10),
+          if (loading)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 22),
+              child: Center(child: CircularProgressIndicator(strokeWidth: 2.4, color: kGold)),
+            )
+          else if (ops.isEmpty)
+            EmptyState(icon: Icons.receipt_long_outlined, message: S.noOperations)
+          else
+            for (final op in ops) _opTile(op),
+        ],
+      ),
+    );
+  }
+
+  Widget _opTile(OpEntry op) {
+    final (icon, tint, label) = _opVisual(context, op.kind);
+    String? subtitle;
+    final parsed = DateTime.tryParse(op.date);
+    subtitle = parsed != null ? formatDateLong(parsed) : op.date;
+    if (op.note != null && op.note!.isNotEmpty) {
+      subtitle = '$subtitle · ${op.note}';
+    }
+    return OpTile(
+      icon: icon,
+      tint: tint,
+      title: label,
+      subtitle: subtitle,
+      amount: op.amount,
+      showSign: true,
+    );
+  }
+
+  (IconData, Color, String) _opVisual(BuildContext context, String kind) {
+    final night = nightOf(context);
+    final cGood = night ? const Color(0xFF5BD49A) : kGood;
+    final cBad = night ? const Color(0xFFFF8A70) : kBad;
+    final cMuted = night ? kNightMuted : kMuted;
+    switch (kind) {
+      case 'shop_profit':
+        return (Icons.storefront_rounded, const Color(0xFFB08423), S.opShopProfit);
+      case 'shop_expense':
+        return (Icons.storefront_rounded, cBad, S.opShopExpense);
+      case 'shop_goods':
+        return (Icons.inventory_2_rounded, cBad, S.opShopGoods);
+      case 'home_income':
+        return (Icons.home_rounded, cGood, S.opHomeIncome);
+      case 'home_expense':
+        return (Icons.home_rounded, cBad, S.opHomeExpense);
+      case 'home_purchase':
+        return (Icons.shopping_bag_rounded, cBad, S.opHomePurchase);
+      case 'home_goods':
+        return (Icons.inventory_2_rounded, const Color(0xFFB08423), S.opHomeGoods);
+      case 'bank_deposit':
+        return (Icons.arrow_downward_rounded, cGood, S.opBankDeposit);
+      case 'bank_withdrawal':
+        return (Icons.arrow_upward_rounded, cBad, S.opBankWithdrawal);
+      case 'bank_to_goods':
+        return (Icons.inventory_2_rounded, cBad, S.opBankToGoods);
+      case 'bank_to_expenses':
+        return (Icons.receipt_long_rounded, cBad, S.opBankToExpenses);
+      case 'pending_settle':
+        return (Icons.credit_card_rounded, cGood, S.opPendingSettle);
+      case 'pending_in':
+        return (Icons.credit_card_rounded, const Color(0xFFB0551F), S.opPendingIn);
+      case 'home_to_savings':
+        return (Icons.savings_rounded, const Color(0xFF6C3FA0), S.opHomeToSavings);
+      case 'savings_to_home':
+        return (Icons.savings_rounded, cGood, S.opSavingsToHome);
+      default:
+        return (Icons.swap_horiz_rounded, cMuted, kind);
+    }
+  }
+}
