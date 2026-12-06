@@ -265,6 +265,8 @@ void main() {
     test('سلّم المدد محدد ولا يوجد قفل دائم', () {
       expect(SecurityPolicy.lockDurationFor(4), Duration.zero);
       expect(SecurityPolicy.lockDurationFor(5), const Duration(seconds: 30));
+      expect(SecurityPolicy.lockDurationFor(6), Duration.zero);
+      expect(SecurityPolicy.lockDurationFor(9), Duration.zero);
       expect(SecurityPolicy.lockDurationFor(10), const Duration(minutes: 2));
       expect(SecurityPolicy.lockDurationFor(15), const Duration(minutes: 10));
       expect(SecurityPolicy.lockDurationFor(20), const Duration(minutes: 30));

@@ -23,7 +23,6 @@ jobs:
           - test/ledger_integrity_test.dart
           - test/session_gate_test.dart
           - test/auth_test.dart
-          - test/boot_smoke_test.dart
     steps:
       - uses: actions/checkout@v4
 

@@ -28,6 +28,9 @@ class SecurityPolicy {
   /// مدة القفل الموافقة لعدد محاولات فاشلة متراكم.
   static Duration lockDurationFor(int failures) {
     if (failures < failuresBeforeLock) return Duration.zero;
+    // القفل يُطبَّق فقط عند مضاعفات عدد المحاولات (5، 10، 15...) حتى يتصاعد السلّم
+    // بدل أن يعيد نفس القفل القصير عند كل محاولة فاشلة.
+    if (failures % failuresBeforeLock != 0) return Duration.zero;
     final level = (failures ~/ failuresBeforeLock) - 1;
     if (level <= 0) return lockLadder.first;
     if (level >= lockLadder.length) return lockLadder.last;
