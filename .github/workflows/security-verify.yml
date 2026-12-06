@@ -10,6 +10,41 @@ permissions:
   contents: read
 
 jobs:
+  analyze:
+    name: pub get --enforce-lockfile + flutter analyze
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          channel: stable
+          cache: true
+      - name: pub get (enforce lockfile)
+        run: |
+          set +e
+          flutter pub get --enforce-lockfile > pub.log 2>&1
+          rc=$?
+          if [ $rc -ne 0 ]; then
+            tail -n 20 pub.log | while IFS= read -r l; do echo "::error::pub get --enforce-lockfile failed: $l"; done
+            exit 1
+          fi
+          echo "::notice::pub get --enforce-lockfile OK (lockfile is consistent with pubspec)"
+      - name: analyze
+        run: |
+          set +e
+          flutter analyze --no-fatal-infos > analyze.log 2>&1
+          code=$?
+          if grep -q "error •" analyze.log; then
+            grep "error •" analyze.log | head -n 25 | while IFS= read -r l; do echo "::error::ANALYZE $l"; done
+            exit 1
+          fi
+          warnings=$(grep -c "warning •" analyze.log || true)
+          infos=$(grep -c "info •" analyze.log || true)
+          grep -E "warning •" analyze.log | head -n 10 | while IFS= read -r l; do echo "::warning::ANALYZE $l"; done
+          echo "::notice::flutter analyze OK :: errors=0 warnings=${warnings} infos=${infos} exit=${code}"
+
   verify:
     name: ${{ matrix.file }}
     runs-on: ubuntu-latest
