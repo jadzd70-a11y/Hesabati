@@ -65,11 +65,7 @@ void main() {
     await ShopRepository(service).addExpense('2026-12-01', 45, 'كهرباء');
     await LedgerRepository(service).addHomeOtherIncome('2026-12-01', 200, 'هدية');
     await LedgerRepository(service).addHomeExpense('2026-12-01', 30, 'خبز');
-    await db.insert('openings', {
-      'box': 'home',
-      'amount': 5000.0,
-      'date': '2026-11-01',
-    });
+    await db.insert('openings', {'box': 'home', 'amount': 5000.0});
     return service;
   }
 

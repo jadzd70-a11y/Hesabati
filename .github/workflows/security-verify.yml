@@ -45,6 +45,9 @@ jobs:
           if [ $rc -eq 0 ]; then
             tail -n 3 out.log | while IFS= read -r l; do echo "::notice::PASS ${{ matrix.file }} :: $l"; done
           else
-            tail -n 30 out.log | while IFS= read -r l; do echo "::error::FAIL($rc) ${{ matrix.file }} :: $l"; done
+            echo "::error::FAIL($rc) ${{ matrix.file }}"
+            grep -aE "EXCEPTION|Exception|error|Error|Expected:|Actual:|Which:|Test failed|\[E\]|failed" out.log | head -n 45 | while IFS= read -r l; do echo "::error::  ${l:0:320}"; done
+            echo "::error::  ---- tail ----"
+            tail -n 12 out.log | while IFS= read -r l; do echo "::error::  CTX ${l:0:320}"; done
             exit 1
           fi
