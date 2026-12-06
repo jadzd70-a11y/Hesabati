@@ -158,13 +158,13 @@ void main() {
     expect(after['meta:opening_start_date'], before['meta:opening_start_date']);
 
     // 2) كل الأرصدة والقيم الحرجة متطابقة
+    final afterShop = ShopRepository(afterService);
+    final afterOpenings = await afterLedger.allOpenings();
     expect(await afterShop.shopBalance(), beforeBalances.shop);
     expect(await afterLedger.homeBalance(), beforeBalances.home);
     expect(await afterLedger.bankBalance(), beforeBalances.bank);
     expect(await afterLedger.savingsBalance(), beforeBalances.savings);
     expect(await afterLedger.pendingBalance(), beforeBalances.pending);
-    final afterShop = ShopRepository(afterService);
-    final afterOpenings = await afterLedger.allOpenings();
     expect(afterOpenings.shop, beforeBalances.openings.shop);
     expect(afterOpenings.home, beforeBalances.openings.home);
     expect(afterOpenings.bank, beforeBalances.openings.bank);
