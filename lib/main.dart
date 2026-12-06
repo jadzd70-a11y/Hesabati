@@ -98,14 +98,19 @@ class _AuthGateState extends State<_AuthGate> {
   }
 
   Future<void> _restore() async {
-    final account = await widget.auth.currentAccount();
+    // S3: صف الجلسة في قاعدة البيانات ليس دليلاً على الهوية — لا يُفتح الدفتر إلا
+    // إذا وُجد حساب مفتوح صراحةً في هذه العملية التشغيلية (بعد إدخال الرمز).
+    // إعادة تشغيل التطبيق تُفرغ هذه الحالة، فيُطلب الرمز من جديد دون حذف الحساب أو الجلسة.
+    final account = widget.auth.unlockedAccount;
+    DatabaseService? service;
     if (account != null) {
-      _service = widget.serviceOverride ?? DatabaseService(widget.auth.ledgerPathFor(account.id));
-      await _service!.database;
+      service = widget.serviceOverride ?? DatabaseService(widget.auth.ledgerPathFor(account.id));
+      await service.database;
     }
     if (!mounted) return;
     setState(() {
       _account = account;
+      _service = service;
       _checking = false;
     });
   }

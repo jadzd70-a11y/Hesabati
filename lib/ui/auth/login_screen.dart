@@ -75,6 +75,7 @@ class _LoginScreenState extends State<LoginScreen> {
           AuthErrorCode.notFound => S.accountNotFound,
           AuthErrorCode.wrongPin => S.wrongPinRetry,
           AuthErrorCode.locked => S.lockedOut,
+          AuthErrorCode.legacyAccountLocked => S.legacyAccountLockedMsg,
           _ => S.errorGeneric,
         };
       });
@@ -188,9 +189,11 @@ class _LoginScreenState extends State<LoginScreen> {
               children: [
                 TextButton(
                   onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => RecoverScreen(auth: widget.auth)),
+                    MaterialPageRoute(
+                      builder: (_) => RecoverScreen(auth: widget.auth, initialPhone: _phone.text),
+                    ),
                   ),
-                  child: Text(S.forgotPin, style: const TextStyle(color: kEmerald, fontWeight: FontWeight.w700, fontSize: 12.5)),
+                  child: Text(S.recoverAccountLink, style: const TextStyle(color: kEmerald, fontWeight: FontWeight.w700, fontSize: 12.5)),
                 ),
                 TextButton(
                   onPressed: _openRegister,
