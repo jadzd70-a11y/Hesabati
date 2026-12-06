@@ -119,8 +119,9 @@ void main() {
     final beforeService = DatabaseService(seed.ledgerPath);
     final beforeLedger = LedgerRepository(beforeService);
     final before = await snapshot(beforeService);
+    final beforeShop = ShopRepository(beforeService);
     final beforeBalances = (
-      shop: await beforeLedger.shopBalance(),
+      shop: await beforeShop.shopBalance(),
       home: await beforeLedger.homeBalance(),
       bank: await beforeLedger.bankBalance(),
       savings: await beforeLedger.savingsBalance(),
@@ -157,11 +158,12 @@ void main() {
     expect(after['meta:opening_start_date'], before['meta:opening_start_date']);
 
     // 2) كل الأرصدة والقيم الحرجة متطابقة
-    expect(await afterLedger.shopBalance(), beforeBalances.shop);
+    expect(await afterShop.shopBalance(), beforeBalances.shop);
     expect(await afterLedger.homeBalance(), beforeBalances.home);
     expect(await afterLedger.bankBalance(), beforeBalances.bank);
     expect(await afterLedger.savingsBalance(), beforeBalances.savings);
     expect(await afterLedger.pendingBalance(), beforeBalances.pending);
+    final afterShop = ShopRepository(afterService);
     final afterOpenings = await afterLedger.allOpenings();
     expect(afterOpenings.shop, beforeBalances.openings.shop);
     expect(afterOpenings.home, beforeBalances.openings.home);
@@ -182,7 +184,7 @@ void main() {
     for (var i = 0; i < 3; i++) {
       final service = DatabaseService(seed.ledgerPath);
       final ledger = LedgerRepository(service);
-      final shopBefore = await ledger.shopBalance();
+      final shopBefore = await ShopRepository(service).shopBalance();
       final homeBefore = await ledger.homeBalance();
       expect(await ledger.savingsBalance(), greaterThanOrEqualTo(0));
       expect(shopBefore, greaterThan(0));
