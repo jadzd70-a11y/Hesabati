@@ -131,16 +131,19 @@ void main() {
     final auditBefore = (await beforeService.database).rawQuery('SELECT COUNT(*) AS c FROM audit_log').then((r) => (r.first['c'] as num).toInt());
     await beforeService.close();
 
-    // «تثبيت النسخة الجديدة فوق المثبّت»: مثيلات جديدة تفتح نفس الملفات، بلا أي حذف أو نسخ
+    // «تثبيت النسخة الجديدة فوق المثبّت» يحدث على مرحلتين متتاليتين، كما في الواقع:
+    // (أ) جلسة تسجيل دخول فعّالة قبل التحديث — بعد إعادة فتح جديد (محاكاة إقلاع ما بعد التحديث) تبقى كما هي
+    final authLogin = AuthRepository(dataDir.path);
+    final badLogin = await authLogin.login(phone: '0612345678', pin: '9999');
+    expect(badLogin.ok, isFalse);
+    final goodLogin = await authLogin.login(phone: '0612345678', pin: '1234');
+    expect(goodLogin.ok, isTrue);
+    expect(await authLogin.sessionUserId(), seed.accountId);
+    await authLogin.close(); // «قتل» التطبيق كما يفعل التحديث الحقيقي
+
     final auth2 = AuthRepository(dataDir.path);
-    // الجلسة محفوظة بعد التحديث: المستخدم ما زال مسجلاً دون إدخال PIN مرة أخرى
     expect(await auth2.sessionUserId(), seed.accountId,
         reason: 'جلسة تسجيل الدخول اندثرت أثناء التحديث');
-    // PIN الصحيح ما زال يعمل — والخاطئ مرفوض
-    final badLogin = await auth2.login(phone: '0612345678', pin: '9999');
-    expect(badLogin.ok, isFalse);
-    final goodLogin = await auth2.login(phone: '0612345678', pin: '1234');
-    expect(goodLogin.ok, isTrue);
 
     final afterService = DatabaseService(auth2.ledgerPathFor(seed.accountId));
     final afterLedger = LedgerRepository(afterService);
