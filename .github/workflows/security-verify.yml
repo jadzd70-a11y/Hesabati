@@ -1,0 +1,76 @@
+name: Security Fix Verification (diagnostic)
+
+on:
+  push:
+    branches:
+      - 'arena/a2fb9b3b-hesabati'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Analyze + tests (per-file, isolated)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          channel: stable
+          cache: true
+
+      - name: Install Linux desktop dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libsqlite3-dev clang cmake ninja-build pkg-config libgtk-3-dev
+
+      - name: pub get
+        run: |
+          set -o pipefail
+          flutter pub get > pub.log 2>&1 || {
+            tail -n 20 pub.log | while IFS= read -r l; do echo "::error::pub get: $l"; done
+            exit 1
+          }
+
+      - name: analyze
+        run: |
+          set +e
+          flutter analyze --no-fatal-infos > analyze.log 2>&1
+          code=$?
+          echo "analyze exit code: $code"
+          if grep -q "error •" analyze.log; then
+            grep "error •" analyze.log | head -n 25 | while IFS= read -r l; do echo "::error::ANALYZE $l"; done
+            exit 1
+          fi
+          grep -E "warning •|info •" analyze.log | head -n 15 | while IFS= read -r l; do echo "::warning::ANALYZE $l"; done
+          echo "::notice::flutter analyze passed with no errors (exit code $code)"
+
+      - name: tests (each file isolated with hard timeout)
+        run: |
+          set +e
+          fail=0
+          files="test/auth_security_test.dart test/ledger_integrity_test.dart test/session_gate_test.dart test/auth_test.dart test/savings_test.dart test/ledger_redesign_test.dart test/hesabati_test.dart test/backup_safety_test.dart test/auth_and_shop_cash_test.dart test/reports_and_numerals_test.dart test/shop_screen_test.dart test/update_service_test.dart test/backup_save_and_restore_test.dart test/upgrade_preserves_data_test.dart test/boot_smoke_test.dart"
+          for f in $files; do
+            echo "::group::$f"
+            timeout 200 flutter test "$f" --reporter compact --timeout 90s > "out_$(basename "$f").log" 2>&1
+            rc=$?
+            if [ $rc -eq 0 ]; then
+              echo "::notice::PASS $f"
+            elif [ $rc -eq 124 ]; then
+              echo "::error::TIMEOUT (200s) $f"
+              tail -n 25 "out_$(basename "$f").log" | while IFS= read -r l; do echo "::error::  $l"; done
+              fail=1
+            else
+              echo "::error::FAIL (rc=$rc) $f"
+              tail -n 30 "out_$(basename "$f").log" | while IFS= read -r l; do echo "::error::  $l"; done
+              fail=1
+            fi
+            echo "::endgroup::"
+          done
+          exit $fail
