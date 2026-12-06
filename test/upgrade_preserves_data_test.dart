@@ -149,33 +149,55 @@ void main() {
     final afterLedger = LedgerRepository(afterService);
     final after = await snapshot(afterService);
 
-    // 1) كل الصفوف موجودة حرفياً (عددها ومجموعها)
+    // 1) كل الصفوف موجودة حرفياً (عددها ومجموعها) — جمع أي اختلافات في رسالة قصيرة تصلح لحدود سجلات CI
+    final diffs = <String>[];
     for (final table in DatabaseService.ledgerTables) {
-      expect(after['count:$table'], before['count:$table'],
-          reason: 'فقد صفوف من الجدول $table بعد التحديث');
+      if (after['count:$table'] != before['count:$table']) {
+        diffs.add('$table:c ${before['count:$table']}->${after['count:$table']}');
+      }
     }
     for (final key in before.keys.where((k) => k.startsWith('sum:'))) {
-      expect(after[key], before[key], reason: 'تغيّرت قيم الجدول ${key.substring(4)} بعد التحديث');
+      if (after[key] != before[key]) {
+        diffs.add('${key.substring(4)}:sum ${before[key]}->${after[key]}');
+      }
     }
-    expect(after['shop_days:date'], before['shop_days:date']);
-    expect(after['meta:opening_start_date'], before['meta:opening_start_date']);
+    if (after['shop_days:date'].toString() != before['shop_days:date'].toString()) {
+      diffs.add('shop_days:date ${before['shop_days:date']}->${after['shop_days:date']}');
+    }
+    if (after['meta:opening_start_date'].toString() != before['meta:opening_start_date'].toString()) {
+      diffs.add('meta:opening_start_date ${before['meta:opening_start_date']}->${after['meta:opening_start_date']}');
+    }
 
     // 2) كل الأرصدة والقيم الحرجة متطابقة
     final afterShop = ShopRepository(afterService);
     final afterOpenings = await afterLedger.allOpenings();
-    expect(await afterShop.shopBalance(), beforeBalances.shop);
-    expect(await afterLedger.homeBalance(), beforeBalances.home);
-    expect(await afterLedger.bankBalance(), beforeBalances.bank);
-    expect(await afterLedger.savingsBalance(), beforeBalances.savings);
-    expect(await afterLedger.pendingBalance(), beforeBalances.pending);
-    expect(afterOpenings.shop, beforeBalances.openings.shop);
-    expect(afterOpenings.home, beforeBalances.openings.home);
-    expect(afterOpenings.bank, beforeBalances.openings.bank);
-    expect(afterOpenings.savings, beforeBalances.openings.savings);
-    expect(afterOpenings.startDate, beforeBalances.openings.startDate);
+    Future<void> chk(String label, Future<num> Function() value, num expected) async {
+      try {
+        final actual = await value();
+        if (actual != expected) diffs.add('$label: $expected->$actual');
+      } catch (e) {
+        diffs.add('$label:ERR ${e is HesabatiException ? e.message : e.toString().substring(0, 60)}');
+      }
+    }
+    await chk('shopBalance', () => afterShop.shopBalance(), beforeBalances.shop);
+    await chk('homeBalance', () => afterLedger.homeBalance(), beforeBalances.home);
+    await chk('bankBalance', () => afterLedger.bankBalance(), beforeBalances.bank);
+    await chk('savingsBalance', () => afterLedger.savingsBalance(), beforeBalances.savings);
+    await chk('pendingBalance', () => afterLedger.pendingBalance(), beforeBalances.pending);
+    if (afterOpenings.shop != beforeBalances.openings.shop) diffs.add('open.shop ${beforeBalances.openings.shop}->${afterOpenings.shop}');
+    if (afterOpenings.home != beforeBalances.openings.home) diffs.add('open.home ${beforeBalances.openings.home}->${afterOpenings.home}');
+    if (afterOpenings.bank != beforeBalances.openings.bank) diffs.add('open.bank ${beforeBalances.openings.bank}->${afterOpenings.bank}');
+    if (afterOpenings.savings != beforeBalances.openings.savings) diffs.add('open.savings ${beforeBalances.openings.savings}->${afterOpenings.savings}');
+    if (afterOpenings.startDate != beforeBalances.openings.startDate) diffs.add('open.start ${beforeBalances.openings.startDate}->${afterOpenings.startDate}');
 
     // 3) سجل التدقيق (audit_log) لم يُمسّ ولا صُفّر
-    expect(await auditBefore, (await afterService.database).rawQuery('SELECT COUNT(*) AS c FROM audit_log').then((r) => (r.first['c'] as num).toInt()));
+    final auditAfter = (await afterService.database).rawQuery('SELECT COUNT(*) AS c FROM audit_log').then((r) => (r.first['c'] as num).toInt());
+    final auditCountBefore = await auditBefore;
+    if (await auditAfter != auditCountBefore) diffs.add('audit_log: $auditCountBefore->${await auditAfter}');
+
+    if (diffs.isNotEmpty) {
+      fail('DATA CHANGED AFTER UPDATE-SIMULATION: ${diffs.join(' | ')}');
+    }
 
     await afterService.close();
     await auth2.close();
