@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hesabati/data/auth_repository.dart';
+import 'package:hesabati/data/ed25519.dart';
 import 'package:hesabati/data/ownership_proof.dart';
 import 'package:hesabati/data/security_policy.dart';
 import 'package:path/path.dart' as p;
@@ -24,6 +25,10 @@ void main() {
   tearDown(() async {
     if (await tmp.exists()) await tmp.delete(recursive: true);
   });
+
+  // زوج مفاتيح خاص بالاختبارات فقط — يُمرَّر صراحةً إلى المستودع.
+  final testSeed = Ed25519.generateSeed();
+  final List<int> testPublic = Ed25519.publicKeyFromSeed(testSeed);
 
   String accountsPath() => p.join(tmp.path, 'hesabati_accounts.db');
 
@@ -134,17 +139,29 @@ void main() {
       final id = await makeLegacy('0622222222');
 
       final before = await accountRow('0622222222');
-      final auth = AuthRepository(tmp.path);
+      final auth = AuthRepository(tmp.path, claimPublicKey: testPublic);
 
-      final forged = 'HSB1-$id-9999999999999-abcdef12-000000000000';
+      // كود موقَّع بمفتاح آخر (ليس مفتاح التطبيق) — يجب رفضه
+      final forged = OwnershipProof.issue(
+        accountId: id,
+        phone: '0622222222',
+        privateSeed: Ed25519.generateSeed(),
+      );
       expect(
         (await auth.claimLegacyAccount(phone: '0622222222', proofCode: forged, newPin: '5678')).status,
+        ClaimStatus.invalidProof,
+      );
+
+      // كود مشوّه التركيب
+      expect(
+        (await auth.claimLegacyAccount(phone: '0622222222', proofCode: 'HSB2.abc.def', newPin: '5678')).status,
         ClaimStatus.invalidProof,
       );
 
       final expired = OwnershipProof.issue(
         accountId: id,
         phone: '0622222222',
+        privateSeed: testSeed,
         now: DateTime.now().subtract(const Duration(days: 3)),
         ttl: const Duration(hours: 1),
       );
@@ -153,13 +170,13 @@ void main() {
         ClaimStatus.expired,
       );
 
-      final otherAccount = OwnershipProof.issue(accountId: id + 1, phone: '0622222222');
+      final otherAccount = OwnershipProof.issue(accountId: id + 1, phone: '0622222222', privateSeed: testSeed);
       expect(
         (await auth.claimLegacyAccount(phone: '0622222222', proofCode: otherAccount, newPin: '5678')).status,
         ClaimStatus.invalidProof,
       );
 
-      final valid = OwnershipProof.issue(accountId: id, phone: '0622222222');
+      final valid = OwnershipProof.issue(accountId: id, phone: '0622222222', privateSeed: testSeed);
       expect(
         (await auth.claimLegacyAccount(phone: '0622222222', proofCode: valid, newPin: '12')).status,
         ClaimStatus.pinTooShort,
@@ -177,8 +194,8 @@ void main() {
       await first.close();
       final id = await makeLegacy('0622222222');
 
-      final auth = AuthRepository(tmp.path);
-      final valid = OwnershipProof.issue(accountId: id, phone: '0622222222');
+      final auth = AuthRepository(tmp.path, claimPublicKey: testPublic);
+      final valid = OwnershipProof.issue(accountId: id, phone: '0622222222', privateSeed: testSeed);
       final claim = await auth.claimLegacyAccount(phone: '0622222222', proofCode: valid, newPin: '5678');
       expect(claim.ok, isTrue);
       expect(auth.isUnlockedThisRun, isFalse, reason: 'الاستلام لا يفتح جلسة تلقائياً');
@@ -193,20 +210,44 @@ void main() {
       await auth.close();
     });
 
+    test('المفتاح المضمَّن يرفض كوداً موقّعاً بمفتاح آخر', () async {
+      final first = AuthRepository(tmp.path);
+      await first.register(name: 'قديم', phone: '0622222222', pin: '1234');
+      await first.close();
+      final id = await makeLegacy('0622222222');
+
+      final auth = AuthRepository(tmp.path); // المفتاح المضمَّن في التطبيق
+      final validButForeign = OwnershipProof.issue(
+        accountId: id,
+        phone: '0622222222',
+        privateSeed: testSeed,
+      );
+      expect(
+        (await auth.claimLegacyAccount(phone: '0622222222', proofCode: validButForeign, newPin: '5678')).status,
+        ClaimStatus.invalidProof,
+        reason: 'الكود صحيح التوقيع لكن بمفتاح غير مفتاح التطبيق',
+      );
+      await auth.close();
+    });
+
     test('الكود يُستهلك مرة واحدة فقط', () async {
       final first = AuthRepository(tmp.path);
       await first.register(name: 'قديم', phone: '0622222222', pin: '1234');
       await first.close();
       final id = await makeLegacy('0622222222');
 
-      final code = OwnershipProof.issue(accountId: id, phone: '0622222222');
-      final nonce = code.split('-')[3];
+      final code = OwnershipProof.issue(
+        accountId: id,
+        phone: '0622222222',
+        privateSeed: testSeed,
+        nonce: 'abcdef12',
+      );
       final db = await databaseFactory.openDatabase(accountsPath());
-      await db.insert('meta', {'key': 'proof_used_$nonce', 'value': 'seeded'});
+      await db.insert('meta', {'key': 'proof_used_abcdef12', 'value': 'seeded'});
       await db.close();
 
       final before = await accountRow('0622222222');
-      final auth = AuthRepository(tmp.path);
+      final auth = AuthRepository(tmp.path, claimPublicKey: testPublic);
       expect(
         (await auth.claimLegacyAccount(phone: '0622222222', proofCode: code, newPin: '5678')).status,
         ClaimStatus.proofUsed,

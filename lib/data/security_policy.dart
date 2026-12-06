@@ -37,15 +37,6 @@ class SecurityPolicy {
     return lockLadder[level];
   }
 
-  /// مفتاح توقيع أكواد إثبات الملكية (HMAC-SHA256).
-  ///
-  /// هذا المفتاح يُضمَّن في التطبيق لأنه لازم للتحقق دون شبكة؛ لذلك ليست له قيمة
-  /// أمنية مستقلة. القيمة الأمنية الحقيقية تأتي من أن الكود **يُسلَّم عبر قناة
-  /// موثوقة خارج التطبيق** (دعم فني بعد التحقق من هوية المالك).
-  /// يجب تدويره مع كل إصدار — وهذا قرار مالك المنتج.
-  static const String ownershipProofKey =
-      '3f8a1c7e5b9d2046a1f4c8e2b6d97035c2e5a9f1d4b7e0a3c6f9b2d5e8a1c4f7';
-
   /// صلاحية كود إثبات الملكية قبل الاستعمال.
   static const Duration ownershipProofLifetime = Duration(hours: 24);
 }

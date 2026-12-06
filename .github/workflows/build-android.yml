@@ -302,7 +302,7 @@ jobs:
           flutter analyze --no-fatal-infos
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libsqlite3-dev
-          flutter test test/hesabati_test.dart test/auth_test.dart test/savings_test.dart test/ledger_redesign_test.dart test/shop_screen_test.dart test/backup_safety_test.dart test/auth_and_shop_cash_test.dart test/reports_and_numerals_test.dart test/update_service_test.dart test/auth_security_test.dart test/ledger_integrity_test.dart test/session_gate_test.dart test/backup_save_and_restore_test.dart test/upgrade_preserves_data_test.dart
+          flutter test test/hesabati_test.dart test/auth_test.dart test/savings_test.dart test/ledger_redesign_test.dart test/shop_screen_test.dart test/backup_safety_test.dart test/auth_and_shop_cash_test.dart test/reports_and_numerals_test.dart test/update_service_test.dart test/ed25519_test.dart test/auth_security_test.dart test/ledger_integrity_test.dart test/session_gate_test.dart test/backup_save_and_restore_test.dart test/upgrade_preserves_data_test.dart
 
       - name: Build Signed Official Release APK (ma.hesabati.app, arm64)
         run: flutter build apk --release --target-platform android-arm64

@@ -54,6 +54,7 @@ jobs:
       max-parallel: 6
       matrix:
         file:
+          - test/ed25519_test.dart
           - test/auth_security_test.dart
           - test/ledger_integrity_test.dart
           - test/session_gate_test.dart

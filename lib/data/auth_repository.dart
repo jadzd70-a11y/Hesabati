@@ -69,7 +69,13 @@ class AuthRepository {
   /// وجود صف `session` في القاعدة ليس دليلاً كافياً لفتح الدفتر.
   HesabatiAccount? _activeAccount;
 
-  AuthRepository(this.dir, {DateTime Function()? clock}) : _now = clock ?? DateTime.now;
+  /// المفتاح العام للتحقق من أكواد استلام الحسابات (Ed25519).
+  /// قابل للتجاوز في الاختبارات فقط؛ التطبيق يستعمل المفتاح المضمَّن.
+  final List<int> _claimPublicKey;
+
+  AuthRepository(this.dir, {DateTime Function()? clock, List<int>? claimPublicKey})
+      : _now = clock ?? DateTime.now,
+        _claimPublicKey = claimPublicKey ?? OwnershipProof.defaultPublicKey();
 
   static const int _iterations = 100000;
   static const int _saltBytes = 16;
@@ -481,6 +487,7 @@ class AuthRepository {
       code: proofCode,
       accountId: userId,
       phone: digits,
+      publicKey: _claimPublicKey,
       now: _now(),
     );
     if (!check.ok) {
