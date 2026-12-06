@@ -60,7 +60,7 @@ jobs:
           fi
 
           TEST_LOG="$(mktemp)"
-          if ! flutter test test/hesabati_test.dart test/auth_test.dart test/savings_test.dart test/ledger_redesign_test.dart test/shop_screen_test.dart test/backup_safety_test.dart test/auth_and_shop_cash_test.dart test/reports_and_numerals_test.dart test/update_service_test.dart test/backup_save_and_restore_test.dart 2>&1 | tee "${TEST_LOG}"; then
+          if ! flutter test test/hesabati_test.dart test/auth_test.dart test/savings_test.dart test/ledger_redesign_test.dart test/shop_screen_test.dart test/backup_safety_test.dart test/auth_and_shop_cash_test.dart test/reports_and_numerals_test.dart test/update_service_test.dart test/backup_save_and_restore_test.dart test/upgrade_preserves_data_test.dart 2>&1 | tee "${TEST_LOG}"; then
             SUMMARY="$(tail -n 30 "${TEST_LOG}" | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g')"
             echo "::error title=flutter test failed::${SUMMARY}"
             exit 1
