@@ -42,7 +42,12 @@ class SchemaV2 {
 
   /// الخطوات بالترتيب. تُعرَّض كقائمة كي يستطيع اختبار التراجع تنفيذ جزء منها
   /// ثم إفشال المعاملة، وإثبات أن كل شيء رجع كما كان.
-  static List<SchemaStep> steps() {
+  /// [backfillUuids] يتحكم في **كتابة البيانات**: تعبئة `uuid` للصفوف القديمة.
+  /// التعبئة تحدث عند تغيير الإصدار فقط (ترقية حقيقية)، لا عند كل فتح، لأن
+  /// الكتابة عند كل فتح تُفسد ثبات التصدير/الاسترجاع (صف مُستورد بـuuid فارغ
+  /// كان سيُعاد توليده فيختلف الملف عن أصله). الصفوف الجديدة تأخذ معرّفها من
+  /// طبقة العمليات في مرحلة المزامنة.
+  static List<SchemaStep> steps({bool backfillUuids = true}) {
     final list = <SchemaStep>[
       _createOps,
       _createHistory,
@@ -51,7 +56,7 @@ class SchemaV2 {
       _createOpsIndexes,
     ];
     for (final table in uuidTables) {
-      list.add((db) => _ensureUuid(db, table));
+      list.add((db) => _ensureUuid(db, table, backfill: backfillUuids));
     }
     return list;
   }
@@ -59,8 +64,8 @@ class SchemaV2 {
   /// تنفيذ كل الخطوات على المنفّذ المعطى (قاعدة أو معاملة).
   /// لا تفتح معاملة بنفسها: المتصل (sqflite عند تغيير الإصدار) هو من يفتحها،
   /// وبذلك يكون التراجع عند أي فشل مضموناً من SQLite نفسه.
-  static Future<void> migrate(DatabaseExecutor db) async {
-    for (final step in steps()) {
+  static Future<void> migrate(DatabaseExecutor db, {bool backfillUuids = true}) async {
+    for (final step in steps(backfillUuids: backfillUuids)) {
       await step(db);
     }
   }
@@ -151,7 +156,11 @@ class SchemaV2 {
 
   /// يضمن عمود `uuid` وفهرساً فريداً عليه، ويعبّئ الصفوف القديمة.
   /// التعبئة مُقيَّدة بـ`uuid IS NULL` ⇒ إعادة التشغيل لا تغيّر معرّفاً موجوداً.
-  static Future<void> _ensureUuid(DatabaseExecutor db, String table) async {
+  static Future<void> _ensureUuid(
+    DatabaseExecutor db,
+    String table, {
+    required bool backfill,
+  }) async {
     final info = await db.rawQuery('PRAGMA table_info($table)');
     if (info.isEmpty) {
       // الجدول غير موجود (قاعدة شاذة) — نتركه لمسار `_ensureSchema` بدل الفشل هنا.
@@ -165,6 +174,8 @@ class SchemaV2 {
       'CREATE UNIQUE INDEX IF NOT EXISTS idx_${table}_uuid '
       'ON $table(uuid) WHERE uuid IS NOT NULL',
     );
+
+    if (!backfill) return;
 
     final pending = await db.query(
       table,

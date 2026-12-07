@@ -115,7 +115,7 @@ class DatabaseService {
       onDowngrade: (db, oldVersion, newVersion) => _ensureSchema(db),
       // onOpen أيضاً: ملف مستورد قد يحمل user_version=2 بلا جداول v2 (نسخة قديمة
       // أو استرجاع)، فنتأكد من اكتمال المخطط عند كل فتح. كل خطوة عديمة الأثر إن وُجدت.
-      onOpen: (db) => _ensureAll(db),
+      onOpen: (db) => _ensureAll(db, backfillUuids: false),
     );
     _db = db;
     return db;
@@ -147,9 +147,12 @@ class DatabaseService {
 
   /// كل ما يلزم لفتح قاعدة على أحدث إصدار: v1 إن نقص شيء، ثم إضافات v2.
   /// الاستدعاء آمن ومتكرر: كل خطوة تتحقق من وجودها قبل التنفيذ.
-  Future<void> _ensureAll(Database db) async {
+  /// [backfillUuids] صحيح عند إنشاء/ترقية (تغيير إصدار حقيقي)، وخطأ عند الفتح
+  /// العادي: عند الفتح نكمل البنية فقط ولا نكتب بيانات، حتى يبقى التصدير
+  /// والاسترجاع ثابتين تماماً.
+  Future<void> _ensureAll(Database db, {bool backfillUuids = true}) async {
     await _ensureSchema(db);
-    await SchemaV2.migrate(db);
+    await SchemaV2.migrate(db, backfillUuids: backfillUuids);
   }
 
   /// جدول التدقيق — كل عملية مالية تترك أثراً
