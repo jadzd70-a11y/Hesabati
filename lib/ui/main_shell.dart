@@ -55,6 +55,9 @@ class MainShell extends StatefulWidget {
   final BackupExportService? backupExportService;
   final bool? autoCheckUpdatesOnStartup;
 
+  /// التبويب الابتدائي: 0 المحل (افتراضي)، -1 لوحة القيادة، 1 البيت، 2 البنك، 3 التقارير
+  final int initialTab;
+
   const MainShell({
     super.key,
     required this.service,
@@ -64,6 +67,7 @@ class MainShell extends StatefulWidget {
     this.updateService,
     this.backupExportService,
     this.autoCheckUpdatesOnStartup,
+    this.initialTab = 0,
   });
 
   @override
@@ -72,7 +76,7 @@ class MainShell extends StatefulWidget {
 
 class _MainShellState extends State<MainShell> {
   /// يفتح مباشرةً على صفحة المحل (0) بدلاً من اللوحة القديمة (-1)
-  int _tab = 0;
+  late int _tab = widget.initialTab;
 
   final _shopKey = GlobalKey<ShopScreenState>();
   final _homeKey = GlobalKey<HomeBoxScreenState>();

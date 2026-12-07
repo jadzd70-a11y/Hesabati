@@ -58,6 +58,10 @@ jobs:
           - test/auth_security_test.dart
           - test/ledger_integrity_test.dart
           - test/session_gate_test.dart
+          - test/design_system_test.dart
+          - test/ui_navigation_test.dart
+          - test/ui_screens_smoke_test.dart
+          - test/ui_dark_theme_test.dart
           - test/auth_test.dart
           - test/hesabati_test.dart
           - test/savings_test.dart
