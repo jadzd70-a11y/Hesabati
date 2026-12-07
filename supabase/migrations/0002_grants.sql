@@ -1,20 +1,17 @@
--- Hesabati 2027 — 0002) الصلاحيات الصريحة
+-- Hesabati 2027 — 0002) الصلاحيات الدنيا
 --
 -- RLS هو الحارس الفعلي للصفوف، لكن PostgREST لا يصل إلى الجدول أصلاً
 -- إن لم يكن الدور `authenticated` يملك صلاحية الجدول (خطأ 42501).
--- هذا الملف يمنح المستخدم المسجّل صلاحياته، ويسحب كل شيء من الزائر.
+--
+-- المشتقة من الكود الفعلي (lib/sync/http_transport.dart):
+--   keyrings: upsert (INSERT+UPDATE) + SELECT
+--   devices : upsert + PATCH + SELECT
+--   ops     : إدراج فقط + SELECT   (سجل ملحق؛ الحذف tombstone كعملية جديدة)
+--
+-- لا DELETE: لا تستخدمه طبقة النقل إطلاقاً.
+-- لا ALTER DEFAULT PRIVILEGES: زائد، ويمنح جداول مستقبلية بلا داعٍ.
+-- لا GRANT USAGE ON SCHEMA: موجود أصلاً في Supabase (الخطأ المرصود كان بمستوى الجدول).
 
-grant usage on schema public to authenticated;
-
-grant select, insert, update, delete on public.keyrings to authenticated;
-grant select, insert, update, delete on public.devices  to authenticated;
-grant select, insert, update, delete on public.ops      to authenticated;
-
--- الزائر لا يملك أي صلاحية على جداول الحساب (طبقة ثانية فوق RLS).
-revoke all on public.keyrings from anon;
-revoke all on public.devices  from anon;
-revoke all on public.ops      from anon;
-
--- الجداول المستقبلية في public تحصل على نفس الصلاحيات تلقائياً.
-alter default privileges in schema public
-  grant select, insert, update, delete on tables to authenticated;
+grant select, insert, update on public.keyrings to authenticated;
+grant select, insert, update on public.devices  to authenticated;
+grant select, insert         on public.ops      to authenticated;
