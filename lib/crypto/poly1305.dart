@@ -10,7 +10,7 @@ import 'dart:typed_data';
 BigInt _leToBig(List<int> bytes) {
   var result = BigInt.zero;
   for (var i = bytes.length - 1; i >= 0; i--) {
-    result = (result << 8n) | BigInt.from(bytes[i] & 0xFF);
+    result = (result << 8) | BigInt.from(bytes[i] & 0xFF);
   }
   return result;
 }
@@ -21,7 +21,7 @@ Uint8List _bigToLe(BigInt value, int length) {
   final mask = BigInt.from(0xFF);
   for (var i = 0; i < length; i++) {
     out[i] = (v & mask).toInt();
-    v = v >> 8n;
+    v = v >> 8;
   }
   return out;
 }
@@ -46,7 +46,7 @@ Uint8List poly1305Mac(List<int> key, List<int> message) {
   }
   final r = _clampR(key);
   final s = _leToBig(key.sublist(16, 32));
-  final p = (BigInt.one << 130n) - BigInt.from(5);
+  final p = (BigInt.one << 130) - BigInt.from(5);
 
   var acc = BigInt.zero;
   for (var offset = 0; offset < message.length; offset += 16) {
@@ -55,7 +55,7 @@ Uint8List poly1305Mac(List<int> key, List<int> message) {
     final n = _leToBig(chunk);
     acc = ((acc + n) * r) % p;
   }
-  acc = (acc + s) % (BigInt.one << 128n);
+  acc = (acc + s) % (BigInt.one << 128);
   return _bigToLe(acc, 16);
 }
 
