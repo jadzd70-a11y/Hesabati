@@ -202,7 +202,6 @@ class PremiumCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final night = nightOf(context);
     return Container(
       padding: padding,
       decoration: BoxDecoration(

@@ -288,7 +288,6 @@ class ReportsScreenState extends State<ReportsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final night = nightOf(context);
     final bundle = _bundle;
 
     return Scaffold(
