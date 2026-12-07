@@ -58,7 +58,12 @@ void main() {
         await tester.pump(const Duration(milliseconds: 320));
 
         final failure = tester.takeException();
-        if (failure != null) problems.add('${entry.key} @ $width: ${failure.toString().split("\n").first}');
+        if (failure != null) {
+          final line = 'SMOKE:${width.toInt()}:${entry.key}:${failure.toString().split("\n").first}';
+          // ignore: avoid_print
+          print(line);
+          problems.add(line);
+        }
       }
       if (problems.isNotEmpty) {
         throw StateError('OVERFLOW_CHECKS_FAILED: ${problems.join(" || ")}');
@@ -99,7 +104,12 @@ void main() {
       });
       await tester.pump(const Duration(milliseconds: 320));
       final failure = tester.takeException();
-      if (failure != null) darkProblems.add('dark ${entry.key}: ${failure.toString().split("\n").first}');
+      if (failure != null) {
+        final line = 'SMOKE:dark:${entry.key}:${failure.toString().split("\n").first}';
+        // ignore: avoid_print
+        print(line);
+        darkProblems.add(line);
+      }
     }
     if (darkProblems.isNotEmpty) {
       throw StateError('DARK_CHECK_FAILED: ${darkProblems.join(" || ")}');
