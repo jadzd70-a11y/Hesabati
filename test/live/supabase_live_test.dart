@@ -248,7 +248,7 @@ void main() {
     final anonymous = SupabaseSession(
       accessToken: '',
       refreshToken: '',
-      userId: 'anonymous',
+      userId: '00000000-0000-0000-0000-000000000000',
       email: '',
     );
 
@@ -260,7 +260,7 @@ void main() {
         fail('جدول ops غير موجود. نفّذ supabase/migrations/0001_hesabati_core.sql أولاً.');
       }
       expect(e.statusCode, anyOf(401, 403),
-          reason: 'رد غير متوقع للقراءة المجهولة (${e.statusCode})');
+          reason: 'رد غير متوقع للقراءة المجهولة (${e.statusCode}): ${e.message}');
     }
   }, skip: missing);
 
@@ -268,7 +268,7 @@ void main() {
     final anonymous = SupabaseSession(
       accessToken: '',
       refreshToken: '',
-      userId: 'anonymous',
+      userId: '00000000-0000-0000-0000-000000000000',
       email: '',
     );
 
@@ -288,7 +288,7 @@ void main() {
         fail('جدول ops غير موجود. نفّذ supabase/migrations/0001_hesabati_core.sql أولاً.');
       }
       expect(e.statusCode, anyOf(401, 403),
-          reason: 'رد غير متوقع للكتابة المجهولة (${e.statusCode})');
+          reason: 'رد غير متوقع للكتابة المجهولة (${e.statusCode}): ${e.message}');
       blocked = true;
     }
 
