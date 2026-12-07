@@ -34,10 +34,13 @@ class FakeSupabase {
   Future<String> _readBody(HttpRequest request) =>
       utf8.decoder.bind(request).join();
 
-  void _json(HttpRequest request, Object? body, {int status = 200}) {
+  Future<void> _json(HttpRequest request, Object? body, {int status = 200}) async {
     request.response.statusCode = status;
     request.response.headers.contentType = ContentType.json;
-    request.response.write(jsonEncode(body));
+    if (body != null) {
+      request.response.write(jsonEncode(body));
+    }
+    await request.response.close();
   }
 
   Future<void> _handle(HttpRequest request) async {
@@ -48,7 +51,7 @@ class FakeSupabase {
     if (path == '/auth/v1/signup' || path == '/auth/v1/token') {
       final data = body.isEmpty ? <String, Object?>{} : jsonDecode(body) as Map;
       final email = (data['email'] as String?) ?? 'user@example.com';
-      _json(request, <String, Object?>{
+      await _json(request, <String, Object?>{
         'access_token': 'token-abc',
         'refresh_token': 'refresh-abc',
         'user': <String, Object?>{'id': userId, 'email': email},
@@ -57,24 +60,24 @@ class FakeSupabase {
     }
 
     if (request.headers.value('apikey') == null) {
-      _json(request, <String, Object?>{'message': 'missing apikey'}, status: 401);
+      await _json(request, <String, Object?>{'message': 'missing apikey'}, status: 401);
       return;
     }
     if (!(request.headers.value('authorization') ?? '').startsWith('Bearer ')) {
-      _json(request, <String, Object?>{'message': 'missing bearer'}, status: 401);
+      await _json(request, <String, Object?>{'message': 'missing bearer'}, status: 401);
       return;
     }
 
     if (path == '/rest/v1/keyrings' && request.method == 'POST') {
       final data = (jsonDecode(body) as Map).cast<String, Object?>();
       keyrings[data['user_id'] as String] = data;
-      _json(request, null, status: 201);
+      await _json(request, null, status: 201);
       return;
     }
     if (path == '/rest/v1/keyrings' && request.method == 'GET') {
       final wanted = request.uri.queryParameters['user_id']?.replaceFirst('eq.', '');
       final row = keyrings[wanted];
-      _json(request, row == null ? <Object?>[] : <Object?>[row]);
+      await _json(request, row == null ? <Object?>[] : <Object?>[row]);
       return;
     }
     if (path == '/rest/v1/devices' && request.method == 'POST') {
@@ -82,7 +85,7 @@ class FakeSupabase {
       devices.removeWhere((d) =>
           d['user_id'] == data['user_id'] && d['device_id'] == data['device_id']);
       devices.add(data);
-      _json(request, null, status: 201);
+      await _json(request, null, status: 201);
       return;
     }
     if (path == '/rest/v1/devices' && request.method == 'PATCH') {
@@ -90,11 +93,11 @@ class FakeSupabase {
       for (final d in devices) {
         if (d['device_id'] == id) d['revoked'] = true;
       }
-      _json(request, null, status: 200);
+      await _json(request, null, status: 200);
       return;
     }
     if (path == '/rest/v1/devices' && request.method == 'GET') {
-      _json(request, devices);
+      await _json(request, devices);
       return;
     }
     if (path == '/rest/v1/ops' && request.method == 'POST') {
@@ -103,7 +106,7 @@ class FakeSupabase {
         final map = (row as Map).cast<String, Object?>();
         if (!ops.any((o) => o['op_id'] == map['op_id'])) ops.add(map);
       }
-      _json(request, null, status: 201);
+      await _json(request, null, status: 201);
       return;
     }
     if (path == '/rest/v1/ops' && request.method == 'GET') {
@@ -113,11 +116,11 @@ class FakeSupabase {
           .where((o) => wanted == null || o['user_id'] == wanted)
           .where((o) => since == null || (o['hlc'] as String).compareTo(since) > 0)
           .toList();
-      _json(request, rows);
+      await _json(request, rows);
       return;
     }
 
-    _json(request, <String, Object?>{'message': 'not found'}, status: 404);
+    await _json(request, <String, Object?>{'message': 'not found'}, status: 404);
   }
 }
 
