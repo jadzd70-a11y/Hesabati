@@ -95,7 +95,7 @@ jobs:
             exit 0
           fi
           # لا نطبع أسراراً: الرسائل فقط. الأسرار محجوبة تلقائياً في السجل أيضاً.
-          SUMMARY="$(grep -aE '\[E\]|Expected:|Actual:|Exception|HttpTransportException|Email not confirmed|invalid|error' live.log             | grep -avE 'SUPABASE_(URL|ANON_KEY)' | head -n 12 | tr '\n' ' ' | cut -c1-1800)"
+          SUMMARY="$(grep -avE 'SUPABASE_(URL|ANON_KEY)' live.log | tail -n 30 | tr '\n' ' ' | cut -c1-3000)"
           echo "::error title=Live Supabase tests failed::${SUMMARY:-no summary captured}"
-          tail -n 40 live.log || true
+          # نطبع أيضاً آخر الأسطر في السجل لمن يستطيع قراءته
           exit 1
