@@ -6,6 +6,7 @@
 /// لا يطبع أي سرّ: الرسائل تحتوي حالة فقط، والقيم تبقى في الذاكرة.
 library;
 
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
@@ -18,6 +19,25 @@ String? _env(String key) {
   if (value == null) return null;
   final trimmed = value.trim();
   return trimmed.isEmpty ? null : trimmed;
+}
+
+
+/// قراءة JSON من نقطة عامة (بلا أسرار في الرسائل).
+Future<Map<String, Object?>> _getJson(String url, String apiKey) async {
+  final client = HttpClient();
+  try {
+    final request = await client.getUrl(Uri.parse(url));
+    request.headers.set('apikey', apiKey);
+    request.headers.set('Accept', 'application/json');
+    final response = await request.close();
+    final body = await response.transform(utf8.decoder).join();
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw HttpTransportException(response.statusCode, body);
+    }
+    return (jsonDecode(body) as Map).cast<String, Object?>();
+  } finally {
+    client.close(force: true);
+  }
 }
 
 void main() {
@@ -41,6 +61,35 @@ void main() {
 
   SupabaseSession? sessionA;
   SupabaseSession? sessionB;
+
+  test('0) تشخيص إعدادات المصادقة في المشروع', () async {
+    final settings = await _getJson('${url!.replaceAll(RegExp(r'/+$'), '')}/auth/v1/settings', anonKey!);
+
+    final external = (settings['external'] as Map?)?.cast<String, Object?>() ?? const <String, Object?>{};
+    final emailEnabled = external['email'] == true;
+    final autoconfirm = settings['mailer_autoconfirm'] == true;
+    final signupDisabled = settings['disable_signup'] == true;
+
+    // تقرير بلا أي سرّ — حالة فقط.
+    // ignore: avoid_print
+    print('AUTH SETTINGS: email_provider=$emailEnabled '
+        'autoconfirm=$autoconfirm signup_disabled=$signupDisabled');
+
+    if (!emailEnabled) {
+      fail(
+        'مزوّد البريد الإلكتروني معطّل في مشروعك (email_provider_disabled). '
+        'الحل: Supabase → Authentication → Sign In / Providers → Email → فعّل المزوّد '
+        '(Enable Email Provider) وأوقف "Confirm email" ثم Save.',
+      );
+    }
+    if (!autoconfirm) {
+      fail(
+        'تأكيد البريد ما زال مفعّلاً (autoconfirm=false ⇒ Confirm email مفعّل). '
+        'الحل: Authentication → Sign In / Providers → Email → أوقف "Confirm email" ثم Save.',
+      );
+    }
+    expect(emailEnabled && autoconfirm, isTrue);
+  }, skip: missing);
 
   test('1) صيغة المفتاح: مفتاح عام فقط، وليس مفتاحاً سرياً', () {
     // لا نطبع القيمة إطلاقاً — فقط التصنيف.
