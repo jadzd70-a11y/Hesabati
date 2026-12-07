@@ -16,7 +16,7 @@ Future<void> main() async {
   final auth = AuthRepository(dir);
   final savedLang = await auth.getLang();
   AppLanguage.instance.setLang(savedLang == 'fr' ? AppLang.fr : AppLang.ar);
-  AppThemeMode.instance.setMode(ThemeMode.light);
+  AppThemeMode.instance.setFromString(await auth.getThemeMode());
   runApp(HesabatiApp(auth: auth));
 }
 
@@ -65,8 +65,8 @@ class _HesabatiAppState extends State<HesabatiApp> {
                 GlobalCupertinoLocalizations.delegate,
               ],
               theme: buildHesabatiTheme(),
-              darkTheme: buildHesabatiTheme(),
-              themeMode: ThemeMode.light,
+              darkTheme: buildHesabatiDarkTheme(),
+              themeMode: themeMode,
               home: _AuthGate(auth: widget.auth, serviceOverride: widget.serviceOverride),
             );
           },

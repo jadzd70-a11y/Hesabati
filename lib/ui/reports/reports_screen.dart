@@ -32,7 +32,6 @@ class ReportsScreen extends StatefulWidget {
 }
 
 class ReportsScreenState extends State<ReportsScreen> {
-  static const Color _kCreamBg = Color(0xFFF5F0E3);
   static const Color _kCardSurface = Color(0xFFFFFEFA);
   static const Color _kCardBorder = Color(0xFFE4DEC9);
   static const Color _kGoldBright = Color(0xFFF0CC6E);
@@ -293,7 +292,7 @@ class ReportsScreenState extends State<ReportsScreen> {
     final bundle = _bundle;
 
     return Scaffold(
-      backgroundColor: night ? kNightBg : _kCreamBg,
+      backgroundColor: appBg(context),
       body: Column(
         children: [
           UnifiedPageHeader(

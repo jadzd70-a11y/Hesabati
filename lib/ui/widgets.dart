@@ -4,18 +4,11 @@ import '../core/formatters.dart';
 import '../core/i18n.dart';
 import '../core/theme.dart';
 import '../data/shop_repository.dart';
+import 'design/adaptive.dart';
+import 'design/tokens.dart';
 
-/// — الهوية البصرية الكريمية الموحدة: نضمن عدم تحول الخلفية إلى الأخضر الداكن أبداً —
-bool nightOf(BuildContext context) => false;
-Color darkSafeText(BuildContext c) => nightOf(c) ? kNightText : kEmeraldDark;
-Color darkSafeMuted(BuildContext c) => nightOf(c) ? kNightMuted : kMuted;
-Color darkSafeCard(BuildContext c) => nightOf(c) ? kNightSurface : kWhite;
-Color darkSafeHigh(BuildContext c) => nightOf(c) ? kNightSurfaceHigh : const Color(0xFFEDEAE0);
-Color darkSafeBorder(BuildContext c) => nightOf(c) ? kNightBorder : const Color(0x0F033629);
-Color darkSafeBrand(BuildContext c) => nightOf(c) ? kNightEmerald : kEmerald;
-Color darkSafeGold(BuildContext c) => nightOf(c) ? kNightGold : kGold;
-Color darkSafeGood(BuildContext c) => nightOf(c) ? const Color(0xFF5BD49A) : kGood;
-Color darkSafeBad(BuildContext c) => nightOf(c) ? const Color(0xFFFF8A70) : kBad;
+export 'design/adaptive.dart';
+
 
 /// الشعار — صورة الشعار الذهبي مع بديل مرسوم برمجياً إن تعذر تحميلها
 class AppLogo extends StatelessWidget {
@@ -177,7 +170,7 @@ class SectionScaffold extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final night = nightOf(context);
-    final bg = night ? kNightBg : kIvory;
+    final bg = appBg(context);
     return Scaffold(
       backgroundColor: bg,
       appBar: AppBar(
@@ -213,12 +206,10 @@ class PremiumCard extends StatelessWidget {
     return Container(
       padding: padding,
       decoration: BoxDecoration(
-        color: night ? kNightSurface : kWhite,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: night ? kNightBorder : const Color(0x0F033629)),
-        boxShadow: night
-            ? const [BoxShadow(color: Color(0x40000000), blurRadius: 24, offset: Offset(0, 12))]
-            : const [BoxShadow(color: Color(0x14333629), blurRadius: 22, offset: Offset(0, 10))],
+        color: appSurface(context),
+        borderRadius: BorderRadius.circular(HC.rCard),
+        border: Border.all(color: appBorder(context)),
+        boxShadow: appShadowList(context),
       ),
       child: child,
     );
@@ -241,7 +232,7 @@ class SectionHeader extends StatelessWidget {
           width: 38,
           height: 38,
           decoration: BoxDecoration(
-            color: night ? kNightGoldSoft : kGoldSoft.withValues(alpha: 0.55),
+            color: appGoldSoft(context),
             borderRadius: BorderRadius.circular(12),
           ),
           child: Icon(icon, size: 20, color: night ? kNightGold : const Color(0xFF8A6D1B)),
@@ -988,14 +979,10 @@ class UnifiedPageHeader extends StatelessWidget {
       width: double.infinity,
       padding: EdgeInsets.fromLTRB(14, topPad + 10, 14, (date != null || bottomChild != null) ? 16 : 18),
       decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [Color(0xFF075640), kEmeraldDark],
-        ),
-        borderRadius: const BorderRadius.vertical(bottom: Radius.circular(26)),
+        gradient: HC.header,
+        borderRadius: const BorderRadius.vertical(bottom: Radius.circular(HC.rHeader)),
         border: Border(
-          bottom: BorderSide(color: kGold.withValues(alpha: 0.45), width: 1.2),
+          bottom: BorderSide(color: appGoldHairline(context), width: 1.0),
         ),
         boxShadow: const [
           BoxShadow(color: Color(0x29022A21), blurRadius: 18, offset: Offset(0, 8)),
@@ -1221,12 +1208,8 @@ class HeroBalanceCard extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 18),
         decoration: BoxDecoration(
-          gradient: const LinearGradient(
-            begin: Alignment.topRight,
-            end: Alignment.bottomLeft,
-            colors: [Color(0xFF085A43), Color(0xFF04392B)],
-          ),
-          borderRadius: BorderRadius.circular(22),
+          gradient: HC.brand,
+          borderRadius: BorderRadius.circular(HC.rHero),
           border: Border.all(color: kGold.withValues(alpha: 0.55), width: 1.3),
           boxShadow: const [
             BoxShadow(color: Color(0x38033629), blurRadius: 22, offset: Offset(0, 10)),
@@ -1337,12 +1320,8 @@ class UnifiedMetricCard extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 14),
           decoration: BoxDecoration(
-            gradient: const LinearGradient(
-              begin: Alignment.topRight,
-              end: Alignment.bottomLeft,
-              colors: [Color(0xFF095C44), kEmeraldDark],
-            ),
-            borderRadius: BorderRadius.circular(18),
+            gradient: HC.brand,
+            borderRadius: BorderRadius.circular(HC.rCard),
             border: Border.all(color: kGold.withValues(alpha: 0.55), width: 1.2),
             boxShadow: const [
               BoxShadow(color: Color(0x28033629), blurRadius: 14, offset: Offset(0, 6)),
@@ -1396,8 +1375,8 @@ class UnifiedMetricCard extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 14),
         decoration: BoxDecoration(
-          color: night ? kNightSurface : const Color(0xFFFCFBF7),
-          borderRadius: BorderRadius.circular(18),
+          color: appSurfaceSoft(context),
+          borderRadius: BorderRadius.circular(HC.rCard),
           border: Border.all(
             color: night ? kNightBorder : const Color(0x18033629),
           ),
