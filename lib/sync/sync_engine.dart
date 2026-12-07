@@ -1,0 +1,363 @@
+/// محرّك المزامنة — منطق فقط، بلا شبكة ولا مفاتيح.
+///
+/// الفصل مقصود: هذا الملف يُختبر بلا إنترنت، والشبكة تُضاف كنقل (transport).
+///
+/// قواعد عدم فقدان المال:
+/// 1. عملية معروفة `op_id` لا تُطبَّق مرتين أبداً ⇒ لا احتساب مزدوج.
+/// 2. إذا كان محلياً تغيير **أحدث** على نفس الصف، لا نطمسه: نُركن العملية
+///    الواردة بحالة `conflict` ونُسجّلها في `_history` للمراجعة.
+/// 3. الحذف يُطبَّق مع الاحتفاظ باللقطة (tombstone) ⇒ الاسترجاع ممكن.
+/// 4. `shop_to_home` لا يأتي من السحابة كمصدر: يُشتق محلياً، وأي عملية واردة
+///    له تُتجاهل صراحةً بدل احتسابها مرتين.
+library;
+
+import 'dart:convert';
+
+import 'package:sqflite/sqflite.dart';
+
+import '../core/hlc.dart';
+import '../data/app_database.dart';
+import 'op_log.dart';
+
+/// نقل العمليات إلى الخادم. التطبيق الحقيقي يستخدم HTTP؛ الاختبارات تستخدم ذاكرة.
+abstract class SyncTransport {
+  /// يرفع العمليات ويعيد معرّفات ما قُبل منها.
+  Future<Set<String>> push({
+    required String userId,
+    required List<Map<String, Object?>> ops,
+  });
+
+  /// يجلب العمليات الأحدث من [sinceHlc] (حصرياً).
+  Future<List<Map<String, Object?>>> pull({
+    required String userId,
+    String? sinceHlc,
+  });
+}
+
+/// نتيجة جولة مزامنة.
+class SyncReport {
+  final int pushed;
+  final int applied;
+  final int skipped;
+  final int conflicts;
+  final bool offline;
+  final String? error;
+
+  const SyncReport({
+    this.pushed = 0,
+    this.applied = 0,
+    this.skipped = 0,
+    this.conflicts = 0,
+    this.offline = false,
+    this.error,
+  });
+
+  bool get ok => error == null;
+}
+
+/// نتيجة تطبيق دفعة واردة.
+class ApplyOutcome {
+  final int applied;
+  final int skipped;
+  final int conflicts;
+  final String? maxHlc;
+
+  const ApplyOutcome({
+    this.applied = 0,
+    this.skipped = 0,
+    this.conflicts = 0,
+    this.maxHlc,
+  });
+}
+
+class SyncEngine {
+  SyncEngine({
+    required this.service,
+    required this.transport,
+    this.log = const OpLog(),
+  });
+
+  final DatabaseService service;
+  final SyncTransport transport;
+  final OpLog log;
+
+  /// جداول مسموح بكتابتها من السحابة، ومفتاح كل جدول.
+  /// أي كيان خارج هذه القائمة يُرفض — السحابة لا تكتب في جداول عشوائية.
+  static const Map<String, String> entityKeys = <String, String>{
+    'shop_days': 'date',
+    'openings': 'box',
+    'meta': 'key',
+    'shop_expenses': 'uuid',
+    'shop_goods': 'uuid',
+    'home_income': 'uuid',
+    'home_expenses': 'uuid',
+    'home_purchases': 'uuid',
+    'home_goods': 'uuid',
+    'transfers': 'uuid',
+    'audit_log': 'uuid',
+  };
+
+  /// جولة كاملة: رفع ثم جلب ثم تطبيق.
+  Future<SyncReport> syncNow({required String userId}) async {
+    final db = await service.database;
+    var pushed = 0;
+
+    try {
+      final pending = await log.pending(db);
+      if (pending.isNotEmpty) {
+        final accepted = await transport.push(
+          userId: userId,
+          ops: pending.map((o) => o.toJson()).toList(growable: false),
+        );
+        await log.markUploaded(db, accepted);
+        pushed = accepted.length;
+      }
+
+      final since = await log.getState(db, OpLog.lastPulledKey);
+      final incomingRaw = await transport.pull(userId: userId, sinceHlc: since);
+      final incoming = incomingRaw.map(OpRecord.fromJson).toList(growable: false);
+      final outcome = await applyIncoming(db, incoming);
+
+      if (outcome.maxHlc != null) {
+        await log.putState(db, OpLog.lastPulledKey, outcome.maxHlc);
+      }
+      await log.putState(
+        db,
+        OpLog.lastSyncKey,
+        DateTime.now().toIso8601String(),
+      );
+
+      return SyncReport(
+        pushed: pushed,
+        applied: outcome.applied,
+        skipped: outcome.skipped,
+        conflicts: outcome.conflicts,
+      );
+    } catch (e) {
+      // بلا شبكة: لا نُفقد شيئاً، العمليات تبقى pending.
+      return SyncReport(pushed: pushed, offline: true, error: e.toString());
+    }
+  }
+
+  /// يطبّق دفعة واردة داخل معاملة واحدة: إمّا كل ما يمكن تطبيقه أو لا شيء.
+  Future<ApplyOutcome> applyIncoming(
+    Database db,
+    List<OpRecord> ops, {
+    bool inTransaction = false,
+  }) async {
+    if (inTransaction) {
+      return _apply(txn: db, ops: ops);
+    }
+    late ApplyOutcome outcome;
+    await db.transaction((txn) async {
+      outcome = await _apply(txn: txn, ops: ops);
+    });
+    return outcome;
+  }
+
+  Future<ApplyOutcome> _apply({
+    required DatabaseExecutor txn,
+    required List<OpRecord> ops,
+  }) async {
+    var applied = 0;
+    var skipped = 0;
+    var conflicts = 0;
+    String? maxHlc;
+
+    for (final op in ops) {
+      if (maxHlc == null || op.hlc.compareTo(maxHlc) > 0) {
+        maxHlc = op.hlc;
+      }
+
+      // 1) مكررة؟ لا تُطبَّق مرتين.
+      if (await log.isKnown(txn, op.opId)) {
+        skipped++;
+        continue;
+      }
+
+      final keyColumn = entityKeys[op.entity];
+      if (keyColumn == null) {
+        skipped++;
+        continue;
+      }
+
+      // 4) مرآة المحل مشتقة — لا تُطبَّق من السحابة.
+      if (op.entity == 'transfers' &&
+          op.payload != null &&
+          op.payload!['kind'] == 'shop_to_home') {
+        await log.markReceived(txn, op);
+        await _history(txn, op, change: 'ignored_derived');
+        skipped++;
+        continue;
+      }
+
+      // 2) تغيير محلي أحدث ⇒ لا نطمسه، نُركن الواردة للمراجعة.
+      if (await _hasNewerLocal(txn, op)) {
+        await _parkConflict(txn, op);
+        conflicts++;
+        continue;
+      }
+
+      final existing = await txn.query(
+        op.entity,
+        where: '$keyColumn = ?',
+        whereArgs: <Object?>[op.entityKey],
+        limit: 1,
+      );
+      final before = existing.isEmpty ? null : existing.first;
+
+      if (op.type == OpType.delete) {
+        if (existing.isEmpty) {
+          // محذوف أصلاً — نثبّت الحذف (tombstone) بلا أثر مالي.
+          await log.markReceived(txn, op);
+          skipped++;
+          continue;
+        }
+      } else {
+        final payload = op.payload;
+        if (payload == null) {
+          skipped++;
+          continue;
+        }
+        final data = Map<String, Object?>.from(payload)..remove('id');
+        data[keyColumn] = op.entityKey;
+        if (existing.isEmpty) {
+          await txn.insert(op.entity, data, conflictAlgorithm: ConflictAlgorithm.replace);
+        } else {
+          await txn.update(
+            op.entity,
+            data,
+            where: '$keyColumn = ?',
+            whereArgs: <Object?>[op.entityKey],
+          );
+        }
+      }
+
+      if (op.type == OpType.delete) {
+        await txn.delete(
+          op.entity,
+          where: '$keyColumn = ?',
+          whereArgs: <Object?>[op.entityKey],
+        );
+      }
+
+      await log.markReceived(txn, op);
+      await _history(txn, op, change: 'remote_${op.type.name}', before: before);
+      applied++;
+    }
+
+    return ApplyOutcome(
+      applied: applied,
+      skipped: skipped,
+      conflicts: conflicts,
+      maxHlc: maxHlc,
+    );
+  }
+
+  /// هل يوجد محلياً تغيير غير مرفوع على نفس الصف بـHLC أكبر؟
+  Future<bool> _hasNewerLocal(DatabaseExecutor txn, OpRecord incoming) async {
+    final rows = await txn.query(
+      '_ops',
+      columns: const <String>['hlc'],
+      where:
+          "entity = ? AND entity_key = ? AND device_id <> ? AND state IN ('pending', 'failed')",
+      whereArgs: <Object?>[incoming.entity, incoming.entityKey, incoming.deviceId],
+    );
+    for (final row in rows) {
+      final local = row['hlc'] as String?;
+      if (local != null && local.compareTo(incoming.hlc) > 0) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  Future<void> _parkConflict(DatabaseExecutor txn, OpRecord op) async {
+    await txn.insert(
+      '_ops',
+      <String, Object?>{
+        ...op.toRow(state: OpState.conflict),
+        'last_error': 'تغيير محلي أحدث على نفس الصف — يحتاج مراجعة',
+      },
+      conflictAlgorithm: ConflictAlgorithm.ignore,
+    );
+    await _history(txn, op, change: 'conflict_parked');
+  }
+
+  Future<void> _history(
+    DatabaseExecutor txn,
+    OpRecord op, {
+    required String change,
+    Map<String, Object?>? before,
+  }) async {
+    await txn.insert('_history', <String, Object?>{
+      'op_id': op.opId,
+      'entity': op.entity,
+      'entity_key': op.entityKey,
+      'change': change,
+      'before_json': before == null ? null : jsonEncode(_plain(before)),
+      'after_json': op.payload == null ? null : jsonEncode(_plain(op.payload!)),
+      'hlc': op.hlc,
+      'device_id': op.deviceId,
+      'created_at': DateTime.now().toIso8601String(),
+    });
+  }
+
+  static Map<String, Object?> _plain(Map<String, Object?> row) {
+    final out = <String, Object?>{};
+    row.forEach((k, v) {
+      out[k] = (v == null || v is num || v is String || v is bool) ? v : v.toString();
+    });
+    return out;
+  }
+}
+
+/// نقل في الذاكرة — للمحاكاة والاختبارات فقط (خادم وهمي بسلوك حقيقي).
+class InMemorySyncTransport implements SyncTransport {
+  final Map<String, List<Map<String, Object?>>> _store = <String, List<Map<String, Object?>>>{};
+  bool online = true;
+  int pushCalls = 0;
+  int pullCalls = 0;
+
+  @override
+  Future<Set<String>> push({
+    required String userId,
+    required List<Map<String, Object?>> ops,
+  }) async {
+    pushCalls++;
+    if (!online) throw StateError('offline');
+    final bucket = _store.putIfAbsent(userId, () => <Map<String, Object?>>[]);
+    final known = bucket.map((o) => o['op_id'] as String).toSet();
+    final accepted = <String>{};
+    for (final op in ops) {
+      final id = op['op_id'] as String;
+      if (!known.contains(id)) {
+        bucket.add(Map<String, Object?>.from(op));
+        known.add(id);
+      }
+      accepted.add(id);
+    }
+    return accepted;
+  }
+
+  @override
+  Future<List<Map<String, Object?>>> pull({
+    required String userId,
+    String? sinceHlc,
+  }) async {
+    pullCalls++;
+    if (!online) throw StateError('offline');
+    final bucket = _store[userId] ?? const <Map<String, Object?>>[];
+    if (sinceHlc == null) return bucket;
+    return bucket
+        .where((o) => (o['hlc'] as String).compareTo(sinceHlc) > 0)
+        .toList(growable: false);
+  }
+
+  /// يزرع عملية كأنها جاءت من جهاز آخر.
+  void seed(String userId, Map<String, Object?> op) {
+    _store.putIfAbsent(userId, () => <Map<String, Object?>>[]).add(op);
+  }
+
+  int countFor(String userId) => (_store[userId] ?? const []).length;
+}

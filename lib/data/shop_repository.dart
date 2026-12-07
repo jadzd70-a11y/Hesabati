@@ -1,6 +1,8 @@
 import 'package:sqflite/sqflite.dart';
 
 import '../services/profit_calculator.dart';
+import '../sync/op_log.dart';
+import '../sync/op_recorder.dart';
 import 'app_database.dart';
 
 /// قيد مالي عام (مصروف/سلعة/دخل…)
@@ -69,6 +71,9 @@ class ShopDayView {
 
 /// دفتر المحل — لاكيس، العامل، المصروفات، السلع، الربح اليومي والصافي
 class ShopRepository {
+  /// كاتب سجل العمليات — يكتب في `_ops`/`_history` فقط.
+  final OpRecorder _recorder = OpRecorder();
+
   final DatabaseService _service;
   ShopRepository(this._service);
 
@@ -262,6 +267,24 @@ class ShopRepository {
       }
       await _service.audit(txn, 'shop_days', existing.isEmpty ? 'create' : 'update',
           'date=$date lacis=$lacis worker=$wrk profit=$profit');
+
+      // سجل للمزامنة: يوم المحل مصدر مستقل، والمرآة تُشتق منه ولا تُسجَّل.
+      final dayRow = <String, Object?>{
+        'date': date,
+        'lacis': lacis,
+        'worker': wrk,
+        'daily_profit': profit,
+        'created_at': existing.isEmpty ? now : (existing.first['created_at'] as String? ?? now),
+        'updated_at': now,
+      };
+      await _recorder.record(
+        txn,
+        entity: 'shop_days',
+        entityKey: date,
+        type: existing.isEmpty ? OpType.insert : OpType.update,
+        before: existing.isEmpty ? null : existing.first,
+        after: dayRow,
+      );
 
       await _syncShopToHomeTransfer(txn, date: date, cashToday: profit, now: now);
     });

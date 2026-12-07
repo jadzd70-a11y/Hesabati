@@ -1,5 +1,9 @@
 import 'package:sqflite/sqflite.dart';
 
+import '../core/ids.dart';
+
+import '../sync/op_log.dart';
+import '../sync/op_recorder.dart';
 import 'app_database.dart';
 import 'shop_repository.dart';
 
@@ -85,6 +89,9 @@ class LedgerRepository {
   final DatabaseService _service;
   LedgerRepository(this._service);
 
+  /// كاتب سجل العمليات — يكتب في `_ops`/`_history` فقط، ولا يمسّ أي مبلغ.
+  final OpRecorder _recorder = OpRecorder();
+
   // ---------- أدوات داخلية ----------
 
   Future<double> _sumTable(DatabaseExecutor db, String table, {String? on, String? before}) async {
@@ -167,14 +174,24 @@ class LedgerRepository {
   }
 
   Future<void> _insertTransfer(DatabaseExecutor db, String kind, String date, double value, String? note) async {
-    await db.insert('transfers', {
+    final uid = uuidV4();
+    final row = <String, Object?>{
+      'uuid': uid,
       'kind': kind,
       'date': date,
       'amount': value,
       'note': note == null || note.trim().isEmpty ? null : note.trim(),
       'created_at': DateTime.now().toIso8601String(),
-    });
+    };
+    await db.insert('transfers', row);
     await _service.audit(db, 'transfers', 'insert', '$kind $date amount=$value');
+    await _recorder.record(
+      db,
+      entity: 'transfers',
+      entityKey: uid,
+      type: OpType.insert,
+      after: row,
+    );
   }
 
   // ---------- الأرصدة ----------
@@ -366,14 +383,24 @@ class LedgerRepository {
   Future<void> _addRow(String table, String date, num amount, String? note) async {
     _checkAmount(amount);
     final db = await _service.database;
+    final uid = uuidV4();
+    final row = <String, Object?>{
+      'uuid': uid,
+      'date': date,
+      'amount': amount.toDouble(),
+      'note': note == null || note.trim().isEmpty ? null : note.trim(),
+      'created_at': DateTime.now().toIso8601String(),
+    };
     await db.transaction((txn) async {
-      await txn.insert(table, {
-        'date': date,
-        'amount': amount.toDouble(),
-        'note': note == null || note.trim().isEmpty ? null : note.trim(),
-        'created_at': DateTime.now().toIso8601String(),
-      });
+      await txn.insert(table, row);
       await _service.audit(txn, table, 'insert', 'date=$date amount=$amount');
+      await _recorder.record(
+        txn,
+        entity: table,
+        entityKey: uid,
+        type: OpType.insert,
+        after: row,
+      );
     });
   }
 
@@ -381,25 +408,45 @@ class LedgerRepository {
     _checkAmount(amount);
     final value = amount.toDouble();
     final db = await _service.database;
+    final cleanNote = note == null || note.trim().isEmpty ? null : note.trim();
     await db.transaction((txn) async {
+      final before = await txn.query(table, where: 'id = ?', whereArgs: [id], limit: 1);
       await txn.update(
         table,
-        {
-          'amount': value,
-          'note': note == null || note.trim().isEmpty ? null : note.trim(),
-        },
+        {'amount': value, 'note': cleanNote},
         where: 'id = ?',
         whereArgs: [id],
       );
       await _service.audit(txn, table, 'update', 'id=$id amount=$value');
+      if (before.isNotEmpty) {
+        final row = before.first;
+        await _recorder.record(
+          txn,
+          entity: table,
+          entityKey: (row['uuid'] as String?) ?? 'id:$id',
+          type: OpType.update,
+          before: row,
+          after: <String, Object?>{...row, 'amount': value, 'note': cleanNote},
+        );
+      }
     });
   }
 
   Future<void> _deleteRow(String table, int id) async {
     final db = await _service.database;
     await db.transaction((txn) async {
+      final before = await txn.query(table, where: 'id = ?', whereArgs: [id], limit: 1);
       await txn.delete(table, where: 'id = ?', whereArgs: [id]);
       await _service.audit(txn, table, 'delete', 'id=$id');
+      if (before.isNotEmpty) {
+        await _recorder.record(
+          txn,
+          entity: table,
+          entityKey: (before.first['uuid'] as String?) ?? 'id:$id',
+          type: OpType.delete,
+          before: before.first,
+        );
+      }
     });
   }
 
