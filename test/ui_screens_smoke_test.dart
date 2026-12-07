@@ -58,7 +58,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 320));
 
         final failure = tester.takeException();
-        if (failure != null) problems.add('${entry.key} @ $width ⇒ $failure');
+        if (failure != null) problems.add('${entry.key} @ $width: ${failure.toString().split("\n").first}');
       }
       expect(problems, isEmpty, reason: problems.join('\n'));
     });
@@ -96,7 +96,7 @@ void main() {
       });
       await tester.pump(const Duration(milliseconds: 320));
       final failure = tester.takeException();
-      if (failure != null) darkProblems.add('داكن: ${entry.key} ⇒ $failure');
+      if (failure != null) darkProblems.add('dark ${entry.key}: ${failure.toString().split("\n").first}');
     }
     expect(darkProblems, isEmpty, reason: darkProblems.join('\n'));
   });

@@ -46,13 +46,17 @@ jobs:
 
       - name: Build Linux preview host
         run: |
-          set -euo pipefail
-          flutter config --enable-linux-desktop
-          flutter create --platforms=linux .
+          set -uo pipefail
+          fail() {
+            msg="$(tail -n 35 "$1" | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g')"
+            echo "::error title=$2::${msg}"
+            exit 1
+          }
+          L="$(mktemp)"; flutter config --enable-linux-desktop >"$L" 2>&1 || fail "$L" "flutter config"
+          L="$(mktemp)"; flutter create --platforms=linux . >"$L" 2>&1 || fail "$L" "flutter create"
           python3 -c 'p="linux/runner/my_application.cc"; s=open(p).read(); s=s.replace("gtk_window_set_default_size(window, 1280, 720);", "gtk_window_set_decorated(window, FALSE);\n  gtk_window_set_default_size(window, 412, 915);\n  gtk_window_fullscreen(window);"); open(p,"w").write(s)'
-          # sqflite_common_ffi موجود في dev_dependencies؛ ننقله إلى dependencies مؤقتاً (يُستعاد لاحقاً)
           python3 -c 'p="pubspec.yaml"; s=open(p).read(); s=s.replace("  sqflite_common_ffi: ^2.4.7\n",""); s=s.replace("  sqflite: ^2.4.6\n","  sqflite: ^2.4.6\n  sqflite_common_ffi: ^2.4.7\n"); open(p,"w").write(s)'
-          flutter pub get
+          L="$(mktemp)"; flutter pub get >"$L" 2>&1 || fail "$L" "pub get"
 
           cat <<'DART' > lib/_ui2027_preview_main.dart
           import 'dart:io';
@@ -203,7 +207,7 @@ jobs:
           }
           DART
 
-          flutter build linux --debug -t lib/_ui2027_preview_main.dart
+          L="$(mktemp)"; flutter build linux --debug -t lib/_ui2027_preview_main.dart >"$L" 2>&1 || fail "$L" "linux build"
 
       - name: Capture screenshots (5 screens × light/dark)
         run: |

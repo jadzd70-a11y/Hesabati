@@ -92,33 +92,40 @@ void main() {
     });
 
     testWidgets('ألوان الأسطح تتبدّل مع الوضع', (tester) async {
-      final light = <Color>[];
-      final dark = <Color>[];
+      late Color lightBg, lightSurface, lightText;
+      late Color darkBg, darkSurface, darkText;
 
       await tester.pumpWidget(MaterialApp(
         theme: buildHesabatiTheme(),
         home: Builder(builder: (c) {
-          light.addAll([appBg(c), appSurface(c), appText(c)]);
+          lightBg = appBg(c);
+          lightSurface = appSurface(c);
+          lightText = appText(c);
           return const SizedBox.shrink();
         }),
       ));
+
       await tester.pumpWidget(MaterialApp(
         theme: buildHesabatiTheme(),
         darkTheme: buildHesabatiDarkTheme(),
         themeMode: ThemeMode.dark,
         home: Builder(builder: (c) {
-          dark.addAll([appBg(c), appSurface(c), appText(c)]);
+          darkBg = appBg(c);
+          darkSurface = appSurface(c);
+          darkText = appText(c);
           return const SizedBox.shrink();
         }),
       ));
-      await tester.pump(const Duration(milliseconds: 400));
+      // MaterialApp ينتقل بين الثيمين عبر AnimatedTheme — ننتظر انتهاء الانتقال
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump(const Duration(milliseconds: 200));
 
-      expect(light[0], kIvory);
-      expect(light[1], kWhite);
-      expect(light[2], kEmeraldDark);
-      expect(dark[0], kNightBg);
-      expect(dark[1], kNightSurface);
-      expect(dark[2], kNightText);
+      expect(lightBg, kIvory);
+      expect(lightSurface, kWhite);
+      expect(lightText, kEmeraldDark);
+      expect(darkBg, kNightBg);
+      expect(darkSurface, kNightSurface);
+      expect(darkText, kNightText);
     });
   });
 
