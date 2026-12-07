@@ -33,8 +33,10 @@ void main() {
 
   final stamp =
       '${DateTime.now().millisecondsSinceEpoch}${Random().nextInt(9999)}';
-  final emailA = 'hesabati.a.$stamp@example.com';
-  final emailB = 'hesabati.b.$stamp@example.com';
+  // نطاق قابل للتهيئة: Supabase يرفض example.com صراحةً (email_address_invalid).
+  final domain = _env('LIVE_TEST_EMAIL_DOMAIN') ?? 'hesabati.app';
+  final emailA = 'hesabati.a.$stamp@$domain';
+  final emailB = 'hesabati.b.$stamp@$domain';
   const password = 'Hesabati-Live-2027!';
 
   SupabaseSession? sessionA;
