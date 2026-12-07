@@ -252,16 +252,47 @@ void main() {
       email: '',
     );
 
-    List<Map<String, Object?>> rows = const <Map<String, Object?>>[];
-    var denied = false;
     try {
-      rows = await rest!.pullOps(session: anonymous);
-    } on HttpTransportException {
-      denied = true;
+      final rows = await rest!.pullOps(session: anonymous);
+      expect(rows, isEmpty, reason: 'قراءة مجهولة أعادت صفوفاً — RLS غير مفعّل');
+    } on HttpTransportException catch (e) {
+      if (e.statusCode == 404) {
+        fail('جدول ops غير موجود. نفّذ supabase/migrations/0001_hesabati_core.sql أولاً.');
+      }
+      expect(e.statusCode, anyOf(401, 403),
+          reason: 'رد غير متوقع للقراءة المجهولة (${e.statusCode})');
+    }
+  }, skip: missing);
+
+  test('5c) زائر بلا تسجيل دخول لا يستطيع الكتابة', () async {
+    final anonymous = SupabaseSession(
+      accessToken: anonKey!,
+      refreshToken: '',
+      userId: 'anonymous',
+      email: '',
+    );
+
+    var blocked = false;
+    try {
+      await rest!.pushOps(session: anonymous, rows: <Map<String, Object?>>[
+        <String, Object?>{
+          'op_id': 'anon-forged-$stamp',
+          'device_id': 'anon',
+          'hlc': '0000000000001:000000:anon',
+          'ciphertext': 'anonymous-write-attempt',
+          'created_at': DateTime.now().toUtc().toIso8601String(),
+        },
+      ]);
+    } on HttpTransportException catch (e) {
+      if (e.statusCode == 404) {
+        fail('جدول ops غير موجود. نفّذ supabase/migrations/0001_hesabati_core.sql أولاً.');
+      }
+      expect(e.statusCode, anyOf(401, 403),
+          reason: 'رد غير متوقع للكتابة المجهولة (${e.statusCode})');
+      blocked = true;
     }
 
-    expect(denied || rows.isEmpty, isTrue,
-        reason: 'قراءة مجهولة أعادت صفوفاً — RLS غير مفعّل كما ينبغي');
+    expect(blocked, isTrue, reason: 'الكتابة المجهولة نجحت — ثغرة خطيرة');
   }, skip: missing);
 
   test('6) استرجاع حساب على جهاز آخر من السحابة الحقيقية', () async {
