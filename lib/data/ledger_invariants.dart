@@ -1,11 +1,11 @@
-import 'package:sqflite/sqflite.dart';
-
 /// ثوابت الدفتر المالي — تُستخدم للمصالحة والتحقق، ولا تغيّر أي حساب قائم.
 ///
 /// المبدأ: `transfers.kind = 'shop_to_home'` **ليس واقعة مالية مستقلة**، بل مرآة
 /// لـ`shop_days.daily_profit`. المصدر هو `shop_days`، والمرآة تُشتق منه.
 /// إذا انحرف الاثنان فالرصيد يخطئ أو يُحتسب مرتين.
 library;
+
+import 'package:sqflite/sqflite.dart';
 
 /// حالة صف المرآة لتاريخ واحد مقابل مصدره.
 enum ShopToHomeState {
