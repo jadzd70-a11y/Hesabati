@@ -98,13 +98,18 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
-          set -o pipefail
-          if flutter test test/live/supabase_live_test.dart --reporter expanded 2>&1 | tee live.log; then
-            echo "::notice title=Live Supabase tests passed::RLS isolation and E2EE verified against the real project."
-            exit 0
+          # تقرير لكل اختبار (PASS/FAIL/BLOCKED) لا مجرد نجاح/فشل.
+          flutter test test/live/supabase_live_test.dart --reporter json > live.json 2>&1 || true
+          python3 tool/live_report.py live.json > live_report.txt || true
+          cat live_report.txt
+          { echo '### Live Supabase — نتيجة كل اختبار'; echo '```'; cat live_report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          if grep -q '^FAIL' live_report.txt; then
+            SUMMARY="$(grep -aE '^(FAIL|BLOCKED)' live_report.txt | tr '\n' ' ' | cut -c1-2500)"
+            echo "::error title=Live Supabase tests failed::${SUMMARY:-unknown}"
+            exit 1
           fi
-          # لا نطبع أسراراً: الرسائل فقط. الأسرار محجوبة تلقائياً في السجل أيضاً.
-          SUMMARY="$(grep -avE 'SUPABASE_(URL|ANON_KEY)' live.log | tail -n 80 | tr '\n' ' ' | cut -c1-3000)"
-          echo "::error title=Live Supabase tests failed::${SUMMARY:-no summary captured}"
-          # نطبع أيضاً آخر الأسطر في السجل لمن يستطيع قراءته
-          exit 1
+          if ! grep -q '^PASS' live_report.txt; then
+            echo "::error title=Live Supabase tests failed::no tests ran (secrets missing?)"
+            exit 1
+          fi
+          echo "::notice title=Live Supabase tests passed::$(grep -a TOTAL live_report.txt)"

@@ -174,6 +174,68 @@ void main() {
     expect(await rest.fetchKeyring(a), isNotNull);
   }, skip: missing);
 
+  /// طلب REST خام بالتوكن الحقيقي — لإثبات ما يفعله الخادم بالضبط.
+  Future<(int, String)> _rawRest({
+    required String method,
+    required String path,
+    required SupabaseSession session,
+    Object? body,
+  }) async {
+    final client = HttpClient();
+    try {
+      final base = (_env('SUPABASE_URL') ?? '').replaceAll(RegExp(r'/+$'), '');
+      final request = await client.openUrl(method, Uri.parse('$base/rest/v1$path'));
+      request.headers.set('apikey', anonKey!);
+      if (session.accessToken.isNotEmpty) {
+        request.headers.set('Authorization', 'Bearer ${session.accessToken}');
+      }
+      request.headers.set('Content-Type', 'application/json');
+      request.headers.set('Prefer', 'return=representation');
+      if (body != null) request.write(jsonEncode(body));
+      final response = await request.close();
+      final text = await response.transform(utf8.decoder).join();
+      return (response.statusCode, text);
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  test('3b) عزل التعديل والحذف: B لا يغيّر ولا يحذف صفوف A', () async {
+    final a = sessionA!;
+    final b = sessionB!;
+
+    final before = await rest!.fetchKeyring(a);
+    expect(before, isNotNull);
+
+    final patch = await _rawRest(
+      method: 'PATCH',
+      path: '/keyrings?user_id=eq.${a.userId}',
+      session: b,
+      body: <String, Object?>{'iterations': 999},
+    );
+    expect(patch.$1, anyOf(200, 204, 403),
+        reason: 'رد غير متوقع لمحاولة تعديل صف الغير (${patch.$1})');
+    if (patch.$1 == 200) {
+      expect(patch.$2.trim(), anyOf('[]', ''),
+          reason: 'الحساب B عدّل صفوف الحساب A');
+    }
+
+    final after = await rest.fetchKeyring(a);
+    expect(after!['iterations'], before!['iterations'],
+        reason: 'قيمة iterations تغيّرت بعد محاولة B');
+
+    final del = await _rawRest(
+      method: 'DELETE',
+      path: '/ops?user_id=eq.${a.userId}',
+      session: b,
+    );
+    expect(del.$1, anyOf(401, 403),
+        reason: 'حذف صفوف مستخدم آخر يجب أن يُرفض (${del.$1})');
+
+    final stillThere = await rest.pullOps(session: a);
+    expect(stillThere, isNotEmpty, reason: 'عمليات A اختفت بعد محاولة حذف من B');
+  }, skip: missing);
+
   test('4) لا يمكن انتحال هوية مستخدم آخر عند الكتابة', () async {
     final a = sessionA!;
     final b = sessionB!;
@@ -320,5 +382,112 @@ void main() {
       userId: relogin.userId,
     );
     expect(recovered, created.masterKey);
+  }, skip: missing);
+
+  test('7) حذف سجل مالي يُنتج Tombstone ويحفظ التاريخ', () async {
+    final a = sessionA!;
+    final mk = Keyring.newMasterKey();
+    final entityKey = 'uuid-tomb-$stamp';
+
+    final insertOp = Keyring.sealOp(
+      masterKey: mk,
+      userId: a.userId,
+      payload: <String, Object?>{
+        'entity': 'home_income',
+        'entity_key': entityKey,
+        'op_type': 'insert',
+        'op_group': null,
+        'payload': <String, Object?>{'date': '2026-12-06', 'amount': 250.0, 'note': 'سجل سيُحذف'},
+      },
+    );
+    final deleteOp = Keyring.sealOp(
+      masterKey: mk,
+      userId: a.userId,
+      payload: <String, Object?>{
+        'entity': 'home_income',
+        'entity_key': entityKey,
+        'op_type': 'delete',
+        'op_group': null,
+        'payload': <String, Object?>{'deleted': true},
+      },
+    );
+
+    await rest!.pushOps(session: a, rows: <Map<String, Object?>>[
+      <String, Object?>{
+        'op_id': 'live-tomb-ins-$stamp',
+        'device_id': 'dev-tomb-$stamp',
+        'hlc': '0000000${stamp.substring(0, 7)}:000003:dev-tomb',
+        'ciphertext': insertOp,
+        'created_at': DateTime.now().toUtc().toIso8601String(),
+      },
+      <String, Object?>{
+        'op_id': 'live-tomb-del-$stamp',
+        'device_id': 'dev-tomb-$stamp',
+        'hlc': '0000000${stamp.substring(0, 7)}:000004:dev-tomb',
+        'ciphertext': deleteOp,
+        'created_at': DateTime.now().toUtc().toIso8601String(),
+      },
+    ]);
+
+    final rows = await rest.pullOps(session: a);
+    final ids = rows.map((r) => '${r['op_id']}').toList();
+    expect(ids, contains('live-tomb-ins-$stamp'));
+    expect(ids, contains('live-tomb-del-$stamp'), reason: 'Tombstone لم يُحفظ');
+    expect(ids.indexOf('live-tomb-ins-$stamp'), lessThan(ids.indexOf('live-tomb-del-$stamp')),
+        reason: 'ترتيب التاريخ انقلب');
+
+    final sealedDelete = rows.firstWhere((r) => r['op_id'] == 'live-tomb-del-$stamp')['ciphertext'] as String;
+    final deleteOpened = Keyring.openOp(masterKey: mk, userId: a.userId, sealedBase64: sealedDelete);
+    expect(deleteOpened['op_type'], 'delete');
+    expect((deleteOpened['payload'] as Map)['deleted'], isTrue);
+
+    final sealedInsert = rows.firstWhere((r) => r['op_id'] == 'live-tomb-ins-$stamp')['ciphertext'] as String;
+    final insertOpened = Keyring.openOp(masterKey: mk, userId: a.userId, sealedBase64: sealedInsert);
+    expect((insertOpened['payload'] as Map)['amount'], 250.0,
+        reason: 'التاريخ فُقد بعد الحذف');
+  }, skip: missing);
+
+  test('8) العمل دون إنترنت ثم المزامنة عند رجوع الاتصال', () async {
+    final a = sessionA!;
+    final mk = Keyring.newMasterKey();
+
+    // الجهاز يعمل بلا شبكة: ثلاث عمليات في الذاكرة فقط، لا يُرسل شيء.
+    final offline = <Map<String, Object?>>[];
+    for (var i = 0; i < 3; i++) {
+      final sealed = Keyring.sealOp(
+        masterKey: mk,
+        userId: a.userId,
+        payload: <String, Object?>{
+          'entity': 'home_expenses',
+          'entity_key': 'uuid-off-$stamp-$i',
+          'op_type': 'insert',
+          'op_group': null,
+          'payload': <String, Object?>{'date': '2026-12-06', 'amount': 10.0 + i, 'note': 'بلا شبكة $i'},
+        },
+      );
+      offline.add(<String, Object?>{
+        'op_id': 'live-off-$stamp-$i',
+        'device_id': 'dev-off-$stamp',
+        'hlc': '0000000${stamp.substring(0, 7)}:0001${i}0:dev-off',
+        'ciphertext': sealed,
+        'created_at': DateTime.now().toUtc().toIso8601String(),
+      });
+    }
+    expect(offline, hasLength(3));
+    final beforeOnline = await rest!.pullOps(session: a);
+    expect(beforeOnline.map((r) => r['op_id']), isNot(contains('live-off-$stamp-0')),
+        reason: 'شیء أُرسل قبل رجوع الاتصال');
+
+    // عاد الاتصال: دفعة واحدة.
+    await rest.pushOps(session: a, rows: offline);
+
+    // جهاز ثانٍ يسحب ويفكّ الكل.
+    final pulled = await rest.pullOps(session: a);
+    final mine = pulled.where((r) => '${r['op_id']}'.startsWith('live-off-$stamp')).toList();
+    expect(mine, hasLength(3), reason: 'لم تُزامن كل عمليات ما بعد الانقطاع');
+    final amounts = mine
+        .map((r) => (Keyring.openOp(masterKey: mk, userId: a.userId, sealedBase64: r['ciphertext'] as String)['payload'] as Map)['amount'])
+        .toList();
+    expect(amounts, containsAll(<double>[10.0, 11.0, 12.0]));
   }, skip: missing);
 }
