@@ -172,7 +172,10 @@ class SupabaseRestClient {
 
   Map<String, String> _auth(SupabaseSession session) => <String, String>{
         ..._baseHeaders,
-        'Authorization': 'Bearer ${session.accessToken}',
+        // بلا توكن = طلب مجهول حقيقي (دور anon). إرسال مفتاح النشر كـBearer
+        // يجعل PostgREST يرفض الطلب بـ400 لأنه ليس JWT.
+        if (session.accessToken.isNotEmpty)
+          'Authorization': 'Bearer ${session.accessToken}',
       };
 
   // ---------- حزمة المفاتيح والأجهزة ----------

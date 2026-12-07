@@ -246,7 +246,7 @@ void main() {
 
   test('5b) زائر بلا تسجيل دخول لا يقرأ أي صف (RLS مفعّل)', () async {
     final anonymous = SupabaseSession(
-      accessToken: anonKey!,
+      accessToken: '',
       refreshToken: '',
       userId: 'anonymous',
       email: '',
@@ -266,7 +266,7 @@ void main() {
 
   test('5c) زائر بلا تسجيل دخول لا يستطيع الكتابة', () async {
     final anonymous = SupabaseSession(
-      accessToken: anonKey!,
+      accessToken: '',
       refreshToken: '',
       userId: 'anonymous',
       email: '',
