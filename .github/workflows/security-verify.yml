@@ -85,17 +85,10 @@ jobs:
       - name: pub get
         run: flutter pub get
 
-      - name: surface smoke report
-        if: failure()
-        run: |
-          if [ -f smoke_report.txt ]; then
-            echo "::error title=SMOKE REPORT::$(awk '{printf "%s || ", $0}' smoke_report.txt | head -c 60000)"
-          fi
-
       - name: run one test file
         run: |
           set +e
-          timeout -k 5 300 flutter test "${{ matrix.file }}" --reporter compact --timeout 60s > out.log 2>&1
+          timeout -k 5 300 flutter test "${{ matrix.file }}" --reporter expanded --timeout 60s > out.log 2>&1
           rc=$?
           echo "exit code: $rc"
           if [ $rc -eq 0 ]; then
@@ -106,4 +99,13 @@ jobs:
             echo "::error::  ---- tail ----"
             tail -n 12 out.log | while IFS= read -r l; do echo "::error::  CTX ${l:0:320}"; done
             exit 1
+          fi
+
+      - name: surface smoke report
+        if: always()
+        run: |
+          if [ -f smoke_report.txt ]; then
+            echo "::error title=SMOKE REPORT::$(awk '{printf "%s || ", $0}' smoke_report.txt | head -c 60000)"
+          else
+            echo "::error title=SMOKE REPORT::no report file was produced"
           fi
