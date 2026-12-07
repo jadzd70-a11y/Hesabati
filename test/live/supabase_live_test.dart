@@ -50,12 +50,31 @@ void main() {
         reason: 'صيغة المفتاح غير معروفة (المتوقع sb_publishable_ أو JWT قديم)');
   }, skip: missing);
 
+  Future<SupabaseSession> signUpOrSignIn(String email) async {
+    try {
+      return await rest!.signUp(email: email, password: password);
+    } on HttpTransportException catch (e) {
+      // الحساب قد يكون أُنشئ فعلاً لكن الجلسة لم تُمنح (تأكيد البريد مفعّل).
+      try {
+        return await rest.signIn(email: email, password: password);
+      } on HttpTransportException catch (inner) {
+        fail(
+          'تعذر إنشاء جلسة حقيقية. '
+          'على الأرجح "Confirm email" مفعّل في مشروعك، فالحساب يُنشأ بلا جلسة. '
+          'الحل: Supabase → Authentication → Sign In / Providers → Email → '
+          'أوقف "Confirm email" ثم أعد التشغيل. '
+          'signup=${e.statusCode}:${e.message} | signin=${inner.statusCode}:${inner.message}',
+        );
+      }
+    }
+  }
+
   test('2) اتصال حقيقي: تسجيل ودخول حسابين', () async {
-    sessionA = await rest!.signUp(email: emailA, password: password);
+    sessionA = await signUpOrSignIn(emailA);
     expect(sessionA!.accessToken, isNotEmpty);
     expect(sessionA!.userId, isNotEmpty);
 
-    sessionB = await rest.signUp(email: emailB, password: password);
+    sessionB = await signUpOrSignIn(emailB);
     expect(sessionB!.accessToken, isNotEmpty);
 
     expect(sessionA!.userId, isNot(sessionB!.userId));

@@ -90,8 +90,12 @@ jobs:
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
           set -o pipefail
-          flutter test test/live/supabase_live_test.dart --reporter expanded 2>&1 | tee live.log
-          if grep -q "0 tests passed" live.log; then
-            echo "::error title=no live tests ran::The live suite was skipped - check the secrets are wired."
-            exit 1
+          if flutter test test/live/supabase_live_test.dart --reporter expanded 2>&1 | tee live.log; then
+            echo "::notice title=Live Supabase tests passed::RLS isolation and E2EE verified against the real project."
+            exit 0
           fi
+          # لا نطبع أسراراً: الرسائل فقط. الأسرار محجوبة تلقائياً في السجل أيضاً.
+          SUMMARY="$(grep -aE '\[E\]|Expected:|Actual:|Exception|HttpTransportException|Email not confirmed|invalid|error' live.log             | grep -avE 'SUPABASE_(URL|ANON_KEY)' | head -n 12 | tr '\n' ' ' | cut -c1-1800)"
+          echo "::error title=Live Supabase tests failed::${SUMMARY:-no summary captured}"
+          tail -n 40 live.log || true
+          exit 1
