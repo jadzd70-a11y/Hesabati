@@ -56,7 +56,7 @@ void main() {
     } on HttpTransportException catch (e) {
       // الحساب قد يكون أُنشئ فعلاً لكن الجلسة لم تُمنح (تأكيد البريد مفعّل).
       try {
-        return await rest.signIn(email: email, password: password);
+        return await rest!.signIn(email: email, password: password);
       } on HttpTransportException catch (inner) {
         fail(
           'تعذر إنشاء جلسة حقيقية. '
