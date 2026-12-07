@@ -224,12 +224,34 @@ jobs:
           PASS_LINE="$(grep -E 'tests passed|All tests passed' "${TEST_LOG}" | tail -n 1 | sed 's/%/%25/g;s/\r//g' || true)"
           echo "::notice title=Flutter Tests Passed::${PASS_LINE:-All tests passed}"
 
+      - name: Write cloud config from secrets (values never printed)
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          cfg = {
+              'SUPABASE_URL': (os.environ.get('SUPABASE_URL') or '').strip(),
+              'SUPABASE_ANON_KEY': (os.environ.get('SUPABASE_ANON_KEY') or '').strip(),
+          }
+          key = cfg['SUPABASE_ANON_KEY']
+          if key.startswith('sb_secret_'):
+              raise SystemExit('::error::A secret key was provided; publishable key required.')
+          with open('supabase_env.json', 'w') as fh:
+              json.dump(cfg, fh)
+          print('cloud config written. url set:', bool(cfg['SUPABASE_URL']),
+                '| key set:', bool(key), '| key type:',
+                'publishable' if key.startswith('sb_publishable_') else ('jwt' if key.startswith('eyJ') else 'none'))
+          PY
+
       - name: Build Installable 64-bit Isolated Preview APK (ma.hesabati.preview)
         env:
           ORG_GRADLE_PROJECT_hesabatiPreviewBuild: 'true'
         run: |
           set -o pipefail
-          if ! flutter build apk --release --target-platform android-arm64 2>&1 | tee /tmp/flutter_build.log; then
+          if ! flutter build apk --release --target-platform android-arm64 \
+              --dart-define-from-file=supabase_env.json 2>&1 | tee /tmp/flutter_build.log; then
             TAIL_MSG="$(tail -n 45 /tmp/flutter_build.log | sed 's/%/%25/g; s/\r//g' | awk '{printf "%s%%0A", $0}')"
             echo "::error title=Flutter APK Build Error::${TAIL_MSG}"
             exit 1
@@ -294,9 +316,9 @@ jobs:
           cp "${OUT_APK}.sha256" "apk/${APK_BASENAME}.sha256"
           echo "BUILT_APK_BASENAME=${APK_BASENAME}" >> "${GITHUB_ENV}"
 
-      - name: Clean temporary keystore files if any
+      - name: Clean temporary keystore and config files if any
         if: always()
-        run: rm -f android/hesabati-release.jks android/hesabati-preview.p12 android/key.properties
+        run: rm -f android/hesabati-release.jks android/hesabati-preview.p12 android/key.properties supabase_env.json
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v7

@@ -195,6 +195,26 @@ void main() {
     expect((opened['payload'] as Map)['amount'], 480.25);
   }, skip: missing);
 
+  test('5b) زائر بلا تسجيل دخول لا يقرأ أي صف (RLS مفعّل)', () async {
+    final anonymous = SupabaseSession(
+      accessToken: anonKey!,
+      refreshToken: '',
+      userId: 'anonymous',
+      email: '',
+    );
+
+    List<Map<String, Object?>> rows = const <Map<String, Object?>>[];
+    var denied = false;
+    try {
+      rows = await rest!.pullOps(session: anonymous);
+    } on HttpTransportException {
+      denied = true;
+    }
+
+    expect(denied || rows.isEmpty, isTrue,
+        reason: 'قراءة مجهولة أعادت صفوفاً — RLS غير مفعّل كما ينبغي');
+  }, skip: missing);
+
   test('6) استرجاع حساب على جهاز آخر من السحابة الحقيقية', () async {
     final a = sessionA!;
     final recoveryText = Keyring.generateRecoveryKey().$1;
