@@ -260,6 +260,32 @@ class Keyring {
     );
   }
 
+  /// يعيد تغليف **نفس** المفتاح الرئيسي بكلمة مرور جديدة.
+  ///
+  /// لا نغيّر المفتاح هنا: تغييره سيجعل البيانات والعمليات المشفّرة سابقاً
+  /// غير مقروءة. تغيير المفتاح له مسار مستقل ومقصود هو [rotate].
+  static WrappedKeySet rewrapPassword({
+    required WrappedKeySet keys,
+    required List<int> masterKey,
+    required String password,
+    required String userId,
+    int? iterations,
+  }) {
+    final rounds = iterations ?? keys.iterations;
+    final salt = secureRandomBytes(16);
+    return WrappedKeySet(
+      passwordSalt: base64Encode(salt),
+      iterations: rounds,
+      wrappedByPassword: wrap(
+        keyToWrap: masterKey,
+        wrappingKey: passwordKey(password: password, salt: salt, iterations: rounds),
+        context: 'hesabati/mk/password/$userId',
+      ),
+      wrappedByRecovery: keys.wrappedByRecovery,
+      keyVersion: keys.keyVersion,
+    );
+  }
+
   /// يغلّف MK لجهازهذا — يُخزَّن على الخادم ليجلبه الجهاز الجديد.
   static String wrapForDevice({
     required List<int> masterKey,
