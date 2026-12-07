@@ -85,6 +85,13 @@ jobs:
       - name: pub get
         run: flutter pub get
 
+      - name: surface smoke report
+        if: failure()
+        run: |
+          if [ -f smoke_report.txt ]; then
+            echo "::error title=SMOKE REPORT::$(awk '{printf "%s || ", $0}' smoke_report.txt | head -c 60000)"
+          fi
+
       - name: run one test file
         run: |
           set +e

@@ -12,6 +12,13 @@ import 'package:hesabati/ui/shop/shop_screen.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 /// رسم كل الشاشات الرئيسية على أحجام شاشات حقيقية والتأكد من غياب أي Overflow.
+void _report(List<String> problems) {
+  try {
+    final f = File('smoke_report.txt');
+    f.writeAsStringSync('${problems.join('\n')}\n', mode: FileMode.append);
+  } catch (_) {}
+}
+
 void main() {
   sqfliteFfiInit();
   databaseFactory = databaseFactoryFfi;
@@ -65,10 +72,8 @@ void main() {
           problems.add(line);
         }
       }
-      if (problems.isNotEmpty) {
-        throw StateError('OVERFLOW_CHECKS_FAILED: ${problems.join(" || ")}');
-      }
-      expect(problems, isEmpty);
+      _report(problems);
+      expect(problems, isEmpty, reason: problems.join(' | '));
     });
   }
 
@@ -111,9 +116,7 @@ void main() {
         darkProblems.add(line);
       }
     }
-    if (darkProblems.isNotEmpty) {
-      throw StateError('DARK_CHECK_FAILED: ${darkProblems.join(" || ")}');
-    }
-    expect(darkProblems, isEmpty);
+    _report(darkProblems);
+    expect(darkProblems, isEmpty, reason: darkProblems.join(' | '));
   });
 }
