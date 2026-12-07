@@ -45,34 +45,32 @@ jobs:
           grep -E "warning •" analyze.log | head -n 10 | while IFS= read -r l; do echo "::warning::ANALYZE $l"; done
           echo "::notice::flutter analyze OK :: errors=0 warnings=${warnings} infos=${infos} exit=${code}"
 
+  prepare:
+    name: Collect test files
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      files: ${{ steps.list.outputs.files }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: list
+        name: list every test file
+        run: |
+          set -e
+          files=$(find test -name '*_test.dart' ! -name 'boot_smoke_test.dart' | sort | jq -R . | jq -s -c .)
+          echo "files=${files}" >> "$GITHUB_OUTPUT"
+          echo "::notice::discovered test files: ${files}"
+
   verify:
     name: ${{ matrix.file }}
+    needs: prepare
     runs-on: ubuntu-latest
     timeout-minutes: 12
     strategy:
       fail-fast: false
       max-parallel: 6
       matrix:
-        file:
-          - test/ed25519_test.dart
-          - test/auth_security_test.dart
-          - test/ledger_integrity_test.dart
-          - test/session_gate_test.dart
-          - test/design_system_test.dart
-          - test/ui_navigation_test.dart
-          - test/ui_screens_smoke_test.dart
-          - test/ui_dark_theme_test.dart
-          - test/auth_test.dart
-          - test/hesabati_test.dart
-          - test/savings_test.dart
-          - test/ledger_redesign_test.dart
-          - test/shop_screen_test.dart
-          - test/backup_safety_test.dart
-          - test/auth_and_shop_cash_test.dart
-          - test/reports_and_numerals_test.dart
-          - test/update_service_test.dart
-          - test/backup_save_and_restore_test.dart
-          - test/upgrade_preserves_data_test.dart
+        file: ${{ fromJson(needs.prepare.outputs.files) }}
     steps:
       - uses: actions/checkout@v4
 
