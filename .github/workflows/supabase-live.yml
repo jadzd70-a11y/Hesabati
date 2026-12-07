@@ -103,6 +103,12 @@ jobs:
           python3 tool/live_report.py live.json > live_report.txt || true
           cat live_report.txt
           { echo '### Live Supabase — نتيجة كل اختبار'; echo '```'; cat live_report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          # إعلان مستقل لكل اختبار حتى تُقرأ النتيجة واحدة واحدة من الـAPI.
+          while IFS=$'\t' read -r label name; do
+            case "$label" in
+              PASS|FAIL|BLOCKED) echo "::notice title=${label}::${name}" ;;
+            esac
+          done < live_report.txt
           if grep -q '^FAIL' live_report.txt; then
             SUMMARY="$(grep -aE '^(FAIL|BLOCKED)' live_report.txt | tr '\n' ' ' | cut -c1-2500)"
             echo "::error title=Live Supabase tests failed::${SUMMARY:-unknown}"
