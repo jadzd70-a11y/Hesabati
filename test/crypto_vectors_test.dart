@@ -38,11 +38,11 @@ void main() {
       );
     });
 
-    test('تشفير نص RFC §2.4.2', () {
+    test('تشفير نص RFC §2.4.2 (nonce مختلف عن §2.3.2)', () {
       final key = hex(
         '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f',
       );
-      final nonce = hex('000000090000004a00000000');
+      final nonce = hex('000000000000004a00000000');
       const plaintext =
           "Ladies and Gentlemen of the class of '99: If I could offer you "
           'only one tip for the future, sunscreen would be it.';
