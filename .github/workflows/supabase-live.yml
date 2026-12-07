@@ -84,6 +84,15 @@ jobs:
       - name: Get dependencies
         run: flutter pub get --enforce-lockfile
 
+      - name: Probe auth settings (state only, never values)
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          OUT="$(dart run tool/probe_auth.dart 2>&1 | grep -a PROBE | head -n 1)"
+          echo "${OUT}"
+          echo "::notice title=Supabase auth state::${OUT}"
+
       - name: Run live tests against the real project
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
@@ -95,7 +104,7 @@ jobs:
             exit 0
           fi
           # لا نطبع أسراراً: الرسائل فقط. الأسرار محجوبة تلقائياً في السجل أيضاً.
-          SUMMARY="$(grep -avE 'SUPABASE_(URL|ANON_KEY)' live.log | tail -n 30 | tr '\n' ' ' | cut -c1-3000)"
+          SUMMARY="$(grep -avE 'SUPABASE_(URL|ANON_KEY)' live.log | tail -n 80 | tr '\n' ' ' | cut -c1-3000)"
           echo "::error title=Live Supabase tests failed::${SUMMARY:-no summary captured}"
           # نطبع أيضاً آخر الأسطر في السجل لمن يستطيع قراءته
           exit 1
