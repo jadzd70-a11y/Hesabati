@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - 'arena/38ef2884-hesabati'
+      - 'arena/a2fb9b3b-hesabati'
     paths:
       - 'lib/**'
       - 'test/**'
