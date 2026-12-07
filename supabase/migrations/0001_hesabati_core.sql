@@ -70,3 +70,13 @@ end $$;
 drop trigger if exists ops_user_guard on public.ops;
 create trigger ops_user_guard before insert or update on public.ops
   for each row execute function public.ops_lock_user();
+
+-- 6) الصلاحيات: RLS يحرس الصفوف، وGRANT يسمح بالوصول إلى الجدول أصلاً.
+-- (بدونها يرد الخادم 42501 permission denied قبل أن يصل RLS إلى العمل.)
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on public.keyrings to authenticated;
+grant select, insert, update, delete on public.devices  to authenticated;
+grant select, insert, update, delete on public.ops      to authenticated;
+revoke all on public.keyrings from anon;
+revoke all on public.devices  from anon;
+revoke all on public.ops      from anon;
