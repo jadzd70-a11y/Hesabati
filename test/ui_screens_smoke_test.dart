@@ -60,7 +60,10 @@ void main() {
         final failure = tester.takeException();
         if (failure != null) problems.add('${entry.key} @ $width: ${failure.toString().split("\n").first}');
       }
-      expect(problems, isEmpty, reason: problems.join('\n'));
+      if (problems.isNotEmpty) {
+        throw StateError('OVERFLOW_CHECKS_FAILED: ${problems.join(" || ")}');
+      }
+      expect(problems, isEmpty);
     });
   }
 
@@ -98,6 +101,9 @@ void main() {
       final failure = tester.takeException();
       if (failure != null) darkProblems.add('dark ${entry.key}: ${failure.toString().split("\n").first}');
     }
-    expect(darkProblems, isEmpty, reason: darkProblems.join('\n'));
+    if (darkProblems.isNotEmpty) {
+      throw StateError('DARK_CHECK_FAILED: ${darkProblems.join(" || ")}');
+    }
+    expect(darkProblems, isEmpty);
   });
 }
