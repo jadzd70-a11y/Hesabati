@@ -84,6 +84,8 @@ void main() {
           return const SizedBox.shrink();
         }),
       ));
+      // MaterialApp ينتقل بين الثيمين عبر AnimatedTheme — ننتظر انتهاء الانتقال
+      await tester.pump(const Duration(milliseconds: 400));
 
       expect(lightValue, isFalse);
       expect(darkValue, isTrue);
@@ -109,6 +111,7 @@ void main() {
           return const SizedBox.shrink();
         }),
       ));
+      await tester.pump(const Duration(milliseconds: 400));
 
       expect(light[0], kIvory);
       expect(light[1], kWhite);

@@ -40,6 +40,7 @@ void main() {
         'التقارير': (_) => ReportsScreen(service: service, onDashboard: () {}),
       };
 
+      final problems = <String>[];
       for (final entry in screens.entries) {
         await tester.pumpWidget(MaterialApp(
           theme: buildHesabatiTheme(),
@@ -56,9 +57,10 @@ void main() {
         });
         await tester.pump(const Duration(milliseconds: 320));
 
-        expect(tester.takeException(), isNull,
-            reason: '${entry.key} انهار عند العرض $width');
+        final failure = tester.takeException();
+        if (failure != null) problems.add('${entry.key} @ $width ⇒ $failure');
       }
+      expect(problems, isEmpty, reason: problems.join('\n'));
     });
   }
 
@@ -80,6 +82,7 @@ void main() {
       'التقارير': ReportsScreen(service: service, onDashboard: () {}),
     };
 
+    final darkProblems = <String>[];
     for (final entry in screens.entries) {
       await tester.pumpWidget(MaterialApp(
         theme: buildHesabatiTheme(),
@@ -92,7 +95,9 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 60));
       });
       await tester.pump(const Duration(milliseconds: 320));
-      expect(tester.takeException(), isNull, reason: 'داكن: ${entry.key}');
+      final failure = tester.takeException();
+      if (failure != null) darkProblems.add('داكن: ${entry.key} ⇒ $failure');
     }
+    expect(darkProblems, isEmpty, reason: darkProblems.join('\n'));
   });
 }
