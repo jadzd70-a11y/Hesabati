@@ -1,0 +1,424 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../../crypto/keyring.dart';
+import '../../data/app_database.dart';
+import '../../sync/account_service.dart';
+import '../../sync/http_transport.dart';
+import '../../sync/sync_coordinator.dart';
+
+/// شاشة الحساب السحابي: تسجيل، دخول، استرجاع، أجهزة، تدوير مفاتيح، مزامنة.
+///
+/// شاشة **إضافية** لا تغيّر أي شاشة مالية. إن لم يُضبط المشروع (URL + anon key)
+/// تعرض الحالة بوضوح وتترك كل الوظائف المحلية تعمل كما هي.
+class CloudAccountScreen extends StatefulWidget {
+  const CloudAccountScreen({
+    super.key,
+    required this.service,
+    this.config = SupabaseConfig.fromEnvironment,
+  });
+
+  final DatabaseService service;
+  final SupabaseConfig config;
+
+  @override
+  State<CloudAccountScreen> createState() => _CloudAccountScreenState();
+}
+
+class _CloudAccountScreenState extends State<CloudAccountScreen> {
+  final TextEditingController _email = TextEditingController();
+  final TextEditingController _password = TextEditingController();
+  final TextEditingController _recovery = TextEditingController();
+
+  late final SupabaseRestClient _rest;
+  AccountService? _account;
+  AccountSession? _session;
+  SyncCoordinator? _coordinator;
+
+  String? _busyLabel;
+  String? _error;
+  String? _info;
+  String? _freshRecoveryKey;
+  List<Map<String, Object?>> _devices = const <Map<String, Object?>>[];
+
+  String get _deviceName {
+    final host = Platform.operatingSystem;
+    return host == 'android' ? 'هاتف أندرويد' : 'جهاز';
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _rest = SupabaseRestClient(config: widget.config);
+    if (widget.config.isConfigured) {
+      _account = AccountService(rest: _rest, db: widget.service);
+    }
+  }
+
+  @override
+  void dispose() {
+    _coordinator?.dispose();
+    _email.dispose();
+    _password.dispose();
+    _recovery.dispose();
+    super.dispose();
+  }
+
+  Future<void> _guard(String label, Future<void> Function() action) async {
+    if (_busyLabel != null) return;
+    setState(() {
+      _busyLabel = label;
+      _error = null;
+      _info = null;
+    });
+    try {
+      await action();
+    } on HttpTransportException catch (e) {
+      setState(() => _error = e.isOffline
+          ? 'لا يوجد اتصال بالإنترنت. كل بياناتك محفوظة على الجهاز، وسيعاد المحاولة.'
+          : e.message);
+    } on AccountException catch (e) {
+      setState(() => _error = e.message);
+    } catch (e) {
+      setState(() => _error = '$e');
+    } finally {
+      if (mounted) setState(() => _busyLabel = null);
+    }
+  }
+
+  Future<void> _register() => _guard('إنشاء الحساب', () async {
+        final result = await _account!.register(
+          email: _email.text.trim(),
+          password: _password.text,
+          deviceName: _deviceName,
+        );
+        setState(() {
+          _session = result.session;
+          _freshRecoveryKey = result.recoveryKey;
+        });
+        _startSync(result.session);
+      });
+
+  Future<void> _login() => _guard('تسجيل الدخول', () async {
+        final session = await _account!.login(
+          email: _email.text.trim(),
+          password: _password.text,
+          deviceName: _deviceName,
+        );
+        setState(() => _session = session);
+        _startSync(session);
+      });
+
+  Future<void> _recover() => _guard('الاسترجاع', () async {
+        final session = await _account!.recoverWithKey(
+          email: _email.text.trim(),
+          newPassword: _password.text,
+          recoveryKeyText: _recovery.text,
+          deviceName: _deviceName,
+        );
+        setState(() {
+          _session = session;
+          _info = 'تم استرجاع المفتاح. كلمة المرور الجديدة تعمل الآن.';
+        });
+        _startSync(session);
+      });
+
+  void _startSync(AccountSession session) {
+    _coordinator?.dispose();
+    final coordinator = SyncCoordinator(
+      service: widget.service,
+      account: session,
+      rest: _rest,
+    );
+    setState(() => _coordinator = coordinator);
+    coordinator.start();
+  }
+
+  Future<void> _loadDevices() => _guard('تحديث الأجهزة', () async {
+        final session = _session!;
+        final list = await _account!.devices(SupabaseSession(
+          accessToken: session.accessToken,
+          refreshToken: '',
+          userId: session.userId,
+          email: session.email,
+        ));
+        setState(() => _devices = list);
+      });
+
+  Future<void> _revoke(String deviceId) => _guard('إلغاء الجهاز', () async {
+        final session = _session!;
+        final pending = await _account!.revokeDevice(
+          auth: SupabaseSession(
+            accessToken: session.accessToken,
+            refreshToken: '',
+            userId: session.userId,
+            email: session.email,
+          ),
+          deviceId: deviceId,
+        );
+        setState(() {
+          _info = pending > 0
+              ? 'تم إلغاء الجهاز. تنبيه: لديك $pending عملية غير مرفوعة على هذا الجهاز.'
+              : 'تم إلغاء الجهاز.';
+        });
+        await _loadDevices();
+      });
+
+  Future<void> _rotate() => _guard('تدوير المفاتيح', () async {
+        if (_recovery.text.trim().isEmpty) {
+          setState(() => _error = 'أدخل مفتاح الاسترجاع لتدوير المفاتيح بأمان.');
+          return;
+        }
+        final session = await _account!.rotateKeys(
+          session: _session!,
+          password: _password.text,
+          recoveryKeyText: _recovery.text,
+          deviceName: _deviceName,
+        );
+        setState(() {
+          _session = session;
+          _info = 'تم التدوير إلى الإصدار ${session.keyVersion}. البيانات القديمة ما زالت مقروءة.';
+        });
+        _startSync(session);
+      });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final configured = widget.config.isConfigured;
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('الحساب والمزامنة')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: <Widget>[
+          if (!configured) _notConfigured(theme),
+          if (configured && _session == null) ..._authForm(theme),
+          if (configured && _session != null) ..._accountPanel(theme),
+          if (_error != null) _banner(_error!, Colors.red.shade700),
+          if (_info != null) _banner(_info!, Colors.green.shade700),
+          if (_freshRecoveryKey != null) _recoveryKeyCard(theme),
+        ],
+      ),
+    );
+  }
+
+  Widget _notConfigured(ThemeData theme) => Card(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text('المزامنة السحابية غير مهيأة في هذه النسخة',
+                  style: theme.textTheme.titleMedium),
+              const SizedBox(height: 8),
+              const Text(
+                'التطبيق يعمل بالكامل على جهازك: كل الأرصدة والتقارير والنسخ الاحتياطي '
+                'تعمل الآن. لتفعيل الحساب والمزامنة، تُبنى النسخة بعنوان المشروع '
+                'ومفتاحه العام (SUPABASE_URL و SUPABASE_ANON_KEY) عبر إعدادات البناء الآمنة.',
+              ),
+            ],
+          ),
+        ),
+      );
+
+  List<Widget> _authForm(ThemeData theme) => <Widget>[
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Text('الحساب', style: theme.textTheme.titleMedium),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _email,
+                  keyboardType: TextInputType.emailAddress,
+                  textDirection: TextDirection.ltr,
+                  decoration: const InputDecoration(labelText: 'البريد الإلكتروني'),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _password,
+                  obscureText: true,
+                  textDirection: TextDirection.ltr,
+                  decoration: const InputDecoration(labelText: 'كلمة المرور'),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _recovery,
+                  textDirection: TextDirection.ltr,
+                  decoration: const InputDecoration(
+                    labelText: 'مفتاح الاسترجاع (للترميم فقط)',
+                    hintText: 'XXXX-XXXX-XXXX-…',
+                  ),
+                ),
+                const SizedBox(height: 14),
+                FilledButton(
+                  onPressed: _busyLabel == null ? _register : null,
+                  child: Text(_busyLabel == 'إنشاء الحساب' ? '…' : 'إنشاء حساب جديد'),
+                ),
+                const SizedBox(height: 8),
+                OutlinedButton(
+                  onPressed: _busyLabel == null ? _login : null,
+                  child: const Text('تسجيل الدخول'),
+                ),
+                const SizedBox(height: 8),
+                TextButton(
+                  onPressed: _busyLabel == null ? _recover : null,
+                  child: const Text('استرجاع بمفتاح الاسترجاع'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ];
+
+  List<Widget> _accountPanel(ThemeData theme) {
+    final session = _session!;
+    final coordinator = _coordinator;
+    return <Widget>[
+      Card(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(session.email, style: theme.textTheme.titleMedium),
+              const SizedBox(height: 4),
+              Text('الجهاز: ${session.deviceId}',
+                  style: theme.textTheme.bodySmall, textDirection: TextDirection.ltr),
+              Text('إصدار المفتاح: ${session.keyVersion}'),
+              const SizedBox(height: 12),
+              if (coordinator != null)
+                ValueListenableBuilder<SyncStatus>(
+                  valueListenable: coordinator.status,
+                  builder: (context, status, _) => Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Row(
+                        children: <Widget>[
+                          Icon(
+                            status.phase == SyncPhase.done
+                                ? Icons.cloud_done_rounded
+                                : status.phase == SyncPhase.offline
+                                    ? Icons.cloud_off_rounded
+                                    : status.phase == SyncPhase.syncing
+                                        ? Icons.sync_rounded
+                                        : Icons.cloud_queue_rounded,
+                            size: 18,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(child: Text(status.label)),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      OutlinedButton(
+                        onPressed: status.isBusy ? null : () => coordinator.syncNow(),
+                        child: const Text('مزامنة الآن'),
+                      ),
+                    ],
+                  ),
+                ),
+              const SizedBox(height: 8),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: _busyLabel == null ? _loadDevices : null,
+                      child: const Text('أجهزتي'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: _busyLabel == null ? _rotate : null,
+                      child: const Text('تدوير المفاتيح'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+      if (_devices.isNotEmpty)
+        Card(
+          child: Column(
+            children: _devices.map((d) {
+              final id = '${d['device_id']}';
+              final revoked = d['revoked'] == true;
+              final current = id == session.deviceId;
+              return ListTile(
+                leading: Icon(revoked ? Icons.block : Icons.smartphone),
+                title: Text('${d['device_name'] ?? id}'),
+                subtitle: Text(current ? 'هذا الجهاز' : id,
+                    textDirection: TextDirection.ltr),
+                trailing: revoked
+                    ? const Text('ملغى')
+                    : current
+                        ? null
+                        : TextButton(
+                            onPressed: () => _revoke(id),
+                            child: const Text('إلغاء'),
+                          ),
+              );
+            }).toList(),
+          ),
+        ),
+    ];
+  }
+
+  Widget _banner(String text, Color color) => Padding(
+        padding: const EdgeInsets.only(top: 12),
+        child: Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: color.withValues(alpha: 0.4)),
+          ),
+          child: Text(text, style: TextStyle(color: color)),
+        ),
+      );
+
+  Widget _recoveryKeyCard(ThemeData theme) => Card(
+        color: theme.colorScheme.secondaryContainer,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              const Text('مفتاح الاسترجاع — احفظه الآن',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+              const SizedBox(height: 8),
+              SelectableText(
+                _freshRecoveryKey!,
+                textDirection: TextDirection.ltr,
+                style: const TextStyle(fontFamily: 'monospace', fontSize: 15),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'هذا المفتاح وحده يستطيع استرجاع بياناتك إن فقدت كلمة المرور أو الهاتف. '
+                'لا يُرسل إلى الخادم ولا يمكن لأي طرف استخراجه. اكتبه على ورق واحفظه بعيداً.',
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  await Clipboard.setData(ClipboardData(text: _freshRecoveryKey!));
+                  if (mounted) setState(() => _info = 'نُسخ المفتاح. الصقه في مكان آمن واحذفه من الحافظة.');
+                },
+                icon: const Icon(Icons.copy_rounded, size: 18),
+                label: const Text('نسخ'),
+              ),
+              Text(
+                'إصدار التشفير: ${Keyring.defaultIterations ~/ 1000}k',
+                style: theme.textTheme.bodySmall,
+              ),
+            ],
+          ),
+        ),
+      );
+}
