@@ -1,0 +1,97 @@
+name: Supabase Live Verification (real project)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'arena/a2fb9b3b-hesabati'
+    paths:
+      - 'test/live/**'
+      - 'lib/sync/**'
+      - 'lib/crypto/**'
+      - '.github/workflows/supabase-live.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: supabase-live
+  cancel-in-progress: true
+
+jobs:
+  live:
+    name: Real connection, RLS and E2EE against Supabase
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate secrets (values never printed)
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import base64, json, os, re, sys
+
+          url = (os.environ.get('SUPABASE_URL') or '').strip()
+          key = (os.environ.get('SUPABASE_ANON_KEY') or '').strip()
+
+          if not url or not key:
+              print('::error::SUPABASE_URL or SUPABASE_ANON_KEY is missing from repository secrets')
+              sys.exit(1)
+
+          # نطبع حقائق فقط، ولا نطبع أي قيمة.
+          host = re.sub(r'^https?://', '', url).split('/')[0]
+          ok_url = url.startswith('https://') and host.endswith('.supabase.co')
+          print(f'URL: present, https+supabase.co host: {ok_url}')
+
+          if key.startswith('sb_publishable_'):
+              print('key type: publishable (new format) - OK for client use')
+          elif key.startswith('sb_secret_'):
+              print('::error::A SECRET key was provided. Use the publishable/anon key only.')
+              sys.exit(1)
+          elif key.startswith('eyJ'):
+              parts = key.split('.')
+              role = 'unknown'
+              if len(parts) >= 2:
+                  pad = parts[1] + '=' * (-len(parts[1]) % 4)
+                  try:
+                      role = json.loads(base64.urlsafe_b64decode(pad)).get('role', 'unknown')
+                  except Exception:
+                      role = 'unparsable'
+              print(f'key type: legacy JWT, role={role}')
+              if role not in ('anon',):
+                  print('::error::Legacy JWT must have role=anon. Refusing to run with any other role.')
+                  sys.exit(1)
+          else:
+              print('::error::Unrecognised key format')
+              sys.exit(1)
+
+          if not ok_url:
+              print('::error::SUPABASE_URL must look like https://<ref>.supabase.co')
+              sys.exit(1)
+          PY
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          channel: stable
+          cache: true
+
+      - name: Get dependencies
+        run: flutter pub get --enforce-lockfile
+
+      - name: Run live tests against the real project
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          set -o pipefail
+          flutter test test/live/supabase_live_test.dart --reporter expanded 2>&1 | tee live.log
+          if grep -q "0 tests passed" live.log; then
+            echo "::error title=no live tests ran::The live suite was skipped - check the secrets are wired."
+            exit 1
+          fi
