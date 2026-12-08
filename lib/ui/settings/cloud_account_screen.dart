@@ -96,10 +96,7 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
           setState(() => _error = 'هذا البريد مرتبط بحساب آخر — لم يُغيَّر شيء.');
           return;
         }
-        setState(() {
-          _session = linked;
-          _info = 'تم ربط Gmail بنفس الحساب.';
-        });
+        setState(() => _info = 'تم ربط Gmail بنفس الحساب (${linked.userId.substring(0, 8)}…).');
       });
 
   Future<void> _guard(String label, Future<void> Function() action) async {
