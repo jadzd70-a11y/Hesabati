@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../../crypto/keyring.dart';
 import '../../data/app_database.dart';
 import '../../sync/account_service.dart';
+import '../../sync/google_auth.dart';
 import '../../sync/http_transport.dart';
 import '../../sync/sync_coordinator.dart';
 
@@ -65,6 +66,41 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
     _recovery.dispose();
     super.dispose();
   }
+
+
+  /// ربط Gmail: **لا يُنشئ حساباً**. يتحقق أن المعرّف العائد هو نفسه وإلا يرفض.
+  Future<void> _linkGoogle() => _guard('ربط Gmail', () async {
+        if (!GoogleAuth.configured) {
+          setState(() => _error = 'هذا البناء لا يحتوي معرّف Google (GOOGLE_WEB_CLIENT_ID).');
+          return;
+        }
+        final current = _session;
+        if (current == null) {
+          setState(() => _error = 'سجّل الدخول أولاً ثم اربط Gmail.');
+          return;
+        }
+        final before = current.userId;
+        final token = await GoogleAuth.idToken();
+        final SupabaseSession linked;
+        try {
+          linked = await _rest.signInWithIdToken(
+            provider: 'google',
+            idToken: token,
+            shouldCreateUser: false,
+          );
+        } on HttpTransportException catch (e) {
+          setState(() => _error = 'تعذّر الربط (${e.statusCode}). لم يُنشأ أي حساب.');
+          return;
+        }
+        if (linked.userId != before) {
+          setState(() => _error = 'هذا البريد مرتبط بحساب آخر — لم يُغيَّر شيء.');
+          return;
+        }
+        setState(() {
+          _session = linked;
+          _info = 'تم ربط Gmail بنفس الحساب.';
+        });
+      });
 
   Future<void> _guard(String label, Future<void> Function() action) async {
     if (_busyLabel != null) return;
@@ -225,6 +261,15 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
       );
 
   List<Widget> _authForm(ThemeData theme) => <Widget>[
+        Card(
+          elevation: 0,
+          child: ListTile(
+            leading: const Icon(Icons.account_circle_outlined),
+            title: const Text('اربط Gmail بالحساب الحالي'),
+            subtitle: const Text('للمصادقة فقط — البيانات تبقى مشفّرة'),
+            onTap: _busyLabel == null ? _linkGoogle : null,
+          ),
+        ),
         Card(
           child: Padding(
             padding: const EdgeInsets.all(16),
