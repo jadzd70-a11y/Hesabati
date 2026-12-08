@@ -13,6 +13,8 @@ import '../crypto/keyring.dart';
 import '../crypto/kdf.dart';
 import '../data/app_database.dart';
 import 'http_transport.dart';
+import 'identity.dart';
+import 'keystore.dart';
 import 'op_log.dart';
 import 'op_recorder.dart';
 
@@ -85,6 +87,31 @@ class AccountService {
   static const String kKeyVersion = 'account_key_version';
   static const String kArchivedKeys = 'account_archived_keys';
   static const String kAccessToken = 'account_access_token';
+  static const String kPhone = 'account_phone';
+  static const String kWrapperVersion = 'account_wrapper_version';
+
+  /// كلمة السرّ الفعلية لغلاف المفتاح الرئيسي.
+  ///
+  /// مع Keystore: `PIN|pepper` — سرقة الملف وحده لا تكفي.
+  /// بدونه: الـPIN كما هو (توافق تام مع الحسابات القديمة).
+  Future<String> unlockPassword(String pin) async {
+    final pepper = await DeviceKeystore.pepper();
+    if (pepper == null) return pin;
+    return '$pin|${base64Url.encode(pepper).replaceAll('=', '')}';
+  }
+
+  static const String _sealedPrefix = 'ks1:';
+
+  Future<String> _sealToken(String token) async {
+    final sealed = await DeviceKeystore.seal(token);
+    return sealed == null ? token : '$_sealedPrefix$sealed';
+  }
+
+  Future<String> _openToken(String stored) async {
+    if (!stored.startsWith(_sealedPrefix)) return stored;
+    final opened = await DeviceKeystore.open(stored.substring(_sealedPrefix.length));
+    return opened ?? '';
+  }
 
   // ---------- التسجيل ----------
 
@@ -197,7 +224,7 @@ class AccountService {
     final deviceId = await DeviceIdentity.ensure(database);
     final secret = base64Decode(secretB64);
 
-    final token = await log.getState(database, kAccessToken) ?? '';
+    final token = await _openToken(await log.getState(database, kAccessToken) ?? '');
     if (token.isEmpty) return null; // لا توكن محفوظ ⇒ تسجيل دخول مطلوب
     final auth = SupabaseSession(
       accessToken: token,
@@ -227,7 +254,129 @@ class AccountService {
     );
   }
 
+
+  // ---------- رقم الهاتف: تسجيل واسترجاع على جهاز جديد ----------
+
+  /// تسجيل حساب جديد بـ«رقم + PIN» فقط. البريد الظاهر للمستخدم غير مطلوب.
+  ///
+  /// - معرّف الدخول = بريد تقني مشتق من بصمة الرقم (لا يُرسل الرقم نفسه).
+  /// - اعتماد الخادم = PBKDF2(مفتاح الاسترجاع) في نطاق مستقل عن تغليف المفتاح.
+  /// - غلاف المفتاح الرئيسي = PBKDF2(PIN [× سرّ Keystore]).
+  Future<({AccountSession session, String recoveryKey})> registerWithPhone({
+    required String phone,
+    required String pin,
+    required String deviceName,
+    int iterations = Keyring.defaultIterations,
+    int loginIterations = CloudIdentity.loginIterations,
+  }) async {
+    if (CloudIdentity.phoneDigits(phone).isEmpty) {
+      throw const AccountException('رقم الهاتف غير صالح');
+    }
+    final recovery = Keyring.generateRecoveryKey();
+    final email = CloudIdentity.loginEmail(phone);
+    final loginPassword = CloudIdentity.loginPasswordFromSecret(
+      recovery.$2,
+      iterations: loginIterations,
+    );
+
+    final auth = await rest.signUp(email: email, password: loginPassword);
+
+    final unlock = await unlockPassword(pin);
+    final created = Keyring.createAccountKeys(
+      password: unlock,
+      recoveryKeyText: recovery.$1,
+      userId: auth.userId,
+      iterations: iterations,
+    );
+    await rest.upsertKeyring(session: auth, keyring: created.keys.toJson());
+
+    final database = await db.database;
+    await log.putState(database, kPhone, CloudIdentity.phoneDigits(phone));
+
+    final session = await _bindDevice(
+      auth: auth,
+      masterKey: created.masterKey,
+      deviceName: deviceName,
+      keyVersion: created.keys.keyVersion,
+      archived: await _loadArchived(),
+    );
+    return (session: session, recoveryKey: recovery.$1);
+  }
+
+  /// استرجاع حساب موجود على هاتف جديد: رقم + مفتاح الاسترجاع + PIN جديد.
+  ///
+  /// لا يوجد أي استعلام «هل الرقم مسجّل؟»: المحاولة الوحيدة هي تسجيل دخول
+  /// يُرجع رسالة موحّدة عند الفشل، فلا يتسرّب وجود الحساب.
+  Future<AccountSession> recoverWithPhone({
+    required String phone,
+    required String pin,
+    required String recoveryKeyText,
+    required String deviceName,
+    int loginIterations = CloudIdentity.loginIterations,
+  }) async {
+    if (!Keyring.isValidRecoveryKey(recoveryKeyText)) {
+      throw const AccountException('مفتاح الاسترجاع غير صالح — تحقّق من الحروف');
+    }
+    if (CloudIdentity.phoneDigits(phone).isEmpty) {
+      throw const AccountException('رقم الهاتف غير صالح');
+    }
+
+    final email = CloudIdentity.loginEmail(phone);
+    final loginPassword = CloudIdentity.loginPasswordFromRecovery(
+      recoveryKeyText,
+      iterations: loginIterations,
+    );
+
+    final SupabaseSession auth;
+    try {
+      auth = await rest.signIn(email: email, password: loginPassword);
+    } on HttpTransportException catch (e) {
+      if (e.statusCode == 400 || e.statusCode == 401 || e.statusCode == 422) {
+        throw const AccountException(
+          'الرقم أو مفتاح الاسترجاع غير صحيح. لم يتغيّر شيء في حسابك.',
+        );
+      }
+      rethrow;
+    }
+
+    final keys = await _fetchKeys(auth);
+    final Uint8List masterKey;
+    try {
+      masterKey = Keyring.openWithRecovery(
+        keys: keys,
+        recoveryKeyText: recoveryKeyText,
+        userId: auth.userId,
+      );
+    } on AeadFailure {
+      throw const AccountException(
+        'مفتاح الاسترجاع لا يطابق هذا الحساب. البيانات لم تُمسّ.',
+      );
+    }
+
+    final unlock = await unlockPassword(pin);
+    final rewrapped = Keyring.rewrapPassword(
+      keys: keys,
+      masterKey: masterKey,
+      password: unlock,
+      userId: auth.userId,
+      iterations: keys.iterations,
+    );
+    await rest.upsertKeyring(session: auth, keyring: rewrapped.toJson());
+
+    final database = await db.database;
+    await log.putState(database, kPhone, CloudIdentity.phoneDigits(phone));
+
+    return _bindDevice(
+      auth: auth,
+      masterKey: masterKey,
+      deviceName: deviceName,
+      keyVersion: rewrapped.keyVersion,
+      archived: await _loadArchived(),
+    );
+  }
+
   // ---------- الأجهزة ----------
+
 
   Future<List<Map<String, Object?>>> devices(SupabaseSession auth) =>
       rest.listDevices(auth);
@@ -344,7 +493,7 @@ class AccountService {
     await log.putState(database, kUserId, auth.userId);
     await log.putState(database, kEmail, auth.email);
     await log.putState(database, kKeyVersion, '$keyVersion');
-    await log.putState(database, kAccessToken, auth.accessToken);
+    await log.putState(database, kAccessToken, await _sealToken(auth.accessToken));
 
     return AccountSession(
       userId: auth.userId,

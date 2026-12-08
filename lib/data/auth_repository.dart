@@ -123,6 +123,76 @@ class AuthRepository {
       key TEXT PRIMARY KEY,
       value TEXT
     )''');
+
+    // ربط الحساب المحلي بالحساب السحابي — أعمدة إضافية فقط (ترقية آمنة).
+    for (final ddl in <String>[
+      'ALTER TABLE accounts ADD COLUMN cloud_user_id TEXT',
+      'ALTER TABLE accounts ADD COLUMN cloud_login_email TEXT',
+      'ALTER TABLE accounts ADD COLUMN wrapper_version INTEGER NOT NULL DEFAULT 1',
+    ]) {
+      try {
+        await db.execute(ddl);
+      } on DatabaseException {
+        // العمود موجود من ترقية سابقة.
+      }
+    }
+  }
+
+
+  // ---------- ربط الحساب المحلي بالسحابي ----------
+
+  /// يحفظ معرّف الحساب السحابي المرتبط بهذا الحساب المحلي.
+  /// لا يُخزَّن أي مفتاح أو كلمة مرور هنا.
+  Future<void> bindCloudLink({
+    required int accountId,
+    required String cloudUserId,
+    required String cloudLoginEmail,
+    int wrapperVersion = 1,
+  }) async {
+    final db = await _database;
+    await db.update(
+      'accounts',
+      <String, Object?>{
+        'cloud_user_id': cloudUserId,
+        'cloud_login_email': cloudLoginEmail,
+        'wrapper_version': wrapperVersion,
+      },
+      where: 'id = ?',
+      whereArgs: <Object?>[accountId],
+    );
+  }
+
+  /// قراءة الربط السحابي لحساب محلي (أو `null` إن لم يُربط بعد).
+  Future<Map<String, Object?>?> cloudLink(int accountId) async {
+    final db = await _database;
+    final rows = await db.query(
+      'accounts',
+      columns: <String>['cloud_user_id', 'cloud_login_email', 'wrapper_version'],
+      where: 'id = ?',
+      whereArgs: <Object?>[accountId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return rows.first;
+  }
+
+  /// البحث عن حساب محلي برقم الهاتف (بلا أي اتصال بالشبكة).
+  Future<HesabatiAccount?> findByPhone(String phone) async {
+    final db = await _database;
+    final digits = normalizePhone(phone);
+    final rows = await db.query(
+      'accounts',
+      where: 'phone = ?',
+      whereArgs: <Object?>[digits],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    final row = rows.first;
+    return HesabatiAccount(
+      id: (row['id'] as num).toInt(),
+      name: row['name'] as String,
+      phone: row['phone'] as String,
+    );
   }
 
   // ---------- كلمة المرور: PBKDF2-HMAC-SHA256 ----------

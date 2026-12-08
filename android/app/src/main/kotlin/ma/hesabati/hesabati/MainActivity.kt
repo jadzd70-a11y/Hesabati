@@ -22,12 +22,23 @@ import java.security.MessageDigest
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.util.Locale
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import java.security.KeyStore
+import java.security.SecureRandom
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 
 class MainActivity : FlutterActivity() {
     companion object {
         private const val CHANNEL = "hesabati/updater"
         private const val BACKUP_SAF_CHANNEL = "hesabati/backup_saf"
         private const val REQ_CREATE_BACKUP_DOCUMENT = 49021
+        private const val KEYSTORE_CHANNEL = "hesabati/keystore"
+        private const val KEYSTORE_ALIAS = "hesabati.device.v1"
     }
 
     private var pendingSaveResult: MethodChannel.Result? = null
@@ -109,6 +120,36 @@ class MainActivity : FlutterActivity() {
                     }
                 } catch (e: Exception) {
                     result.error("BACKUP_SAF_ERROR", e.message ?: e.javaClass.simpleName, null)
+                }
+            }
+
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, KEYSTORE_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                try {
+                    when (call.method) {
+                        "isAvailable" -> result.success(true)
+                        "pepper" -> result.success(Base64.encodeToString(devicePepper(), Base64.NO_WRAP))
+                        "seal" -> {
+                            val plain = call.argument<String>("plain")
+                            if (plain == null) {
+                                result.error("INVALID_ARG", "plain is required", null)
+                            } else {
+                                result.success(sealWithKeystore(plain))
+                            }
+                        }
+                        "open" -> {
+                            val sealed = call.argument<String>("sealed")
+                            if (sealed == null) {
+                                result.error("INVALID_ARG", "sealed is required", null)
+                            } else {
+                                result.success(openWithKeystore(sealed))
+                            }
+                        }
+                        else -> result.notImplemented()
+                    }
+                } catch (e: Exception) {
+                    result.error("KEYSTORE_ERROR", e.message ?: e.javaClass.simpleName, null)
                 }
             }
     }
@@ -270,6 +311,59 @@ class MainActivity : FlutterActivity() {
         } catch (_: Exception) {
             null
         }
+    }
+
+    // ---------- Android Keystore (بلا حزم خارجية) ----------
+
+    private fun keystoreKey(): SecretKey {
+        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val existing = keyStore.getEntry(KEYSTORE_ALIAS, null) as? KeyStore.SecretKeyEntry
+        if (existing != null) return existing.secretKey
+
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        val spec = KeyGenParameterSpec.Builder(
+            KEYSTORE_ALIAS,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+        )
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .setUserAuthenticationRequired(false)
+            .build()
+        generator.init(spec)
+        return generator.generateKey()
+    }
+
+    private fun sealWithKeystore(plain: String): String {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, keystoreKey())
+        val iv = cipher.iv
+        val sealed = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
+        return Base64.encodeToString(iv + sealed, Base64.NO_WRAP)
+    }
+
+    private fun openWithKeystore(encoded: String): String {
+        val all = Base64.decode(encoded, Base64.NO_WRAP)
+        if (all.size <= 12) throw IllegalArgumentException("sealed payload too short")
+        val iv = all.copyOfRange(0, 12)
+        val payload = all.copyOfRange(12, all.size)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, keystoreKey(), GCMParameterSpec(128, iv))
+        return String(cipher.doFinal(payload), Charsets.UTF_8)
+    }
+
+    /// سرّ جهازي عشوائي 32 بايت، محفوظ مشفّراً بمفتاح Keystore غير القابل للتصدير.
+    private fun devicePepper(): ByteArray {
+        val prefs = getSharedPreferences("hesabati_keystore", MODE_PRIVATE)
+        val stored = prefs.getString("pepper", null)
+        if (stored != null) {
+            return Base64.decode(openWithKeystore(stored), Base64.NO_WRAP)
+        }
+        val fresh = ByteArray(32)
+        SecureRandom().nextBytes(fresh)
+        val wrapped = sealWithKeystore(Base64.encodeToString(fresh, Base64.NO_WRAP))
+        prefs.edit().putString("pepper", wrapped).apply()
+        return fresh
     }
 
     override fun onDestroy() {
