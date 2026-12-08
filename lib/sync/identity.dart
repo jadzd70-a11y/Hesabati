@@ -118,4 +118,24 @@ class CloudIdentity {
     );
     return base64Url.encode(derived).replaceAll('=', '');
   }
+
+  /// هل انتهت صلاحية توكن JWT؟ (بلا تحقق توقيع — القرار النهائي للخادم)
+  ///
+  /// يُستخدم لتقرير التجديد **قبل** إرسال أي طلب يفشل بـ401.
+  static bool isJwtExpired(String? jwt, {Duration skew = const Duration(seconds: 60)}) {
+    if (jwt == null || jwt.isEmpty) return true;
+    final parts = jwt.split('.');
+    if (parts.length < 2) return true;
+    try {
+      final payload = jsonDecode(
+        utf8.decode(base64Url.decode(base64Url.normalize(parts[1]))),
+      ) as Map<String, Object?>;
+      final exp = (payload['exp'] as num?)?.toInt();
+      if (exp == null) return true;
+      final expiresAt = DateTime.fromMillisecondsSinceEpoch(exp * 1000, isUtc: true);
+      return DateTime.now().toUtc().add(skew).isAfter(expiresAt);
+    } catch (_) {
+      return true;
+    }
+  }
 }

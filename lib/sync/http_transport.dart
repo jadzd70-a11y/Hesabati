@@ -151,6 +151,28 @@ class SupabaseRestClient {
     return _sessionFrom(result, previous.email);
   }
 
+  /// دخول عبر مزوّد خارجي (Google) بـid_token — **بلا إنشاء حساب**.
+  ///
+  /// يستخدمه الربط والدخول معاً: إن كانت الهوية مربوطة سلفاً يعيد نفس `user_id`،
+  /// وإن لم تكن مربوطة يرفض الخادم بدل إنشاء حساب جديد (shouldCreateUser=false).
+  Future<SupabaseSession> signInWithIdToken({
+    required String provider,
+    required String idToken,
+    bool shouldCreateUser = false,
+  }) async {
+    final result = await _send(
+      'POST',
+      _uri('/auth/v1/token', <String, String>{'grant_type': 'id_token'}),
+      headers: _baseHeaders,
+      body: <String, Object?>{
+        'provider': provider,
+        'id_token': idToken,
+        'should_create_user': shouldCreateUser,
+      },
+    );
+    return _sessionFrom(result, '');
+  }
+
   SupabaseSession _sessionFrom(Map<String, Object?> json, String email) {
     final token = json['access_token'] as String?;
     final user = (json['user'] as Map?)?.cast<String, Object?>();
