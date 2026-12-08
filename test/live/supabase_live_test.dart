@@ -13,6 +13,7 @@ import 'dart:math';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hesabati/crypto/keyring.dart';
 import 'package:hesabati/sync/http_transport.dart';
+import 'package:hesabati/sync/identity.dart';
 
 String? _env(String key) {
   final value = Platform.environment[key];
@@ -489,5 +490,88 @@ void main() {
         .map((r) => (Keyring.openOp(masterKey: mk, userId: a.userId, sealedBase64: r['ciphertext'] as String)['payload'] as Map)['amount'])
         .toList();
     expect(amounts, containsAll(<double>[10.0, 11.0, 12.0]));
+  }, skip: missing);
+
+  test('9) هاتف جديد: رقم + مفتاح الاسترجاع (بلا بريد) يستعيد نفس المفتاح', () async {
+    // جهاز أول: رقم هاتف + PIN فقط، ويولّد مفتاح استرجاع.
+    final phone = '+2126${stamp.substring(0, 8)}';
+    final loginEmail = CloudIdentity.loginEmail(phone);
+    final recovery = Keyring.generateRecoveryKey().$1;
+    final serverPassword = CloudIdentity.loginPasswordFromRecovery(recovery, iterations: 20000);
+
+    expect(loginEmail.contains(CloudIdentity.phoneDigits(phone)), isFalse,
+        reason: 'معرّف الدخول لا يحتوي رقم الهاتف');
+
+    SupabaseSession deviceA;
+    try {
+      deviceA = await rest!.signUp(email: loginEmail, password: serverPassword);
+    } on HttpTransportException {
+      deviceA = await rest!.signIn(email: loginEmail, password: serverPassword);
+    }
+
+    final created = Keyring.createAccountKeys(
+      password: '1234',
+      recoveryKeyText: recovery,
+      userId: deviceA.userId,
+      iterations: 100,
+    );
+    await rest.upsertKeyring(session: deviceA, keyring: created.keys.toJson());
+
+    // جهاز ثانٍ: لا يملك أي شيء محلياً. يعيد حساب المعرّف من الرقم وحده.
+    final sameEmail = CloudIdentity.loginEmail(phone);
+    expect(sameEmail, loginEmail, reason: 'المعرّف يجب أن يُشتق بنفس الطريقة على جهاز آخر');
+
+    final passwordOnNewDevice =
+        CloudIdentity.loginPasswordFromRecovery(recovery, iterations: 20000);
+    final deviceB = await rest.signIn(email: sameEmail, password: passwordOnNewDevice);
+    final fetched = await rest.fetchKeyring(deviceB);
+    expect(fetched, isNotNull, reason: 'الهاتف الجديد لم يجد حزمة المفاتيح');
+
+    final recovered = Keyring.openWithRecovery(
+      keys: WrappedKeySet.fromJson(fetched!),
+      recoveryKeyText: recovery,
+      userId: deviceB.userId,
+    );
+    expect(recovered, created.masterKey, reason: 'المفتاح المستعاد ≠ المفتاح الأصلي');
+  }, skip: missing);
+
+  test('9b) مفتاح استرجاع خاطئ لا يفتح الحساب ولا يكشف وجوده', () async {
+    final phone = '+2127${stamp.substring(0, 8)}';
+    final loginEmail = CloudIdentity.loginEmail(phone);
+    final recovery = Keyring.generateRecoveryKey().$1;
+    final serverPassword = CloudIdentity.loginPasswordFromRecovery(recovery, iterations: 20000);
+
+    SupabaseSession owner;
+    try {
+      owner = await rest!.signUp(email: loginEmail, password: serverPassword);
+    } on HttpTransportException {
+      owner = await rest!.signIn(email: loginEmail, password: serverPassword);
+    }
+    final created = Keyring.createAccountKeys(
+      password: '1234',
+      recoveryKeyText: recovery,
+      userId: owner.userId,
+      iterations: 100,
+    );
+    await rest.upsertKeyring(session: owner, keyring: created.keys.toJson());
+
+    // مهاجم يعرف الرقم فقط
+    final wrong = Keyring.generateRecoveryKey().$1;
+    final wrongPassword = CloudIdentity.loginPasswordFromRecovery(wrong, iterations: 20000);
+    await expectLater(
+      rest.signIn(email: loginEmail, password: wrongPassword),
+      throwsA(isA<HttpTransportException>()),
+      reason: 'الرقم وحده يجب ألا يفتح الحساب',
+    );
+
+    // وحتى لو حصل على الجلسة، لا يستطيع فكّ المفتاح بمفتاح خاطئ
+    expect(
+      () => Keyring.openWithRecovery(
+        keys: WrappedKeySet.fromJson((created.keys).toJson()),
+        recoveryKeyText: wrong,
+        userId: owner.userId,
+      ),
+      throwsA(anything),
+    );
   }, skip: missing);
 }
