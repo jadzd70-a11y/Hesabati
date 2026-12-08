@@ -6,7 +6,6 @@ import 'package:flutter/services.dart';
 import '../../crypto/keyring.dart';
 import '../../data/app_database.dart';
 import '../../sync/account_service.dart';
-import '../../sync/google_auth.dart';
 import '../../sync/oauth_channel.dart';
 import '../../sync/oauth_link.dart';
 import '../../sync/http_transport.dart';
