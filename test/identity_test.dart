@@ -23,7 +23,8 @@ void main() {
 
     test('لا يتسرّب الرقم في معرّف الدخول', () {
       const phone = '0612345678';
-      final email = CloudIdentity.loginEmail(phone);
+      final key = Keyring.generateRecoveryKey().$1;
+      final email = CloudIdentity.loginEmail(phone, key);
       expect(email.contains(phone), isFalse);
       expect(email.contains('0612'), isFalse);
       expect(email.endsWith('@${CloudIdentity.loginDomain}'), isTrue);
@@ -33,6 +34,23 @@ void main() {
 
     test('الرقم الفارغ مرفوض', () {
       expect(() => CloudIdentity.phoneHash('abc'), throwsArgumentError);
+    });
+
+    test('معرّف الدخول يتطلب مفتاح الاسترجاع — لا يُحسب من الرقم وحده', () {
+      const phone = '0612345678';
+      final keyA = Keyring.generateRecoveryKey().$1;
+      final keyB = Keyring.generateRecoveryKey().$1;
+
+      final emailA = CloudIdentity.loginEmail(phone, keyA);
+      final emailA2 = CloudIdentity.loginEmail(phone, keyA);
+      final emailB = CloudIdentity.loginEmail(phone, keyB);
+
+      expect(emailA, emailA2, reason: 'نفس الرقم + نفس المفتاح ⇒ نفس المعرّف');
+      expect(emailA, isNot(emailB), reason: 'بلا المفتاح لا يمكن حساب المعرّف');
+      expect(
+        () => CloudIdentity.loginEmail(phone, 'XXXX-XXXX'),
+        throwsArgumentError,
+      );
     });
 
     test('اعتماد الخادم حتمي ومختلف عن مفتاح الاسترجاع', () {

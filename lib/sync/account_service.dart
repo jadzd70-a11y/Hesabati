@@ -89,6 +89,7 @@ class AccountService {
   static const String kAccessToken = 'account_access_token';
   static const String kPhone = 'account_phone';
   static const String kWrapperVersion = 'account_wrapper_version';
+  static const String kRefreshToken = 'account_refresh_token';
 
   /// كلمة السرّ الفعلية لغلاف المفتاح الرئيسي.
   ///
@@ -98,6 +99,46 @@ class AccountService {
     final pepper = await DeviceKeystore.pepper();
     if (pepper == null) return pin;
     return '$pin|${base64Url.encode(pepper).replaceAll('=', '')}';
+  }
+
+  /// تاريخ انتهاء توكن JWT (بلا تحقق توقيع — القرار للخادم).
+  static bool _isExpired(String jwt, {Duration skew = const Duration(seconds: 60)}) {
+    final parts = jwt.split('.');
+    if (parts.length < 2) return true;
+    try {
+      final payload = jsonDecode(
+        utf8.decode(base64Url.decode(base64Url.normalize(parts[1]))),
+      ) as Map<String, Object?>;
+      final exp = (payload['exp'] as num?)?.toInt();
+      if (exp == null) return true;
+      final expiresAt = DateTime.fromMillisecondsSinceEpoch(exp * 1000, isUtc: true);
+      return DateTime.now().toUtc().add(skew).isAfter(expiresAt);
+    } catch (_) {
+      return true;
+    }
+  }
+
+  /// يفتح المفتاح الرئيسي بالـPIN، ويدعم الأغلفة القديمة (v1 بلا pepper).
+  ///
+  /// الترتيب: `PIN|pepper` (v2) ثم `PIN` (v1). لا يتغيّر المفتاح الرئيسي،
+  /// ولا تُفقد أي بيانات — الغلاف فقط يُرقّى عند أول فتح ناجح.
+  Future<Uint8List> openMasterKeyWithPin({
+    required WrappedKeySet keys,
+    required String pin,
+    required String userId,
+  }) async {
+    for (final candidate in <String>[await unlockPassword(pin), pin]) {
+      try {
+        return Keyring.openWithPassword(
+          keys: keys,
+          password: candidate,
+          userId: userId,
+        );
+      } on AeadFailure {
+        continue;
+      }
+    }
+    throw const AccountException('الرمز غير صحيح');
   }
 
   static const String _sealedPrefix = 'ks1:';
@@ -224,14 +265,30 @@ class AccountService {
     final deviceId = await DeviceIdentity.ensure(database);
     final secret = base64Decode(secretB64);
 
-    final token = await _openToken(await log.getState(database, kAccessToken) ?? '');
-    if (token.isEmpty) return null; // لا توكن محفوظ ⇒ تسجيل دخول مطلوب
-    final auth = SupabaseSession(
+    var token = await _openToken(await log.getState(database, kAccessToken) ?? '');
+    final refreshToken = await _openToken(await log.getState(database, kRefreshToken) ?? '');
+    final email = await log.getState(database, kEmail) ?? '';
+
+    var auth = SupabaseSession(
       accessToken: token,
-      refreshToken: '',
+      refreshToken: refreshToken,
       userId: userId,
-      email: await log.getState(database, kEmail) ?? '',
+      email: email,
     );
+
+    // التوكن يعيش ساعة واحدة: نجديده بالـrefresh_token بدل إسقاط الجلسة.
+    if (token.isEmpty || _isExpired(token)) {
+      if (refreshToken.isEmpty) return null;
+      try {
+        auth = await rest.refresh(auth);
+      } catch (_) {
+        // فشل التجديد (بلا شبكة أو جلسة ملغاة) ⇒ لا حذف بيانات، فقط طلب دخول.
+        return null;
+      }
+      await log.putState(database, kAccessToken, await _sealToken(auth.accessToken));
+      await log.putState(database, kRefreshToken, await _sealToken(auth.refreshToken));
+      token = auth.accessToken;
+    }
 
     final blob = await rest.fetchDeviceKeyBlob(session: auth, deviceId: deviceId);
     if (blob == null) return null;
@@ -273,7 +330,7 @@ class AccountService {
       throw const AccountException('رقم الهاتف غير صالح');
     }
     final recovery = Keyring.generateRecoveryKey();
-    final email = CloudIdentity.loginEmail(phone);
+    final email = CloudIdentity.loginEmail(phone, recovery.$1);
     final loginPassword = CloudIdentity.loginPasswordFromSecret(
       recovery.$2,
       iterations: loginIterations,
@@ -321,7 +378,7 @@ class AccountService {
       throw const AccountException('رقم الهاتف غير صالح');
     }
 
-    final email = CloudIdentity.loginEmail(phone);
+    final email = CloudIdentity.loginEmail(phone, recoveryKeyText);
     final loginPassword = CloudIdentity.loginPasswordFromRecovery(
       recoveryKeyText,
       iterations: loginIterations,
@@ -494,6 +551,7 @@ class AccountService {
     await log.putState(database, kEmail, auth.email);
     await log.putState(database, kKeyVersion, '$keyVersion');
     await log.putState(database, kAccessToken, await _sealToken(auth.accessToken));
+    await log.putState(database, kRefreshToken, await _sealToken(auth.refreshToken));
 
     return AccountSession(
       userId: auth.userId,

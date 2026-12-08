@@ -44,7 +44,7 @@ class CloudIdentity {
   /// أرقام فقط: الأرقام المطلوبة للهاتف بلا رموز.
   static String phoneDigits(String raw) => raw.replaceAll(RegExp(r'[^0-9]'), '');
 
-  /// بصمة ثابتة للرقم. نفس الرقم ⇒ نفس البصمة على أي جهاز.
+  /// بصمة ثابتة للرقم (للتشخيص فقط — **لا تُستخدم** كمعرّف دخول).
   static String phoneHash(String rawPhone) {
     final digits = phoneDigits(rawPhone);
     if (digits.isEmpty) {
@@ -55,8 +55,26 @@ class CloudIdentity {
     return encoded.substring(0, hashChars);
   }
 
-  /// «بريد» تقني مشتق من الرقم. يُستخدم كمعرّف دخول فقط، ولا يُرسل إليه شيء.
-  static String loginEmail(String rawPhone) => 'p${phoneHash(rawPhone)}@$loginDomain';
+  /// «بريد» تقني مشتق من **الرقم + مفتاح الاسترجاع**.
+  ///
+  /// لماذا مفتاح الاسترجاع داخل HMAC؟
+  /// لأن الرقم وحده معلوم للجميع: لو كان المعرّف دالة من الرقم فقط لأمكن لأي
+  /// حامل للتطبيق حساب معرّف أي رقم وسؤال Supabase «هل هو مسجّل؟» عبر signUp.
+  /// بإدخال سرّ 200 بت في المفتاح، يصبح المعرّف **غير قابل للحساب** بلا مفتاح
+  /// الاسترجاع ⇒ لا تعداد، ولا اعتماد على حدود المعدل.
+  static String loginEmail(String rawPhone, String recoveryKeyText) {
+    final secret = Keyring.parseRecoveryKey(recoveryKeyText);
+    if (secret == null) {
+      throw ArgumentError('مفتاح الاسترجاع غير صالح');
+    }
+    final digits = phoneDigits(rawPhone);
+    if (digits.isEmpty) {
+      throw ArgumentError('رقم الهاتف فارغ');
+    }
+    final mac = Hmac(sha256, secret).convert(utf8.encode('$appSalt|$digits'));
+    final encoded = encodeBase32(mac.bytes).toLowerCase();
+    return 'p${encoded.substring(0, hashChars)}@$loginDomain';
+  }
 
   /// هل هذا بريد تقني أنشأه التطبيق (وليس بريد المستخدم)؟
   static bool isDerivedEmail(String email) =>

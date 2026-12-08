@@ -495,8 +495,8 @@ void main() {
   test('9) هاتف جديد: رقم + مفتاح الاسترجاع (بلا بريد) يستعيد نفس المفتاح', () async {
     // جهاز أول: رقم هاتف + PIN فقط، ويولّد مفتاح استرجاع.
     final phone = '+2126${stamp.substring(0, 8)}';
-    final loginEmail = CloudIdentity.loginEmail(phone);
     final recovery = Keyring.generateRecoveryKey().$1;
+    final loginEmail = CloudIdentity.loginEmail(phone, recovery);
     final serverPassword = CloudIdentity.loginPasswordFromRecovery(recovery, iterations: 20000);
 
     expect(loginEmail.contains(CloudIdentity.phoneDigits(phone)), isFalse,
@@ -518,7 +518,7 @@ void main() {
     await rest.upsertKeyring(session: deviceA, keyring: created.keys.toJson());
 
     // جهاز ثانٍ: لا يملك أي شيء محلياً. يعيد حساب المعرّف من الرقم وحده.
-    final sameEmail = CloudIdentity.loginEmail(phone);
+    final sameEmail = CloudIdentity.loginEmail(phone, recovery);
     expect(sameEmail, loginEmail, reason: 'المعرّف يجب أن يُشتق بنفس الطريقة على جهاز آخر');
 
     final passwordOnNewDevice =
@@ -537,8 +537,8 @@ void main() {
 
   test('9b) مفتاح استرجاع خاطئ لا يفتح الحساب ولا يكشف وجوده', () async {
     final phone = '+2127${stamp.substring(0, 8)}';
-    final loginEmail = CloudIdentity.loginEmail(phone);
     final recovery = Keyring.generateRecoveryKey().$1;
+    final loginEmail = CloudIdentity.loginEmail(phone, recovery);
     final serverPassword = CloudIdentity.loginPasswordFromRecovery(recovery, iterations: 20000);
 
     SupabaseSession owner;
