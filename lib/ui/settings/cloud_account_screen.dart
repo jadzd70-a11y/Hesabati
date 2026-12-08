@@ -7,6 +7,8 @@ import '../../crypto/keyring.dart';
 import '../../data/app_database.dart';
 import '../../sync/account_service.dart';
 import '../../sync/google_auth.dart';
+import '../../sync/oauth_channel.dart';
+import '../../sync/oauth_link.dart';
 import '../../sync/http_transport.dart';
 import '../../sync/sync_coordinator.dart';
 
@@ -68,35 +70,51 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
   }
 
 
-  /// ربط Gmail: **لا يُنشئ حساباً**. يتحقق أن المعرّف العائد هو نفسه وإلا يرفض.
+  /// ربط Gmail عبر المتصفح (OAuth + PKCE). **لا يُنشئ حساباً** ولا يغيّر الحساب.
   Future<void> _linkGoogle() => _guard('ربط Gmail', () async {
-        if (!GoogleAuth.configured) {
-          setState(() => _error = 'هذا البناء لا يحتوي معرّف Google (GOOGLE_WEB_CLIENT_ID).');
-          return;
-        }
         final current = _session;
         if (current == null) {
           setState(() => _error = 'سجّل الدخول أولاً ثم اربط Gmail.');
           return;
         }
         final before = current.userId;
-        final token = await GoogleAuth.idToken();
-        final SupabaseSession linked;
-        try {
-          linked = await _rest.signInWithIdToken(
-            provider: 'google',
-            idToken: token,
-            shouldCreateUser: false,
-          );
-        } on HttpTransportException catch (e) {
-          setState(() => _error = 'تعذّر الربط (${e.statusCode}). لم يُنشأ أي حساب.');
+        final pkce = OAuthLink.generatePkce();
+        final url = OAuthLink.authorizeUri(
+          supabaseUrl: widget.config.url,
+          pkce: pkce,
+        ).toString();
+
+        if (!await OAuthChannel.open(url)) {
+          setState(() => _error = 'تعذّر فتح المتصفح.');
           return;
         }
+        final callback = await OAuthChannel.awaitCallback(const Duration(minutes: 3));
+        if (callback == null) {
+          setState(() => _error = 'انتهت مهلة الربط. حسابك وبياناتك كما هي.');
+          return;
+        }
+        final code = OAuthLink.codeFrom(callback);
+        if (code == null) {
+          setState(() => _error = 'أُلغي الربط أو رُفض. لم يتغيّر شيء.');
+          return;
+        }
+
+        final SupabaseSession linked;
+        try {
+          linked = await _rest.exchangePkceCode(
+            authCode: code,
+            codeVerifier: pkce.verifier,
+          );
+        } on HttpTransportException catch (e) {
+          setState(() => _error = 'تعذّر إتمام الربط (${e.statusCode}). لم يُنشأ حساب.');
+          return;
+        }
+
         if (linked.userId != before) {
           setState(() => _error = 'هذا البريد مرتبط بحساب آخر — لم يُغيَّر شيء.');
           return;
         }
-        setState(() => _info = 'تم ربط Gmail بنفس الحساب (${linked.userId.substring(0, 8)}…).');
+        setState(() => _info = 'تم ربط Gmail بنفس الحساب.');
       });
 
   Future<void> _guard(String label, Future<void> Function() action) async {
