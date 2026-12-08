@@ -39,6 +39,8 @@ class MainActivity : FlutterActivity() {
         private const val REQ_CREATE_BACKUP_DOCUMENT = 49021
         private const val KEYSTORE_CHANNEL = "hesabati/keystore"
         private const val KEYSTORE_ALIAS = "hesabati.device.v1"
+        private const val LINK_CHANNEL = "hesabati/oauth"
+        private var pendingLink: String? = null
     }
 
     private var pendingSaveResult: MethodChannel.Result? = null
@@ -152,9 +154,28 @@ class MainActivity : FlutterActivity() {
                     result.error("KEYSTORE_ERROR", e.message ?: e.javaClass.simpleName, null)
                 }
             }
+
+        pendingLink = intent?.dataString
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, LINK_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "consume" -> {
+                        val value = pendingLink
+                        pendingLink = null
+                        result.success(value)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
     }
 
     @Suppress("DEPRECATION")
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val data = intent.dataString
+        if (data != null) pendingLink = data
+    }
+
     private fun launchSaveDocumentPicker(
         sourcePath: String,
         suggestedName: String,

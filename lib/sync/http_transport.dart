@@ -173,6 +173,23 @@ class SupabaseRestClient {
     return _sessionFrom(result, '');
   }
 
+  /// تبديل كود PKCE بجلسة (يستخدمه ربط Google).
+  Future<SupabaseSession> exchangePkceCode({
+    required String authCode,
+    required String codeVerifier,
+  }) async {
+    final result = await _send(
+      'POST',
+      _uri('/auth/v1/token', <String, String>{'grant_type': 'pkce'}),
+      headers: _baseHeaders,
+      body: <String, Object?>{
+        'auth_code': authCode,
+        'code_verifier': codeVerifier,
+      },
+    );
+    return _sessionFrom(result, '');
+  }
+
   SupabaseSession _sessionFrom(Map<String, Object?> json, String email) {
     final token = json['access_token'] as String?;
     final user = (json['user'] as Map?)?.cast<String, Object?>();
