@@ -45,7 +45,17 @@ jobs:
 
       - name: Unit + integration tests
         working-directory: poc/opaque-poc
-        run: cargo test --release -- --nocapture
+        run: |
+          set -o pipefail
+          cargo test --release -- --nocapture 2>&1 | tee /tmp/cargo-test.log
+          rc=$?
+          if [ "$rc" -ne 0 ]; then
+            echo "--- capturing diagnostics as annotations ---"
+            grep -aE "^(error|warning)|panicked at|assertion|left:|right:|FAILED|^test .*\.\.\. FAILED|--> " /tmp/cargo-test.log \
+              | head -n 60 | sed 's/\r//g' \
+              | while IFS= read -r line; do echo "::error::${line}"; done
+          fi
+          exit "$rc"
 
       - name: Evidence run (keys, wrap/unwrap, negative cases)
         working-directory: poc/opaque-poc
