@@ -74,6 +74,9 @@ jobs:
       - name: Start the Supabase Edge Runtime
         run: |
           set -euo pipefail
+          curl -fsS "https://hub.docker.com/v2/repositories/supabase/edge-runtime/tags?page_size=20" \
+            | python3 -c "import sys,json;print(' '.join(t['name'] for t in json.load(sys.stdin)['results']))" \
+            | tee /tmp/tags.log || echo "hub probe failed"
           docker pull supabase/edge-runtime:latest 2>&1 | tee /tmp/docker.log | tail -n 5
           docker run -d --name poc-edge -p 9000:9000 \
             --add-host=host.docker.internal:host-gateway \
@@ -114,6 +117,10 @@ jobs:
             echo "### cargo build errors"
             echo '```'
             grep -aE "^error|^ *\^\^\^|error\[|^ +--> |the following|note: " /tmp/build.log 2>/dev/null | head -n 40 || echo "no build log"
+            echo '```'
+            echo "### docker hub tags"
+            echo '```'
+            cat /tmp/tags.log 2>/dev/null || echo "no tags"
             echo '```'
             echo "### docker"
             echo '```'
