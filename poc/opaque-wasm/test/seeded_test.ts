@@ -110,7 +110,9 @@ check("second login also accepted", sFin2.ok === true);
 const cWrong = client({ op: "c_login_start", pwd: "wrong password" });
 const sWrong = server({ op: "s_login_start_seeded", user: USER, seed: SEED, msg: bytes(cWrong.msg) });
 const cWrongFin = client({ op: "c_login_finish", state: cWrong.state, pwd: "wrong password", msg: bytes(sWrong.msg) });
-const sWrongFin = server({ op: "s_login_finish_seeded", user: USER, seed: SEED, blob: bytes(cWrong.msg), msg: bytes(cWrongFin.msg) });
+check("client cannot derive keys with a wrong password", cWrongFin.ok !== true || cWrongFin.export === undefined);
+const wrongKe3 = cWrongFin.msg ? bytes(cWrongFin.msg) : [];
+const sWrongFin = server({ op: "s_login_finish_seeded", user: USER, seed: SEED, blob: bytes(cWrong.msg), msg: wrongKe3 });
 check("wrong password is rejected by the server", sWrongFin.ok === false);
 
 console.log(`\n${checks - failures}/${checks} checks passed`);
