@@ -504,11 +504,12 @@ pub unsafe extern "C" fn poc_c_reg_start(
         Ok(p) => p,
         Err(_) => return POC_ERR,
     };
-    let (state, req) = match ClientRegistration::<HesabatiSuite>::start(&mut OsRng, pwd.as_bytes()) {
+    let started = match ClientRegistration::<HesabatiSuite>::start(&mut OsRng, pwd.as_bytes()) {
         Ok(v) => v,
         Err(_) => return POC_ERR,
     };
-    let msg = req.serialize().to_vec();
+    let state = started.state;
+    let msg = started.message.serialize().to_vec();
     let rc = copy_out(&msg, msg_out, msg_cap, msg_len_out);
     if rc != POC_OK {
         return rc;
@@ -591,11 +592,12 @@ pub unsafe extern "C" fn poc_c_login_start(
         Ok(p) => p,
         Err(_) => return POC_ERR,
     };
-    let (state, req) = match ClientLogin::<HesabatiSuite>::start(&mut OsRng, pwd.as_bytes()) {
+    let started = match ClientLogin::<HesabatiSuite>::start(&mut OsRng, pwd.as_bytes()) {
         Ok(v) => v,
         Err(_) => return POC_ERR,
     };
-    let msg = req.serialize().to_vec();
+    let state = started.state;
+    let msg = started.message.serialize().to_vec();
     let rc = copy_out(&msg, msg_out, msg_cap, msg_len_out);
     if rc != POC_OK {
         return rc;
