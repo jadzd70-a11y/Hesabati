@@ -92,6 +92,75 @@ fn rng() -> HostRng {
 }
 
 // ---------------------------------------------------------------------------
+// Deterministic RNG (Phase 3): `opaque-ke` cannot serialize `ServerLogin`
+// state, and an Edge Function has no durable memory. So the state is made
+// *reproducible* instead: the server picks a 32-byte seed, stores it in
+// `opaque_flows` together with the client's KE1, and any later invocation can
+// rebuild a bit-identical state from (record, ke1, seed). SHA-256 counter mode
+// gives a stable keystream; the seed is generated from host entropy, so the
+// output is still unpredictable to an attacker who does not hold the seed.
+// ---------------------------------------------------------------------------
+struct SeededRng {
+    key: [u8; 32],
+    ctr: u64,
+}
+
+fn seeded_rng(seed: &[u8]) -> SeededRng {
+    let mut key = [0u8; 32];
+    let mut hasher = Sha256::new();
+    hasher.update(b"hesabati/opaque/seeded-rng/v1");
+    hasher.update(seed);
+    key.copy_from_slice(&hasher.finalize());
+    SeededRng { key, ctr: 0 }
+}
+
+impl opaque_ke::rand::RngCore for SeededRng {
+    fn next_u32(&mut self) -> u32 {
+        let mut b = [0u8; 4];
+        self.fill_bytes(&mut b);
+        u32::from_le_bytes(b)
+    }
+    fn next_u64(&mut self) -> u64 {
+        let mut b = [0u8; 8];
+        self.fill_bytes(&mut b);
+        u64::from_le_bytes(b)
+    }
+    fn fill_bytes(&mut self, dest: &mut [u8]) {
+        let mut off = 0usize;
+        while off < dest.len() {
+            let mut h = Sha256::new();
+            h.update(self.key);
+            h.update(self.ctr.to_le_bytes());
+            let d = h.finalize();
+            let n = core::cmp::min(32, dest.len() - off);
+            dest[off..off + n].copy_from_slice(&d[..n]);
+            off += n;
+            self.ctr = self.ctr.wrapping_add(1);
+        }
+    }
+    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), opaque_ke::rand::Error> {
+        self.fill_bytes(dest);
+        Ok(())
+    }
+}
+
+impl opaque_ke::rand::CryptoRng for SeededRng {}
+
+/// Rebuilds the exact `ServerLogin` state from (user record, KE1, seed).
+fn rebuild_server_login(
+    user: &str,
+    ke1: &[u8],
+    seed: &[u8],
+    setup: &ServerSetup<Suite>,
+    record: Option<ServerRegistration<Suite>>,
+) -> Result<ServerLogin<Suite>, String> {
+    let parsed = CredentialRequest::deserialize(ke1).map_err(|e| format!("ke1: {e}"))?;
+    let mut r = seeded_rng(seed);
+    ServerLogin::start(&mut r, setup, record, parsed, user.as_bytes(), ServerLoginParameters::default())
+        .map_err(|e| format!("start: {e}"))
+}
+
+// ---------------------------------------------------------------------------
 // Cipher suite (identical on both sides — a mismatch fails the handshake)
 // ---------------------------------------------------------------------------
 
@@ -148,6 +217,9 @@ struct Req {
     key: Vec<u8>,
     #[serde(default)]
     aad: String,
+    /// Seed for a deterministic server-side RNG (Phase 3 durable flows).
+    #[serde(default)]
+    seed: Vec<u8>,
 }
 
 #[derive(Serialize)]
@@ -469,6 +541,64 @@ fn dispatch(req: Req) -> Resp {
                 },
                 // A replayed or expired flow id is simply unknown.
                 None => Resp::fail("unknown or already used flow"),
+            }
+        }
+        // ---- Phase 3: durable, replay-safe server state ----------------------
+        // The caller stores (user, ke1 = req.msg, seed) and can rebuild an
+        // identical state in any later invocation. No state is kept in memory.
+        "s_login_start_seeded" => {
+            if req.seed.len() < 16 {
+                return Resp::fail("seed required");
+            }
+            let st = st();
+            let setup = match st.setup.as_ref() {
+                Some(s) => s,
+                None => return Resp::fail("server setup missing"),
+            };
+            let record = match st.records.get(&req.user) {
+                Some(r) => match ServerRegistration::<Suite>::deserialize(r) {
+                    Ok(x) => x,
+                    Err(e) => return Resp::fail(e),
+                },
+                None => return Resp::fail("unknown user"),
+            };
+            match rebuild_server_login(&req.user, &req.msg, &req.seed, setup, Some(record)) {
+                Ok(r) => Resp {
+                    msg: Some(r.message.serialize().to_vec()),
+                    ..Resp::ok()
+                },
+                Err(e) => Resp::fail(e),
+            }
+        }
+        // Consumes KE3 and proves the handshake. It deliberately returns no key
+        // material: the session/export key is derived on the client only.
+        "s_login_finish_seeded" => {
+            if req.seed.len() < 16 {
+                return Resp::fail("seed required");
+            }
+            let st = st();
+            let setup = match st.setup.as_ref() {
+                Some(s) => s,
+                None => return Resp::fail("server setup missing"),
+            };
+            let record = match st.records.get(&req.user) {
+                Some(r) => match ServerRegistration::<Suite>::deserialize(r) {
+                    Ok(x) => x,
+                    Err(e) => return Resp::fail(e),
+                },
+                None => return Resp::fail("unknown user"),
+            };
+            let server_start =
+                match rebuild_server_login(&req.user, &req.blob, &req.seed, setup, Some(record)) {
+                    Ok(x) => x,
+                    Err(e) => return Resp::fail(e),
+                };
+            match CredentialFinalization::deserialize(&req.msg) {
+                Ok(f) => match server_start.state.finish(f, ServerLoginParameters::default()) {
+                    Ok(_res) => Resp::ok(),
+                    Err(e) => Resp::fail(e),
+                },
+                Err(e) => Resp::fail(e),
             }
         }
         "s_has_user" => Resp {
