@@ -510,7 +510,7 @@ class AuthRepository {
         );
       }
     } catch (_) {}
-    return LocalDiagnostics.report(db, isLegacyHash: legacy);
+    return LocalDiagnostics.report(db, isLegacyHash: legacy, appDir: dir);
   }
 
   /// الحالة الأمنية لحساب — تُستخدم لعرض رسالة واضحة بدل رفض غامض.
