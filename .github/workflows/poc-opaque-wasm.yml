@@ -74,13 +74,14 @@ jobs:
       - name: Start the Supabase Edge Runtime
         run: |
           set -euo pipefail
+          docker pull supabase/edge-runtime:latest 2>&1 | tee /tmp/docker.log | tail -n 5
           docker run -d --name poc-edge -p 9000:9000 \
             --add-host=host.docker.internal:host-gateway \
             -v "$PWD/poc/edge-function:/home/deno/functions/poc-opaque" \
             -e POC_FLOW_TTL_MS=1500 \
             -e POC_WASM_URL=http://host.docker.internal:9001/opaque_wasm.wasm \
             supabase/edge-runtime:latest \
-            start --main-service /home/deno/functions/poc-opaque
+            start --main-service /home/deno/functions/poc-opaque 2>&1 | tee -a /tmp/docker.log
           for i in $(seq 1 40); do
             if curl -fsS http://127.0.0.1:9000/opaque/health > /tmp/health.json 2>/dev/null; then
               cat /tmp/health.json; echo; break
@@ -113,6 +114,10 @@ jobs:
             echo "### cargo build errors"
             echo '```'
             grep -aE "^error|^ *\^\^\^|error\[|^ +--> |the following|note: " /tmp/build.log 2>/dev/null | head -n 40 || echo "no build log"
+            echo '```'
+            echo "### docker"
+            echo '```'
+            cat /tmp/docker.log 2>/dev/null || echo "no docker log"
             echo '```'
             echo "### edge runtime log (tail)"
             echo '```'
