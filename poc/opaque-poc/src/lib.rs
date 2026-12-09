@@ -707,7 +707,7 @@ pub unsafe extern "C" fn poc_s_reg_start(
         return POC_ERR;
     }
     let user = std::slice::from_raw_parts(user, user_len);
-    let parsed = match CredentialRequest::deserialize(std::slice::from_raw_parts(req, req_len)) {
+    let parsed = match RegistrationRequest::deserialize(std::slice::from_raw_parts(req, req_len)) {
         Ok(v) => v,
         Err(_) => return POC_ERR,
     };
