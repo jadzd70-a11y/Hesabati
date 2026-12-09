@@ -136,6 +136,11 @@ jobs:
           SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Android/Sdk}}"
           export PATH="$SDK/platform-tools:$SDK/emulator:$PATH"
           ADB="$SDK/platform-tools/adb"
+          # avdmanager يكتب في $XDG_CONFIG_HOME بينما emulator يقرأ من
+          # $ANDROID_AVD_HOME — نثبّت المسار الواحد لكليهما.
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME"
           echo "SDK=$SDK"; echo "PATH=$PATH"; "$ADB" version || true
           echo "kvm=$([ -e /dev/kvm ] && echo yes || echo no)"; ls -l /dev/kvm || true
           SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
@@ -148,8 +153,11 @@ jobs:
           "$SDKMANAGER" "platform-tools" "emulator" "system-images;android-30;google_apis;x86_64" 2>&1 | tail -5
 
           echo "=== creating AVD ==="
-          echo "no" | "$AVDMANAGER" create avd -n ci30 -k "system-images;android-30;google_apis;x86_64" --force || true
+          echo "no" | "$AVDMANAGER" create avd -n ci30 -k "system-images;android-30;google_apis;x86_64" -p "$ANDROID_AVD_HOME/ci30.avd" --force || true
           "$AVDMANAGER" list avd || true
+          echo "=== emulator -list-avds ==="
+          "$EMULATOR" -list-avds || true
+          ls -l "$ANDROID_AVD_HOME" || true
 
           echo "=== starting emulator ==="
           ACCEL="auto"; [ -e /dev/kvm ] || ACCEL="off"
