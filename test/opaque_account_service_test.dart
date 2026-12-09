@@ -120,7 +120,8 @@ void main() {
       for (final secret in ['hesabati2027x', 'mk', 'kek', 'export', 'password']) {
         expect(low.contains(secret), isFalse, reason: 'leaked: $secret in $b');
       }
-      expect(low.contains(base64Encode(created.keys.wrappedByPassword).toLowerCase()), isFalse);
+      expect(low.contains(created.keys.wrappedByPassword.toLowerCase()), isFalse,
+          reason: 'the MK wrap must never leave the device');
     }
   });
 
