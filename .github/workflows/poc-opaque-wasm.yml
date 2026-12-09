@@ -98,10 +98,28 @@ jobs:
           done
 
       - name: Independent tests for the seeded (durable) ops
+        id: seeded
+        shell: bash
         run: |
-          set -o pipefail
-          deno run -A poc/opaque-wasm/test/seeded_test.ts \
-            poc/opaque-wasm/target/wasm32-unknown-unknown/release/opaque_wasm.wasm 2>&1 | tee /tmp/seeded.log
+          LOG=/tmp/seeded.log
+          : > "$LOG"
+          {
+            echo "== deno =="
+            command -v deno || echo "deno: NOT ON PATH"
+            deno --version || true
+            echo "== wasm candidates =="
+            ls -l poc/opaque-wasm/target/wasm32-unknown-unknown/release/ 2>&1 || true
+            echo "== test file =="
+            ls -l poc/opaque-wasm/test/seeded_test.ts 2>&1 || true
+            echo "== run =="
+            set -x
+            deno run -A poc/opaque-wasm/test/seeded_test.ts \
+              poc/opaque-wasm/target/wasm32-unknown-unknown/release/opaque_wasm.wasm
+          } >> "$LOG" 2>&1
+          rc=$?
+          echo "rc=$rc" >> "$LOG"
+          cat "$LOG"
+          exit "$rc"
 
       - name: Run the protocol test client
         run: |
