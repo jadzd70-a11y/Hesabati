@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../crypto/keyring.dart';
 import 'password_flow.dart';
 import 'remote_auth.dart';
 
@@ -51,7 +52,7 @@ class OpaqueAccountService {
     final ke2 = await remote.registerStart(user: user, ke1: start.ke1);
     if (ke2 == null) throw const OpaqueAuthError('server_rejected_registration');
 
-    final fin = await opaque.registerFinish(state: start.state, password: password, msg: ke2 as List<int>);
+    final fin = await opaque.registerFinish(state: start.state, password: password, ke2: ke2);
     final stored = await remote.registerFinish(
       user: user,
       upload: fin.upload,
@@ -81,7 +82,7 @@ class OpaqueAccountService {
     final fin = await opaque.loginFinish(
       state: start.state,
       password: password,
-      msg: began.ke2,
+      ke2: began.ke2,
     );
     final accepted = await remote.loginFinish(flow: began.flow, ke3: fin.ke3);
     if (!accepted) throw const OpaqueAuthError('credentials_rejected');
