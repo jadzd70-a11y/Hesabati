@@ -459,7 +459,7 @@ pub unsafe extern "C" fn poc_dealloc(ptr: *mut u8, len: usize) {
 // ---------------------------------------------------------------------------
 
 use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 
 #[derive(Default)]
 struct SplitState {
@@ -651,7 +651,12 @@ pub unsafe extern "C" fn poc_c_login_finish(
         Ok(r) => r,
         Err(_) => return POC_ERR,
     };
-    let fin = match state.finish(resp, ClientLoginFinishParameters::default()) {
+    let fin = match state.finish(
+        &mut OsRng,
+        pwd.as_bytes(),
+        resp,
+        ClientLoginFinishParameters::default(),
+    ) {
         Ok(f) => f,
         Err(_) => return POC_WRONG_PASSWORD,
     };
