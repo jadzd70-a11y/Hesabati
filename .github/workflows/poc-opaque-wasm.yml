@@ -116,6 +116,10 @@ jobs:
         run: |
           set -euo pipefail
           {
+            echo "### seeded ops tests"
+            echo '```'
+            tail -n 60 /tmp/seeded.log 2>/dev/null || echo "no seeded log"
+            echo '```'
             echo "### OPAQUE in Edge Runtime — results"
             echo '```'
             cat /tmp/protocol.log 2>/dev/null || echo "no protocol log"
