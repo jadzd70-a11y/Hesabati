@@ -70,8 +70,29 @@ jobs:
           LD_LIBRARY_PATH=target/release /tmp/ffi_smoke | tee /tmp/ffi_smoke.log
           grep -q 'ALL PASS' /tmp/ffi_smoke.log
 
-      - name: Publish failing log as a commit comment
-        if: failure()
+      - name: Publish evidence + (on failure) the log as a commit comment
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          REPO="${{ github.repository }}"
+          SHA="${{ github.sha }}"
+          {
+            echo "[host] evidence"
+            echo '```'
+            cat /tmp/evidence.log 2>/dev/null || echo "no evidence log"
+            echo '```'
+            echo "[host] C ABI smoke test"
+            echo '```'
+            cat /tmp/ffi_smoke.log 2>/dev/null || echo "no ffi log"
+            echo '```'
+          } > /tmp/body.md
+          gh api -X POST "repos/$REPO/commits/$SHA/comments" -F body=@/tmp/body.md > /dev/null
+          echo "::notice::evidence published"
+
+      - name: Publish failing log as a commit comment (unused fallback)
+        if: failure() && false
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -208,6 +229,22 @@ jobs:
               sys.exit(1)
           print(f"::notice::16 KB page compatible (min p_align = {hex(min(aligns))})")
           PY
+
+      - name: Publish arm64 build facts
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          SO=poc/opaque-poc/target/aarch64-linux-android/release/libopaque_poc.so
+          {
+            echo "[android-arm64] library"
+            echo '```'
+            ls -l "$SO" 2>/dev/null || echo "missing"
+            sha256sum "$SO" 2>/dev/null || true
+            echo '```'
+          } > /tmp/body.md
+          gh api -X POST "repos/${{ github.repository }}/commits/${{ github.sha }}/comments" -F body=@/tmp/body.md > /dev/null || true
 
       - name: Upload the arm64 library as evidence
         uses: actions/upload-artifact@v4
