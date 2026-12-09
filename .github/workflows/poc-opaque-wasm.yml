@@ -41,7 +41,7 @@ jobs:
         working-directory: poc/opaque-wasm
         run: |
           set -euo pipefail
-          cargo build --release --target wasm32-unknown-unknown 2>&1 | tail -n 30
+          cargo build --release --target wasm32-unknown-unknown 2>&1 | tee /tmp/build.log | tail -n 30
           cp target/wasm32-unknown-unknown/release/opaque_wasm.wasm ../edge-function/opaque_wasm.wasm
           ls -l ../edge-function/opaque_wasm.wasm
           sha256sum ../edge-function/opaque_wasm.wasm
@@ -109,6 +109,10 @@ jobs:
             echo "### OPAQUE in Edge Runtime — results"
             echo '```'
             cat /tmp/protocol.log 2>/dev/null || echo "no protocol log"
+            echo '```'
+            echo "### cargo build (tail)"
+            echo '```'
+            tail -n 60 /tmp/build.log 2>/dev/null || echo "no build log"
             echo '```'
             echo "### edge runtime log (tail)"
             echo '```'
