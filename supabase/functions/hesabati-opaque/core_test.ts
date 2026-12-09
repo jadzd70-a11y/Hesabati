@@ -97,7 +97,9 @@ Deno.test("flow is single-use even under concurrency", async () => {
   );
   const oks = results.filter((r) => r.status === 200).length;
   ok("exactly one KE3 is accepted", res(oks === 1), `accepted=${oks}/20`);
-  ok("the rest are 409", res(results.filter((r) => r.status === 409).length === 19));
+  const rest = results.filter((r) => r.status !== 200).map((r) => r.status);
+  ok("the rest are refused (409 consumed / 429 limited)",
+     res(rest.every((s) => s === 409 || s === 429)) && res(rest.length === 19), rest.join(","));
 });
 
 Deno.test("expired flow is refused", async () => {

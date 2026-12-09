@@ -8,6 +8,8 @@
 
 export const FLOW_TTL_MS = 90_000;
 export const MAX_ATTEMPTS_PER_BUCKET = 8;
+/** سقف أعلى لكل IP عبر كل الحسابات — يمنع التعداد بتدوير أسماء المستخدمين. */
+export const MAX_ATTEMPTS_PER_IP = 24;
 export const ATTEMPT_WINDOW_MS = 10 * 60_000;
 
 export type Verifier = { record: string; alg: string; ksf: string };
@@ -45,12 +47,12 @@ const json = (body: unknown, status = 200) =>
     headers: { "content-type": "application/json", "cache-control": "no-store" },
   });
 
-/** كل مسار عام يمرّ من هنا: حدّ معدّل دائم + مفتاح bucket مُجزَّأ. */
-async function guard(deps: Deps, raw: string): Promise<Response | null> {
+/** كل مسار عام يمرّ من هنا: حدّان دائمـان — لكل حساب ولكل IP. */
+async function guard(deps: Deps, path: string, ip: string, user: string): Promise<Response | null> {
   const now = deps.now ? deps.now() : Date.now();
-  const bucket = await deps.bucketFor(raw);
-  const n = await deps.store.bumpAttempt(bucket, now);
-  if (n > MAX_ATTEMPTS_PER_BUCKET) {
+  const perUser = await deps.store.bumpAttempt(await deps.bucketFor(`${path}|${ip}|${user}`), now);
+  const perIp = await deps.store.bumpAttempt(await deps.bucketFor(`ip|${ip}`), now);
+  if (perUser > MAX_ATTEMPTS_PER_BUCKET || perIp > MAX_ATTEMPTS_PER_IP) {
     return new Response(JSON.stringify({ error: "rate_limited" }), {
       status: 429,
       headers: { "content-type": "application/json", "retry-after": "600" },
@@ -80,7 +82,7 @@ export function createHandler(deps: Deps) {
     const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown";
 
     // كل مسار عام: حماية قبل أي عمل آخر.
-    const limited = await guard(deps, `${path}|${ip}|${user.slice(0, 64)}`);
+    const limited = await guard(deps, path, ip, user.slice(0, 64));
     if (limited) return limited;
 
     try {
