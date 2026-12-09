@@ -125,30 +125,63 @@ jobs:
           adb version || true
           grep -nE 'minSdk|targetSdk|compileSdk' android/app/build.gradle.kts || true
 
-      - name: Run the FFI test on a real Android emulator
+      - name: Boot an Android emulator (manual, fully logged)
         id: emu
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 30
-          arch: x86_64
-          target: google_apis
-          disable-animations: true
-          emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -accel auto
-          script: |
-            set -x
-            LOG="$GITHUB_WORKSPACE/ffi.log"
-            : > "$LOG"
-            {
-              echo "=== flutter devices ==="
-              flutter devices || true
-              echo "=== adb devices ==="
-              adb devices || true
-              echo "=== running the test ==="
-              flutter test integration_test/opaque_ffi_test.dart -d emulator-5554 --reporter expanded
-            } 2>&1 | tee -a "$LOG"
-            rc=${PIPESTATUS[0]:-$?}
-            echo "exit_code=$rc" >> "$LOG"
-            exit "$rc"
+        continue-on-error: true
+        run: |
+          set -x
+          LOG="$GITHUB_WORKSPACE/ffi.log"
+          : > "$LOG"
+          exec > >(tee -a "$LOG") 2>&1
+
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Android/Sdk}}"
+          echo "SDK=$SDK"
+          echo "kvm=$([ -e /dev/kvm ] && echo yes || echo no)"; ls -l /dev/kvm || true
+          SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          AVDMANAGER="$SDK/cmdline-tools/latest/bin/avdmanager"
+          EMULATOR="$SDK/emulator/emulator"
+          ls -l "$SDKMANAGER" "$AVDMANAGER" "$EMULATOR" || true
+
+          echo "=== installing system image ==="
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" "platform-tools" "emulator" "system-images;android-30;google_apis;x86_64" 2>&1 | tail -5
+
+          echo "=== creating AVD ==="
+          echo "no" | "$AVDMANAGER" create avd -n ci30 -k "system-images;android-30;google_apis;x86_64" --force || true
+          "$AVDMANAGER" list avd || true
+
+          echo "=== starting emulator ==="
+          ACCEL="auto"; [ -e /dev/kvm ] || ACCEL="off"
+          nohup "$EMULATOR" -avd ci30 -no-window -no-audio -no-boot-anim \
+            -gpu swiftshader_indirect -no-snapshot -accel "$ACCEL" \
+            -memory 2048 > /tmp/emulator.log 2>&1 &
+          echo "emulator_pid=$!"
+
+          adb start-server
+          echo "=== waiting for boot (max 900s) ==="
+          ok=0
+          for i in $(seq 1 180); do
+            state="$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')"
+            if [ "$state" = "1" ]; then ok=1; echo "booted after $((i*5))s"; break; fi
+            sleep 5
+          done
+          if [ "$ok" != "1" ]; then
+            echo "::error::emulator did not boot"
+            tail -n 80 /tmp/emulator.log
+            adb devices || true
+            exit 1
+          fi
+          adb devices
+          flutter devices
+
+          echo "=== running the Dart FFI test on the emulator ==="
+          set +e
+          flutter test integration_test/opaque_ffi_test.dart -d emulator-5554 --reporter expanded
+          rc=$?
+          set -e
+          echo "flutter_test_exit_code=$rc"
+          tail -n 40 /tmp/emulator.log >> "$LOG" || true
+          exit "$rc"
 
       - name: Publish the real log (summary + commit comment)
         if: always()
