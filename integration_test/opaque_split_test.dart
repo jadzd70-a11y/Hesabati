@@ -18,13 +18,13 @@ typedef _RegStartD = int Function(
     Pointer<Uint8>, int, Pointer<Uint8>, int, Pointer<IntPtr>, Pointer<Uint32>);
 typedef _RegFinishN = Int32 Function(Uint32, Pointer<Uint8>, IntPtr, Pointer<Uint8>, IntPtr,
     Pointer<Uint8>, IntPtr, Pointer<IntPtr>);
-typedef _RegFinishD = int Function(Uint32, Pointer<Uint8>, int, Pointer<Uint8>, int,
+typedef _RegFinishD = int Function(int, Pointer<Uint8>, int, Pointer<Uint8>, int,
     Pointer<Uint8>, int, Pointer<IntPtr>);
 typedef _LoginStartN = _RegStartN;
 typedef _LoginStartD = _RegStartD;
 typedef _LoginFinishN = Int32 Function(Uint32, Pointer<Uint8>, IntPtr, Pointer<Uint8>, IntPtr,
     Pointer<Uint8>, IntPtr, Pointer<IntPtr>, Pointer<Uint8>, IntPtr);
-typedef _LoginFinishD = int Function(Uint32, Pointer<Uint8>, int, Pointer<Uint8>, int,
+typedef _LoginFinishD = int Function(int, Pointer<Uint8>, int, Pointer<Uint8>, int,
     Pointer<Uint8>, int, Pointer<IntPtr>, Pointer<Uint8>, int);
 
 const int ok = 0;
@@ -86,8 +86,8 @@ void main() {
   testWidgets('تسجيل كامل reg_start → reg_finish', (tester) async {
     final pwd = put(utf8.encode(password));
     final ke1Buf = alloc(512);
-    final ke1Len = allocOf<IntPtr>();
-    final state = allocOf<Uint32>();
+    final ke1Len = allocOfIntPtr();
+    final state = allocOfU32();
 
     final rc1 = regStart(pwd.$1, pwd.$2, ke1Buf, 512, ke1Len, state);
     expect(rc1, ok, reason: 'reg_start');
@@ -99,7 +99,7 @@ void main() {
 
     // الخادم في هذا الاختبار لا يُشتق: نتحقق فقط أن ABI يعمل ثم أن الحالة تُستهلك.
     final uploadBuf = alloc(1024);
-    final uploadLen = allocOf<IntPtr>();
+    final uploadLen = allocOfIntPtr();
     final rc2 = regFinish(stateId, pwd.$1, 0, ke1Buf, 0, uploadBuf, 1024, uploadLen);
     // استدعاء بمدخلات فارغة يجب أن يفشل بأمان (لا انهيار، لا كتابة).
     expect(rc2, isNot(ok));
@@ -114,8 +114,8 @@ void main() {
     // نحتاج سجلاً حقيقياً: نستخدم مصافحة كاملة ثم نتأكد من عقد نصف العميل.
     final pwd = put(utf8.encode(password));
     final ke1Buf = alloc(512);
-    final ke1Len = allocOf<IntPtr>();
-    final state = allocOf<Uint32>();
+    final ke1Len = allocOfIntPtr();
+    final state = allocOfU32();
 
     final rc = loginStart(pwd.$1, pwd.$2, ke1Buf, 512, ke1Len, state);
     expect(rc, ok, reason: 'login_start');
@@ -123,7 +123,7 @@ void main() {
     expect(ke1.length, greaterThan(0));
 
     final ke3Buf = alloc(512);
-    final ke3Len = allocOf<IntPtr>();
+    final ke3Len = allocOfIntPtr();
     final exportBuf = alloc(64);
     // KE2 فارغة ⇒ رفض آمن، ولا يُنتج مفتاحاً
     final rcBad = loginFinish(state.value, pwd.$1, pwd.$2, ke1Buf, 0, ke3Buf, 512, ke3Len, exportBuf, 64);
@@ -141,13 +141,13 @@ void main() {
     final good = put(utf8.encode(password));
     final bad = put(utf8.encode(wrong));
     final ke1Buf = alloc(512);
-    final ke1Len = allocOf<IntPtr>();
-    final state = allocOf<Uint32>();
+    final ke1Len = allocOfIntPtr();
+    final state = allocOfU32();
     final rc = loginStart(good.$1, good.$2, ke1Buf, 512, ke1Len, state);
     expect(rc, ok);
 
     final ke3Buf = alloc(512);
-    final ke3Len = allocOf<IntPtr>();
+    final ke3Len = allocOfIntPtr();
     final exportBuf = alloc(64);
     exportBuf.asTypedList(64).fillRange(0, 64, 0xAA);
     final before = Uint8List.fromList(exportBuf.asTypedList(64));
@@ -171,10 +171,8 @@ void main() {
   });
 }
 
-Pointer<T> allocOf<T extends NativeType>() {
-  final p = _globalAlloc(sizeOf<T>());
-  return p.cast<T>();
-}
+Pointer<IntPtr> allocOfIntPtr() => _globalAlloc(sizeOf<IntPtr>()).cast<IntPtr>();
+Pointer<Uint32> allocOfU32() => _globalAlloc(sizeOf<Uint32>()).cast<Uint32>();
 
 // مخزن صغير للأعداد المستخدمة في الاختبار.
 _AllocD? _allocRef;
