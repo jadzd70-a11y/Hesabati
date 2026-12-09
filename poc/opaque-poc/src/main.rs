@@ -3,10 +3,9 @@
 
 use opaque_ke::ServerSetup;
 use rand::rngs::OsRng;
-use rand::RngCore;
 use opaque_poc::{
-    kek_from_export_key, login, register, unwrap_mk, wrap_mk, HesabatiSuite, ARGON2_M_COST_KIB,
-    ARGON2_P_COST, ARGON2_T_COST,
+    login, register, unwrap_mk, wrap_mk, HesabatiSuite, ARGON2_M_COST_KIB, ARGON2_P_COST,
+    ARGON2_T_COST,
 };
 use std::time::Instant;
 
@@ -40,12 +39,8 @@ fn main() {
     line("session key == export key", first.session_key == first.export_key);
 
     let mk = [0x42u8; 32];
-    let mut salt = [0u8; 16];
-    OsRng.fill_bytes(&mut salt);
-
-    let kek_a = kek_from_export_key(&first.export_key, &salt).unwrap();
-    let blob = wrap_mk(&kek_a, &mk);
-    line("wrapped MK blob size", blob.len());
+    let blob = wrap_mk(&first.export_key, &mk);
+    line("wrapped MK blob size (salt|nonce|ct|tag)", blob.len());
 
     // New device: only the password + the server record.
     let second = login(&setup, "user-1", password, &record).expect("login on new device");

@@ -24,12 +24,13 @@ int32_t poc_login_export_key(const uint8_t *password, size_t password_len,
                              const uint8_t *record, size_t record_len,
                              uint8_t *export_key_out /* 32 bytes */);
 
-int32_t poc_wrap_mk(const uint8_t *export_key /* 32 */, const uint8_t *salt /* 16 */,
+int32_t poc_wrap_mk(const uint8_t *export_key, size_t export_key_len,
                     const uint8_t *mk /* 32 */, uint8_t *blob_out, size_t blob_cap,
                     size_t *blob_len_out);
 
-int32_t poc_unwrap_mk(const uint8_t *export_key /* 32 */, const uint8_t *blob,
-                      size_t blob_len, const uint8_t *expected_mk /* 32 */);
+int32_t poc_unwrap_mk(const uint8_t *export_key, size_t export_key_len,
+                      const uint8_t *blob, size_t blob_len,
+                      const uint8_t *expected_mk /* 32 */);
 
 #ifdef __cplusplus
 }

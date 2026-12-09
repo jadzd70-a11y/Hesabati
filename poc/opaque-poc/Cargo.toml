@@ -17,7 +17,6 @@ opaque-ke = { version = "=4.0.1", features = ["argon2", "ristretto255", "std"] }
 sha2 = "0.10"
 hkdf = "0.12"
 chacha20poly1305 = "0.10"
-zeroize = "1.8"
 # Same rand version opaque-ke uses; the `getrandom` feature is what makes
 # `OsRng` available to a downstream crate.
 rand = { version = "0.8", features = ["getrandom"] }

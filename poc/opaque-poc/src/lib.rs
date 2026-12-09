@@ -26,7 +26,6 @@ use chacha20poly1305::{ChaCha20Poly1305, Nonce};
 use hkdf::Hkdf;
 use opaque_ke::argon2::Argon2;
 use opaque_ke::ciphersuite::CipherSuite;
-use opaque_ke::ksf::Ksf;
 use rand::rngs::OsRng;
 use opaque_ke::{
     ClientLogin, ClientLoginFinishParameters, ClientRegistration,
@@ -75,7 +74,7 @@ impl opaque_ke::ksf::Ksf for Argon2id64 {
         &self,
         input: opaque_ke::generic_array::GenericArray<u8, L>,
     ) -> Result<opaque_ke::generic_array::GenericArray<u8, L>, opaque_ke::errors::InternalError> {
-        argon2id().hash(input)
+        opaque_ke::ksf::Ksf::hash(&argon2id(), input)
     }
 }
 
@@ -212,12 +211,13 @@ pub fn kek_from_export_key(export_key: &[u8], salt: &[u8]) -> Result<[u8; 32], P
     Ok(kek)
 }
 
-/// Wrap the 32-byte master key. Output layout: `salt(16) || nonce(12) || ct+tag`.
-pub fn wrap_mk(kek: &[u8; 32], mk: &[u8; 32]) -> Vec<u8> {
-    let mut salt = [0u8; 16];
+/// Wrap the master key with an *already derived* KEK.
+/// Output layout: `nonce(12) || ciphertext+tag(48)`. No salt inside: in the real
+/// schema the HKDF salt lives in the `keyring_wraps` row, so it is never
+/// confused with a second, unused salt.
+pub fn wrap_mk_with_kek(kek: &[u8; 32], mk: &[u8; 32]) -> Vec<u8> {
     let mut nonce_bytes = [0u8; 12];
     use rand::RngCore;
-    OsRng.fill_bytes(&mut salt);
     OsRng.fill_bytes(&mut nonce_bytes);
 
     let cipher = ChaCha20Poly1305::new(chacha20poly1305::Key::from_slice(kek));
@@ -231,22 +231,19 @@ pub fn wrap_mk(kek: &[u8; 32], mk: &[u8; 32]) -> Vec<u8> {
         )
         .expect("AEAD encryption cannot fail for a 32-byte message");
 
-    let mut out = Vec::with_capacity(16 + 12 + ct.len());
-    out.extend_from_slice(&salt);
+    let mut out = Vec::with_capacity(12 + ct.len());
     out.extend_from_slice(&nonce_bytes);
     out.extend_from_slice(&ct);
     out
 }
 
-/// Unwrap: any tampering (blob, AAD, salt) fails the AEAD tag check.
-pub fn unwrap_mk(export_key: &[u8], blob: &[u8]) -> Result<[u8; 32], PocError> {
-    if blob.len() < 16 + 12 + 16 {
-        return Err(PocError("wrapped blob too short".into()));
+/// Inverse of [`wrap_mk_with_kek`]. Any tampering (blob or AAD) fails the tag.
+pub fn unwrap_mk_with_kek(kek: &[u8; 32], blob: &[u8]) -> Result<[u8; 32], PocError> {
+    if blob.len() != 12 + 32 + 16 {
+        return Err(PocError("wrapped blob has unexpected length".into()));
     }
-    let (salt, rest) = blob.split_at(16);
-    let (nonce_bytes, ct) = rest.split_at(12);
-    let kek = kek_from_export_key(export_key, salt)?;
-    let cipher = ChaCha20Poly1305::new(chacha20poly1305::Key::from_slice(&kek));
+    let (nonce_bytes, ct) = blob.split_at(12);
+    let cipher = ChaCha20Poly1305::new(chacha20poly1305::Key::from_slice(kek));
     let pt = cipher
         .decrypt(
             Nonce::from_slice(nonce_bytes),
@@ -262,6 +259,33 @@ pub fn unwrap_mk(export_key: &[u8], blob: &[u8]) -> Result<[u8; 32], PocError> {
     }
     mk.copy_from_slice(&pt);
     Ok(mk)
+}
+
+/// End-to-end wrap: random HKDF salt is generated and stored **inside** the
+/// blob as `salt(16) || nonce(12) || ct`, so the caller only needs the
+/// password-derived export key.
+pub fn wrap_mk(export_key: &[u8], mk: &[u8; 32]) -> Vec<u8> {
+    let mut salt = [0u8; 16];
+    use rand::RngCore;
+    OsRng.fill_bytes(&mut salt);
+    let kek = kek_from_export_key(export_key, &salt)
+        .expect("HKDF with 32-byte output cannot fail");
+    let inner = wrap_mk_with_kek(&kek, mk);
+    let mut out = Vec::with_capacity(16 + inner.len());
+    out.extend_from_slice(&salt);
+    out.extend_from_slice(&inner);
+    out
+}
+
+/// End-to-end unwrap: reads the salt out of the blob, re-derives the KEK from
+/// the export key, and returns the MK only if the AEAD tag verifies.
+pub fn unwrap_mk(export_key: &[u8], blob: &[u8]) -> Result<[u8; 32], PocError> {
+    if blob.len() != 16 + 12 + 32 + 16 {
+        return Err(PocError("wrapped blob has unexpected length".into()));
+    }
+    let (salt, inner) = blob.split_at(16);
+    let kek = kek_from_export_key(export_key, salt)?;
+    unwrap_mk_with_kek(&kek, inner)
 }
 
 // ---------------------------------------------------------------------------
@@ -350,24 +374,19 @@ pub unsafe extern "C" fn poc_login_export_key(
 #[no_mangle]
 pub unsafe extern "C" fn poc_wrap_mk(
     export_key: *const u8,
-    salt: *const u8,
+    export_key_len: usize,
     mk: *const u8,
     blob_out: *mut u8,
     blob_cap: usize,
     blob_len_out: *mut usize,
 ) -> i32 {
-    if export_key.is_null() || salt.is_null() || mk.is_null() || blob_out.is_null() {
+    if export_key.is_null() || mk.is_null() || blob_out.is_null() || blob_len_out.is_null() {
         return POC_ERR;
     }
-    let export_key = std::slice::from_raw_parts(export_key, 32);
-    let salt = std::slice::from_raw_parts(salt, 16);
+    let export_key = std::slice::from_raw_parts(export_key, export_key_len);
     let mut mk32 = [0u8; 32];
     mk32.copy_from_slice(std::slice::from_raw_parts(mk, 32));
-    let kek = match kek_from_export_key(export_key, salt) {
-        Ok(k) => k,
-        Err(_) => return POC_ERR,
-    };
-    let blob = wrap_mk(&kek, &mk32);
+    let blob = wrap_mk(export_key, &mk32);
     if blob.len() > blob_cap {
         return POC_BUFFER_TOO_SMALL;
     }
@@ -382,6 +401,7 @@ pub unsafe extern "C" fn poc_wrap_mk(
 #[no_mangle]
 pub unsafe extern "C" fn poc_unwrap_mk(
     export_key: *const u8,
+    export_key_len: usize,
     blob: *const u8,
     blob_len: usize,
     expected_mk: *const u8,
@@ -389,7 +409,7 @@ pub unsafe extern "C" fn poc_unwrap_mk(
     if export_key.is_null() || blob.is_null() || expected_mk.is_null() {
         return POC_ERR;
     }
-    let export_key = std::slice::from_raw_parts(export_key, 32);
+    let export_key = std::slice::from_raw_parts(export_key, export_key_len);
     let blob = std::slice::from_raw_parts(blob, blob_len);
     let expected = std::slice::from_raw_parts(expected_mk, 32);
     match unwrap_mk(export_key, blob) {

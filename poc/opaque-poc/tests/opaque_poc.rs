@@ -6,7 +6,8 @@
 use opaque_ke::ServerSetup;
 use rand::rngs::OsRng;
 use opaque_poc::{
-    kek_from_export_key, login, register, unwrap_mk, wrap_mk, HesabatiSuite,
+    kek_from_export_key, login, register, unwrap_mk, unwrap_mk_with_kek, wrap_mk,
+    wrap_mk_with_kek, HesabatiSuite,
 };
 
 const PASSWORD: &str = "correct horse battery staple 2027!";
@@ -56,14 +57,24 @@ fn kek_wraps_and_unwraps_the_master_key() {
     let secrets = login(&s, "user-1", PASSWORD, &record).unwrap();
 
     let mk = [7u8; 32];
-    let salt = [9u8; 16];
-    let kek = kek_from_export_key(&secrets.export_key, &salt).unwrap();
-    let blob = wrap_mk(&kek, &mk);
+    let blob = wrap_mk(&secrets.export_key, &mk);
+    assert_eq!(blob.len(), 16 + 12 + 32 + 16, "salt|nonce|ct|tag layout");
 
     // Simulate a brand-new device: only the password and the server record.
     let again = login(&s, "user-1", PASSWORD, &record).unwrap();
     let recovered = unwrap_mk(&again.export_key, &blob).expect("MK must be recoverable");
     assert_eq!(mk, recovered, "recovered master key must match exactly");
+
+    // Explicit-KEK path, used when the HKDF salt is stored in the DB row.
+    let salt = [5u8; 16];
+    let kek = kek_from_export_key(&again.export_key, &salt).unwrap();
+    let inner = wrap_mk_with_kek(&kek, &mk);
+    assert_eq!(inner.len(), 12 + 32 + 16);
+    assert_eq!(
+        unwrap_mk_with_kek(&kek, &inner).unwrap(),
+        mk,
+        "explicit-KEK path must round trip"
+    );
 }
 
 #[test]
@@ -71,22 +82,26 @@ fn tampered_or_wrong_key_cannot_unwrap() {
     let s = setup();
     let record = register(&s, "user-1", PASSWORD).unwrap();
     let secrets = login(&s, "user-1", PASSWORD, &record).unwrap();
-    let kek = kek_from_export_key(&secrets.export_key, &[1u8; 16]).unwrap();
-    let mut blob = wrap_mk(&kek, &[3u8; 32]);
+    let mut blob = wrap_mk(&secrets.export_key, &[3u8; 32]);
 
     // Flip one bit in the ciphertext.
     let last = blob.len() - 1;
     blob[last] ^= 0x01;
-    assert!(unwrap_mk(&secrets.export_key, &blob).is_err(), "tampered blob must fail");
+    assert!(
+        unwrap_mk(&secrets.export_key, &blob).is_err(),
+        "tampered blob must fail"
+    );
 
-    // A different export key must also fail.
-    let other = login(&s, "user-1", PASSWORD, &record).unwrap();
-    let fresh = wrap_mk(&kek, &[3u8; 32]);
+    let fresh = wrap_mk(&secrets.export_key, &[3u8; 32]);
     assert!(
         unwrap_mk(&[0u8; 32], &fresh).is_err(),
         "an unrelated key must not unwrap"
     );
-    assert!(unwrap_mk(&other.export_key, &fresh).is_ok(), "correct key still works");
+    assert_eq!(
+        unwrap_mk(&secrets.export_key, &fresh).unwrap(),
+        [3u8; 32],
+        "correct key still works"
+    );
 }
 
 #[test]
