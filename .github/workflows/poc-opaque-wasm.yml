@@ -110,9 +110,9 @@ jobs:
             echo '```'
             cat /tmp/protocol.log 2>/dev/null || echo "no protocol log"
             echo '```'
-            echo "### cargo build (tail)"
+            echo "### cargo build errors"
             echo '```'
-            tail -n 60 /tmp/build.log 2>/dev/null || echo "no build log"
+            grep -aE "^error|^ *\^\^\^|error\[|^ +--> |the following|note: " /tmp/build.log 2>/dev/null | head -n 40 || echo "no build log"
             echo '```'
             echo "### edge runtime log (tail)"
             echo '```'
