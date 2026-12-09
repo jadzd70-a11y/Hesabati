@@ -1,0 +1,405 @@
+//! # Hesabati — OPAQUE (RFC 9807) proof of concept
+//!
+//! **Scope of this crate: nothing else.** It is a standalone workspace member
+//! (`poc/opaque-poc`) that proves the *mechanics* the final design depends on.
+//! It is not imported by the Flutter app, it does not touch any table, and it
+//! ships no APK.
+//!
+//! What it proves, with executable evidence:
+//!
+//! 1. Registration / login round trip with `opaque-ke` 4.0.1 (the released
+//!    version whose CHANGELOG says "Synced implementation with RFC 9807").
+//! 2. The **export key** (the OPAQUE "shared secret" channel) is *stable* across
+//!    independent logins — this is the property that lets a password-derived
+//!    KEK decrypt the same wrapped master key (MK) on a brand-new device.
+//! 3. That export key is turned into a KEK via HKDF-SHA256 (domain separated
+//!    from the authentication channel) and used to AEAD-wrap a dummy 32-byte MK.
+//! 4. The server never obtains the export key or the KEK: it only ever holds
+//!    `ServerSetup` + a `ServerRegistration` record.
+//! 5. Wrong password, tampered record, and tampered wrapped blob all fail
+//!    closed (no MK).
+//! 6. A C ABI (`extern "C"`) surface — the exact ABI `dart:ffi` uses — is
+//!    exercised by `c/ffi_smoke.c`, so "Flutter FFI works" is not assumed.
+
+use chacha20poly1305::aead::{Aead, KeyInit, Payload};
+use chacha20poly1305::{ChaCha20Poly1305, Nonce};
+use hkdf::Hkdf;
+use opaque_ke::argon2::Argon2;
+use opaque_ke::ciphersuite::CipherSuite;
+use opaque_ke::ksf::Ksf;
+use rand::rngs::OsRng;
+use opaque_ke::{
+    ClientLogin, ClientLoginFinishParameters, ClientRegistration,
+    ClientRegistrationFinishParameters, CredentialFinalization, CredentialRequest,
+    CredentialResponse, RegistrationRequest, RegistrationResponse, RegistrationUpload,
+    ServerLogin, ServerLoginParameters, ServerRegistration, ServerSetup,
+};
+use sha2::Sha256;
+
+/// Domain separation: the authentication channel and the key-encryption channel
+/// are derived from the same OPAQUE export key with different labels, so a
+/// leaked session key can never be replayed as a KEK.
+pub const KEK_INFO: &[u8] = b"hesabati/kek/v1";
+pub const MK_WRAP_AAD: &[u8] = b"hesabati/mk-wrap/v1";
+
+/// Argon2id parameters we intend to ship (RFC 9106 second recommended option:
+/// 64 MiB, t=3, p=1). Recorded here so the PoC measures the real cost.
+pub const ARGON2_M_COST_KIB: u32 = 64 * 1024; // 64 MiB
+pub const ARGON2_T_COST: u32 = 3;
+pub const ARGON2_P_COST: u32 = 1;
+
+pub fn argon2_params() -> opaque_ke::argon2::Params {
+    opaque_ke::argon2::Params::new(ARGON2_M_COST_KIB, ARGON2_T_COST, ARGON2_P_COST, None)
+        .expect("argon2 params are constants and therefore valid")
+}
+
+pub fn argon2id() -> Argon2<'static> {
+    Argon2::new(
+        opaque_ke::argon2::Algorithm::Argon2id,
+        opaque_ke::argon2::Version::V0x13,
+        argon2_params(),
+    )
+}
+
+/// Argon2id KSF wrapper.
+///
+/// `opaque-ke` instantiates the KSF with `Default::default()`, so binding
+/// `type Ksf = Argon2<'static>` silently gives the *crate default* parameters.
+/// This wrapper exists to prove the parameters can be pinned to something we
+/// choose and audit (64 MiB / t=3 / p=1) instead of inheriting a default.
+#[derive(Default)]
+pub struct Argon2id64;
+
+impl opaque_ke::ksf::Ksf for Argon2id64 {
+    fn hash<L: opaque_ke::generic_array::ArrayLength<u8>>(
+        &self,
+        input: opaque_ke::generic_array::GenericArray<u8, L>,
+    ) -> Result<opaque_ke::generic_array::GenericArray<u8, L>, opaque_ke::errors::InternalError> {
+        argon2id().hash(input)
+    }
+}
+
+/// The cipher suite: ristretto255 OPRF + TripleDH(SHA-256) + Argon2id KSF.
+pub struct HesabatiSuite;
+
+impl CipherSuite for HesabatiSuite {
+    type OprfCs = opaque_ke::Ristretto255;
+    type KeyExchange = opaque_ke::TripleDh<opaque_ke::Ristretto255, Sha256>;
+    type Ksf = Argon2id64;
+}
+
+#[derive(Debug)]
+pub struct LoginSecrets {
+    /// Proves the login succeeded; never used for encryption.
+    pub session_key: Vec<u8>,
+    /// Deterministic per (password, record). Seeds the KEK. Never sent anywhere.
+    pub export_key: Vec<u8>,
+}
+
+#[derive(Debug)]
+pub struct PocError(pub String);
+
+impl std::fmt::Display for PocError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+impl std::error::Error for PocError {}
+
+fn err<E: std::fmt::Debug>(e: E) -> PocError {
+    PocError(format!("{e:?}"))
+}
+
+/// Registration: server keeps `record`, client keeps nothing but the password.
+pub fn register(
+    setup: &ServerSetup<HesabatiSuite>,
+    username: &str,
+    password: &str,
+) -> Result<Vec<u8>, PocError> {
+    let start = ClientRegistration::<HesabatiSuite>::start(&mut OsRng, password.as_bytes())
+        .map_err(err)?;
+    let request = start.message.serialize();
+
+    let server_start = ServerRegistration::<HesabatiSuite>::start(
+        setup,
+        RegistrationRequest::deserialize(&request).map_err(err)?,
+        username.as_bytes(),
+    )
+    .map_err(err)?;
+    let response = server_start.message.serialize();
+
+    let client_finish = start
+        .state
+        .finish(
+            &mut OsRng,
+            password.as_bytes(),
+            RegistrationResponse::deserialize(&response).map_err(err)?,
+            ClientRegistrationFinishParameters::default(),
+        )
+        .map_err(err)?;
+
+    let upload = client_finish.message.serialize();
+    let record = ServerRegistration::finish(
+        RegistrationUpload::<HesabatiSuite>::deserialize(&upload).map_err(err)?,
+    );
+    Ok(record.serialize().to_vec())
+}
+
+/// Login: returns session + export key, or an error (wrong password, tampered
+/// record). Nothing here is decryptable by the server.
+pub fn login(
+    setup: &ServerSetup<HesabatiSuite>,
+    username: &str,
+    password: &str,
+    record: &[u8],
+) -> Result<LoginSecrets, PocError> {
+    let client_start =
+        ClientLogin::<HesabatiSuite>::start(&mut OsRng, password.as_bytes()).map_err(err)?;
+    let request = client_start.message.serialize();
+
+    let stored =
+        ServerRegistration::<HesabatiSuite>::deserialize(record).map_err(err)?;
+    let server_start = ServerLogin::start(
+        &mut OsRng,
+        setup,
+        Some(stored),
+        CredentialRequest::deserialize(&request).map_err(err)?,
+        username.as_bytes(),
+        ServerLoginParameters::default(),
+    )
+    .map_err(err)?;
+    let response = server_start.message.serialize();
+
+    // Client-side failure point: a wrong password is detected here, before any
+    // key material is released.
+    let client_finish = client_start
+        .state
+        .finish(
+            &mut OsRng,
+            password.as_bytes(),
+            CredentialResponse::deserialize(&response).map_err(err)?,
+            ClientLoginFinishParameters::default(),
+        )
+        .map_err(err)?;
+
+    let finalization = client_finish.message.serialize();
+    let server_finish = server_start
+        .state
+        .finish(
+            CredentialFinalization::deserialize(&finalization).map_err(err)?,
+            ServerLoginParameters::default(),
+        )
+        .map_err(err)?;
+
+    // Both sides must agree on the session key, otherwise the transcript was
+    // tampered with in flight.
+    if server_finish.session_key.as_slice() != client_finish.session_key.as_slice() {
+        return Err(PocError("session key mismatch".into()));
+    }
+
+    Ok(LoginSecrets {
+        session_key: client_finish.session_key.to_vec(),
+        export_key: client_finish.export_key.to_vec(),
+    })
+}
+
+/// export_key -> KEK. `salt` is random per wrap and stored next to the blob.
+pub fn kek_from_export_key(export_key: &[u8], salt: &[u8]) -> Result<[u8; 32], PocError> {
+    let hk = Hkdf::<Sha256>::new(Some(salt), export_key);
+    let mut kek = [0u8; 32];
+    hk.expand(KEK_INFO, &mut kek).map_err(err)?;
+    Ok(kek)
+}
+
+/// Wrap the 32-byte master key. Output layout: `salt(16) || nonce(12) || ct+tag`.
+pub fn wrap_mk(kek: &[u8; 32], mk: &[u8; 32]) -> Vec<u8> {
+    let mut salt = [0u8; 16];
+    let mut nonce_bytes = [0u8; 12];
+    use rand::RngCore;
+    OsRng.fill_bytes(&mut salt);
+    OsRng.fill_bytes(&mut nonce_bytes);
+
+    let cipher = ChaCha20Poly1305::new(chacha20poly1305::Key::from_slice(kek));
+    let ct = cipher
+        .encrypt(
+            Nonce::from_slice(&nonce_bytes),
+            Payload {
+                msg: mk,
+                aad: MK_WRAP_AAD,
+            },
+        )
+        .expect("AEAD encryption cannot fail for a 32-byte message");
+
+    let mut out = Vec::with_capacity(16 + 12 + ct.len());
+    out.extend_from_slice(&salt);
+    out.extend_from_slice(&nonce_bytes);
+    out.extend_from_slice(&ct);
+    out
+}
+
+/// Unwrap: any tampering (blob, AAD, salt) fails the AEAD tag check.
+pub fn unwrap_mk(export_key: &[u8], blob: &[u8]) -> Result<[u8; 32], PocError> {
+    if blob.len() < 16 + 12 + 16 {
+        return Err(PocError("wrapped blob too short".into()));
+    }
+    let (salt, rest) = blob.split_at(16);
+    let (nonce_bytes, ct) = rest.split_at(12);
+    let kek = kek_from_export_key(export_key, salt)?;
+    let cipher = ChaCha20Poly1305::new(chacha20poly1305::Key::from_slice(&kek));
+    let pt = cipher
+        .decrypt(
+            Nonce::from_slice(nonce_bytes),
+            Payload {
+                msg: ct,
+                aad: MK_WRAP_AAD,
+            },
+        )
+        .map_err(|_| PocError("AEAD tag mismatch (wrong key or tampered data)".into()))?;
+    let mut mk = [0u8; 32];
+    if pt.len() != 32 {
+        return Err(PocError("unexpected MK length".into()));
+    }
+    mk.copy_from_slice(&pt);
+    Ok(mk)
+}
+
+// ---------------------------------------------------------------------------
+// C ABI — the same ABI `dart:ffi` binds to. Exercised by c/ffi_smoke.c.
+// ---------------------------------------------------------------------------
+
+use std::sync::OnceLock;
+
+static FFI_SETUP: OnceLock<ServerSetup<HesabatiSuite>> = OnceLock::new();
+
+fn ffi_setup() -> &'static ServerSetup<HesabatiSuite> {
+    FFI_SETUP.get_or_init(|| ServerSetup::<HesabatiSuite>::new(&mut OsRng))
+}
+
+pub const POC_OK: i32 = 0;
+pub const POC_ERR: i32 = -1;
+pub const POC_WRONG_PASSWORD: i32 = -2;
+pub const POC_TAMPERED: i32 = -3;
+pub const POC_BUFFER_TOO_SMALL: i32 = -4;
+
+/// Register a demo account. Writes the server record into `record_out`.
+/// # Safety
+/// All pointers must be valid for the lengths given.
+#[no_mangle]
+pub unsafe extern "C" fn poc_register(
+    password: *const u8,
+    password_len: usize,
+    record_out: *mut u8,
+    record_cap: usize,
+    record_len_out: *mut usize,
+) -> i32 {
+    if password.is_null() || record_out.is_null() || record_len_out.is_null() {
+        return POC_ERR;
+    }
+    let password = std::slice::from_raw_parts(password, password_len);
+    let password = match std::str::from_utf8(password) {
+        Ok(p) => p,
+        Err(_) => return POC_ERR,
+    };
+    let record = match register(ffi_setup(), "demo-user", password) {
+        Ok(r) => r,
+        Err(_) => return POC_ERR,
+    };
+    if record.len() > record_cap {
+        return POC_BUFFER_TOO_SMALL;
+    }
+    std::ptr::copy_nonoverlapping(record.as_ptr(), record_out, record.len());
+    *record_len_out = record.len();
+    POC_OK
+}
+
+/// Login and return the 32-byte export key.
+/// # Safety
+/// All pointers must be valid for the lengths given.
+#[no_mangle]
+pub unsafe extern "C" fn poc_login_export_key(
+    password: *const u8,
+    password_len: usize,
+    record: *const u8,
+    record_len: usize,
+    export_key_out: *mut u8,
+) -> i32 {
+    if password.is_null() || record.is_null() || export_key_out.is_null() {
+        return POC_ERR;
+    }
+    let password = std::slice::from_raw_parts(password, password_len);
+    let password = match std::str::from_utf8(password) {
+        Ok(p) => p,
+        Err(_) => return POC_ERR,
+    };
+    let record = std::slice::from_raw_parts(record, record_len);
+    match login(ffi_setup(), "demo-user", password, record) {
+        Ok(secrets) => {
+            let key = &secrets.export_key;
+            let n = key.len().min(32);
+            std::ptr::copy_nonoverlapping(key.as_ptr(), export_key_out, n);
+            POC_OK
+        }
+        Err(_) => POC_WRONG_PASSWORD,
+    }
+}
+
+/// Wrap a dummy MK with a KEK derived from `export_key`.
+/// # Safety
+/// All pointers must be valid for the lengths given.
+#[no_mangle]
+pub unsafe extern "C" fn poc_wrap_mk(
+    export_key: *const u8,
+    salt: *const u8,
+    mk: *const u8,
+    blob_out: *mut u8,
+    blob_cap: usize,
+    blob_len_out: *mut usize,
+) -> i32 {
+    if export_key.is_null() || salt.is_null() || mk.is_null() || blob_out.is_null() {
+        return POC_ERR;
+    }
+    let export_key = std::slice::from_raw_parts(export_key, 32);
+    let salt = std::slice::from_raw_parts(salt, 16);
+    let mut mk32 = [0u8; 32];
+    mk32.copy_from_slice(std::slice::from_raw_parts(mk, 32));
+    let kek = match kek_from_export_key(export_key, salt) {
+        Ok(k) => k,
+        Err(_) => return POC_ERR,
+    };
+    let blob = wrap_mk(&kek, &mk32);
+    if blob.len() > blob_cap {
+        return POC_BUFFER_TOO_SMALL;
+    }
+    std::ptr::copy_nonoverlapping(blob.as_ptr(), blob_out, blob.len());
+    *blob_len_out = blob.len();
+    POC_OK
+}
+
+/// Unwrap and compare against an expected MK (constant-ish demo check).
+/// # Safety
+/// All pointers must be valid for the lengths given.
+#[no_mangle]
+pub unsafe extern "C" fn poc_unwrap_mk(
+    export_key: *const u8,
+    blob: *const u8,
+    blob_len: usize,
+    expected_mk: *const u8,
+) -> i32 {
+    if export_key.is_null() || blob.is_null() || expected_mk.is_null() {
+        return POC_ERR;
+    }
+    let export_key = std::slice::from_raw_parts(export_key, 32);
+    let blob = std::slice::from_raw_parts(blob, blob_len);
+    let expected = std::slice::from_raw_parts(expected_mk, 32);
+    match unwrap_mk(export_key, blob) {
+        Ok(mk) => {
+            if mk == expected {
+                POC_OK
+            } else {
+                POC_TAMPERED
+            }
+        }
+        Err(_) => POC_TAMPERED,
+    }
+}

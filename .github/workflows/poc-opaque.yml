@@ -1,0 +1,172 @@
+name: OPAQUE PoC (RFC 9807) — no APK, no DB
+
+# Proof of concept ONLY.
+# - builds/tests a standalone Rust crate in poc/opaque-poc
+# - runs the upstream RFC 9807 test vectors
+# - cross-compiles for Android arm64 and verifies 16 KB page alignment
+# - exercises the C ABI that dart:ffi binds to
+# It never touches lib/, android/, supabase/, the database, or any release.
+
+on:
+  push:
+    paths:
+      - 'poc/**'
+      - '.github/workflows/poc-opaque.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: poc-opaque-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  host:
+    name: Host — protocol tests, C ABI, evidence
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.85'
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: 'poc/opaque-poc -> target'
+
+      - name: Build
+        working-directory: poc/opaque-poc
+        run: |
+          set -euo pipefail
+          cargo build --release 2>&1 | tail -n 25
+
+      - name: Unit + integration tests
+        working-directory: poc/opaque-poc
+        run: cargo test --release -- --nocapture
+
+      - name: Evidence run (keys, wrap/unwrap, negative cases)
+        working-directory: poc/opaque-poc
+        run: cargo run --release --quiet
+
+      - name: C ABI smoke test (same ABI dart:ffi uses)
+        working-directory: poc/opaque-poc
+        run: |
+          set -euo pipefail
+          cc -O2 -Wall -I c c/ffi_smoke.c -L target/release -lopaque_poc -o /tmp/ffi_smoke
+          LD_LIBRARY_PATH=target/release /tmp/ffi_smoke | tee /tmp/ffi_smoke.log
+          grep -q 'ALL PASS' /tmp/ffi_smoke.log
+
+  rfc9807-vectors:
+    name: Upstream RFC 9807 test vectors
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.85'
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: 'upstream-opaque -> target'
+
+      - name: Fetch the exact released tag we depend on
+        run: git clone --depth 1 --branch v4.0.1 https://github.com/facebook/opaque-ke upstream-opaque
+
+      - name: Confirm the dependency version is the audited one
+        run: |
+          set -euo pipefail
+          grep -E '^version' upstream-opaque/Cargo.toml | head -1
+          grep -q 'RFC 9807' upstream-opaque/CHANGELOG.md
+          ls upstream-opaque/src/tests/rfc9807_vectors.rs
+
+      - name: Run the RFC 9807 vectors
+        working-directory: upstream-opaque
+        run: |
+          set -euo pipefail
+          cargo test --lib rfc9807 --features argon2,std -- --nocapture 2>&1 | tail -n 40
+
+      - name: Run the full upstream library suite
+        working-directory: upstream-opaque
+        run: |
+          set -euo pipefail
+          cargo test --lib --features argon2,std 2>&1 | tail -n 25
+
+  android-arm64:
+    name: Android arm64 — cross build + 16 KB page check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.85'
+          targets: aarch64-linux-android
+
+      - uses: nttld/setup-ndk@v1
+        id: ndk
+        with:
+          ndk-version: r28
+          link-to-sdk: true
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: 'poc/opaque-poc -> target'
+
+      - name: Cross-compile for arm64-v8a (minSdk 24)
+        working-directory: poc/opaque-poc
+        env:
+          NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          set -euo pipefail
+          BIN="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          ls "$BIN"/aarch64-linux-android*-clang | head -3
+          CC_aarch64_linux_android="$BIN/aarch64-linux-android24-clang"
+          AR_aarch64_linux_android="$BIN/llvm-ar"
+          CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$BIN/aarch64-linux-android24-clang"
+          export CC_aarch64_linux_android AR_aarch64_linux_android CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER
+          cargo build --release --target aarch64-linux-android
+          SO=target/aarch64-linux-android/release/libopaque_poc.so
+          ls -l "$SO"
+          sha256sum "$SO"
+          "$BIN/llvm-readelf" -h "$SO" | grep -E 'Class|Machine'
+
+      - name: Verify ELF LOAD segments are 16 KB aligned
+        working-directory: poc/opaque-poc
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import struct, sys
+          so = "target/aarch64-linux-android/release/libopaque_poc.so"
+          data = open(so, "rb").read()
+          assert data[:4] == b"\x7fELF", "not an ELF file"
+          assert data[4] == 2, "expected ELF64"
+          e_phoff, = struct.unpack_from("<Q", data, 0x20)
+          e_phentsize, e_phnum = struct.unpack_from("<HH", data, 0x36)
+          aligns = []
+          for i in range(e_phnum):
+              off = e_phoff + i * e_phentsize
+              p_type, = struct.unpack_from("<I", data, off)
+              p_align, = struct.unpack_from("<Q", data, off + 0x30)
+              if p_type == 1:  # PT_LOAD
+                  aligns.append(p_align)
+          print("PT_LOAD p_align values:", [hex(a) for a in aligns])
+          need = 0x4000
+          bad = [a for a in aligns if a < need]
+          if bad:
+              print(f"::error::LOAD segments not 16 KB aligned: {[hex(b) for b in bad]}")
+              sys.exit(1)
+          print(f"::notice::16 KB page compatible (min p_align = {hex(min(aligns))})")
+          PY
+
+      - name: Upload the arm64 library as evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: opaque-poc-arm64
+          path: poc/opaque-poc/target/aarch64-linux-android/release/libopaque_poc.so
+          retention-days: 7
