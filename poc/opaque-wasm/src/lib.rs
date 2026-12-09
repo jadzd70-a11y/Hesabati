@@ -76,6 +76,17 @@ impl opaque_ke::rand::RngCore for HostRng {
 
 impl opaque_ke::rand::CryptoRng for HostRng {}
 
+// Any transitive dependency that asks `getrandom` for entropy is routed to the
+// same host import, so there is exactly one source of randomness.
+#[cfg(target_arch = "wasm32")]
+fn host_getrandom(buf: &mut [u8]) -> Result<(), getrandom::Error> {
+    unsafe { host_random(buf.as_mut_ptr(), buf.len()) };
+    Ok(())
+}
+
+#[cfg(target_arch = "wasm32")]
+getrandom::register_custom_getrandom!(host_getrandom);
+
 fn rng() -> HostRng {
     HostRng
 }
