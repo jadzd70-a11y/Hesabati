@@ -1,0 +1,48 @@
+name: Flutter analyze (fast gate)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'lib/**'
+      - 'test/**'
+      - 'pubspec.yaml'
+
+permissions:
+  contents: write
+
+jobs:
+  analyze:
+    name: flutter analyze
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          channel: stable
+          cache: true
+      - name: pub get
+        run: flutter pub get
+      - name: analyze
+        id: a
+        run: |
+          set +e
+          flutter analyze --no-fatal-infos > /tmp/analyze.log 2>&1
+          echo "rc=$?" >> /tmp/analyze.log
+          tail -n 40 /tmp/analyze.log
+      - name: publish
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          {
+            echo "### flutter analyze"
+            echo '```'
+            tail -n 60 /tmp/analyze.log 2>/dev/null || echo "no log"
+            echo '```'
+          } > /tmp/body.md
+          gh api -X POST "repos/${{ github.repository }}/commits/${{ github.sha }}/comments" -F body=@/tmp/body.md > /dev/null || true

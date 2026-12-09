@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
 import 'ownership_proof.dart';
+import 'local_diagnostics.dart';
 import 'security_policy.dart';
 
 /// حساب محلي معزول — كل مستخدم قاعدة بياناته الخاصة على نفس الجهاز
@@ -494,6 +495,23 @@ class AuthRepository {
   }
 
   // ---------- استلام حساب قديم بإثبات ملكية ----------
+
+  /// تقرير تشخيصي محلي (**قراءة فقط**) — متاح من شاشة تأكيد الملكية
+  /// دون فتح الحساب ودون أي كتابة في قاعدة البيانات.
+  Future<String> localDiagnosticReport() async {
+    final db = await _database;
+    var legacy = false;
+    try {
+      final rows = await db.query('accounts', limit: 1);
+      if (rows.isNotEmpty) {
+        legacy = isLegacyStoredHash(
+          rows.first['pin_hash'] as String,
+          rows.first['salt'] as String,
+        );
+      }
+    } catch (_) {}
+    return LocalDiagnostics.report(db, isLegacyHash: legacy);
+  }
 
   /// الحالة الأمنية لحساب — تُستخدم لعرض رسالة واضحة بدل رفض غامض.
   Future<AccountSecurityState> securityStateFor(String phone) async {

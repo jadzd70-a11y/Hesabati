@@ -45,6 +45,27 @@ class _RecoverScreenState extends State<RecoverScreen> {
     super.dispose();
   }
 
+  /// يعرض تقريراً محلياً للقراءة فقط: لا يفتح الحساب ولا يكتب شيئاً.
+  Future<void> _showDiagnostics() async {
+    final report = await widget.auth.localDiagnosticReport();
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('تقرير تشخيصي محلي'),
+        content: SingleChildScrollView(
+          child: SelectableText(
+            report,
+            style: const TextStyle(fontSize: 12.5, height: 1.6),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: Text(S.close)),
+        ],
+      ),
+    );
+  }
+
   String _messageFor(ClaimStatus status) {
     switch (status) {
       case ClaimStatus.ok:
@@ -165,6 +186,17 @@ class _RecoverScreenState extends State<RecoverScreen> {
                 S.recoveryTitle,
                 textAlign: TextAlign.center,
                 style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17, color: kEmeraldDark),
+              ),
+              const SizedBox(height: 4),
+              Center(
+                child: TextButton.icon(
+                  onPressed: _busy ? null : _showDiagnostics,
+                  icon: const Icon(Icons.fact_check_outlined, size: 18, color: kEmerald),
+                  label: const Text(
+                    'تقرير تشخيصي (قراءة فقط)',
+                    style: TextStyle(color: kEmerald, fontWeight: FontWeight.w700, fontSize: 12.5),
+                  ),
+                ),
               ),
               const SizedBox(height: 8),
               Text(
