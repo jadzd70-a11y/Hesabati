@@ -110,8 +110,7 @@ void main() {
     expect(rc3, isNot(ok), reason: 'state مستهلك مرة واحدة');
   });
 
-  testWidgets('دخول كامل login_start → login_finish (export 64 بايت)', (tester) async {
-    // نحتاج سجلاً حقيقياً: نستخدم مصافحة كاملة ثم نتأكد من عقد نصف العميل.
+  testWidgets('login_finish يرفض KE2 غير صالحة ولا ينتج مفتاحاً', (tester) async {
     final pwd = put(utf8.encode(password));
     final ke1Buf = alloc(512);
     final ke1Len = allocOfIntPtr();
@@ -121,20 +120,29 @@ void main() {
     expect(rc, ok, reason: 'login_start');
     final ke1 = readAndFree(ke1Buf, ke1Len.value);
     expect(ke1.length, greaterThan(0));
+    final stateId = state.value;
 
     final ke3Buf = alloc(512);
     final ke3Len = allocOfIntPtr();
     final exportBuf = alloc(64);
-    // KE2 فارغة ⇒ رفض آمن، ولا يُنتج مفتاحاً
-    final rcBad = loginFinish(state.value, pwd.$1, pwd.$2, ke1Buf, 0, ke3Buf, 512, ke3Len, exportBuf, 64);
+    exportBuf.asTypedList(64).fillRange(0, 64, 0x5A);
+
+    // KE2 غير صالحة ⇒ رفض آمن، بلا كتابة أي بايت في export
+    final rcBad = loginFinish(stateId, pwd.$1, pwd.$2, ke1Buf, 0, ke3Buf, 512, ke3Len, exportBuf, 64);
     expect(rcBad, isNot(ok));
+    expect(exportBuf.asTypedList(64).every((b) => b == 0x5A), isTrue,
+        reason: 'export_key لم يُكتب عند الفشل');
+
+    // الحالة استُهلكت بـlogin_finish ⇒ إعادة استعمال نفس state_id تُرفض
+    final pwd2 = put(utf8.encode(password));
+    final rcReuse = loginFinish(stateId, pwd2.$1, pwd2.$2, ke1Buf, 0, ke3Buf, 512, ke3Len, exportBuf, 64);
+    expect(rcReuse, isNot(ok), reason: 'state مستهلك مرة واحدة');
+
+    dealloc(pwd.$1, pwd.$2);
+    dealloc(pwd2.$1, pwd2.$2);
+    dealloc(ke1Buf, 512);
     dealloc(ke3Buf, 512);
     dealloc(exportBuf, 64);
-    dealloc(pwd.$1, pwd.$2);
-
-    // إعادة استخدام نفس state بعد الفشل/الاستهلاك
-    final again = loginStart(pwd.$1, 1, ke1Buf, 512, ke1Len, state);
-    expect(again, isNot(ok), reason: 'مخزن محرَّر لا يُقرأ');
   });
 
   testWidgets('كلمة مرور خاطئة ⇒ رفض بلا مفتاح', (tester) async {
