@@ -97,35 +97,19 @@ jobs:
             fi
           done
 
-      - name: Independent tests for the seeded (durable) ops
-        id: seeded
-        shell: bash
-        run: |
-          LOG=/tmp/seeded.log
-          : > "$LOG"
-          {
-            echo "== deno =="
-            command -v deno || echo "deno: NOT ON PATH"
-            deno --version || true
-            echo "== wasm candidates =="
-            ls -l poc/opaque-wasm/target/wasm32-unknown-unknown/release/ 2>&1 || true
-            echo "== test file =="
-            ls -l poc/opaque-wasm/test/seeded_test.ts 2>&1 || true
-            echo "== run =="
-            set -x
-            deno run -A poc/opaque-wasm/test/seeded_test.ts \
-              poc/opaque-wasm/target/wasm32-unknown-unknown/release/opaque_wasm.wasm
-          } >> "$LOG" 2>&1
-          rc=$?
-          echo "rc=$rc" >> "$LOG"
-          cat "$LOG"
-          exit "$rc"
-
       - name: Run the protocol test client
         run: |
-          set -o pipefail
-          deno run -A poc/edge-function/client_test.ts http://127.0.0.1:9000 1500 \
-            2>&1 | tee /tmp/protocol.log
+          : > /tmp/protocol.log
+          echo "=== independent tests: s_login_start_seeded / s_login_finish_seeded ===" | tee -a /tmp/protocol.log
+          deno run -A poc/opaque-wasm/test/seeded_test.ts \
+            poc/opaque-wasm/target/wasm32-unknown-unknown/release/opaque_wasm.wasm 2>&1 | tee -a /tmp/protocol.log
+          seeded_rc=${PIPESTATUS[0]}
+          echo "seeded_rc=$seeded_rc" | tee -a /tmp/protocol.log
+          echo "=== protocol over HTTP ===" | tee -a /tmp/protocol.log
+          deno run -A poc/edge-function/client_test.ts http://127.0.0.1:9000 1500 2>&1 | tee -a /tmp/protocol.log
+          proto_rc=${PIPESTATUS[0]}
+          echo "protocol_rc=$proto_rc" | tee -a /tmp/protocol.log
+          [ "$seeded_rc" = "0" ] && [ "$proto_rc" = "0" ]
 
       - name: Publish results / diagnostics
         if: always()
