@@ -77,13 +77,13 @@ jobs:
           curl -fsS "https://hub.docker.com/v2/repositories/supabase/edge-runtime/tags?page_size=20" \
             | python3 -c "import sys,json;print(' '.join(t['name'] for t in json.load(sys.stdin)['results']))" \
             | tee /tmp/tags.log || echo "hub probe failed"
-          docker pull supabase/edge-runtime:latest 2>&1 | tee /tmp/docker.log | tail -n 5
+          docker pull supabase/edge-runtime:v1.81.0 2>&1 | tee /tmp/docker.log | tail -n 5
           docker run -d --name poc-edge -p 9000:9000 \
             --add-host=host.docker.internal:host-gateway \
             -v "$PWD/poc/edge-function:/home/deno/functions/poc-opaque" \
             -e POC_FLOW_TTL_MS=1500 \
             -e POC_WASM_URL=http://host.docker.internal:9001/opaque_wasm.wasm \
-            supabase/edge-runtime:latest \
+            supabase/edge-runtime:v1.81.0 \
             start --main-service /home/deno/functions/poc-opaque 2>&1 | tee -a /tmp/docker.log
           for i in $(seq 1 40); do
             if curl -fsS http://127.0.0.1:9000/opaque/health > /tmp/health.json 2>/dev/null; then
