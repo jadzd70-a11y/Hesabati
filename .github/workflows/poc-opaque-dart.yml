@@ -43,15 +43,19 @@ jobs:
         env:
           NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
         run: |
-          set -euo pipefail
+          set +e
           BIN="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          LOG=/tmp/cargo.log
+          : > "$LOG" 
 
           # arm64-v8a (الهواتف)
           mkdir -p ../../android/app/src/main/jniLibs/arm64-v8a
           env CC_aarch64_linux_android="$BIN/aarch64-linux-android24-clang" \
               AR_aarch64_linux_android="$BIN/llvm-ar" \
               CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$BIN/aarch64-linux-android24-clang" \
-              cargo build --release --target aarch64-linux-android
+              cargo build --release --target aarch64-linux-android >> "$LOG" 2>&1
+          rc=$?
+          if [ "$rc" != "0" ]; then cat "$LOG"; echo "cargo_rc=$rc" >> "$LOG"; exit $rc; fi
           cp target/aarch64-linux-android/release/libopaque_poc.so \
              ../../android/app/src/main/jniLibs/arm64-v8a/libopaque_poc.so
 
@@ -60,12 +64,27 @@ jobs:
           env CC_x86_64_linux_android="$BIN/x86_64-linux-android24-clang" \
               AR_x86_64_linux_android="$BIN/llvm-ar" \
               CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$BIN/x86_64-linux-android24-clang" \
-              cargo build --release --target x86_64-linux-android
+              cargo build --release --target x86_64-linux-android >> "$LOG" 2>&1
+          rc=$?
+          if [ "$rc" != "0" ]; then cat "$LOG"; echo "cargo_rc=$rc" >> "$LOG"; exit $rc; fi
           cp target/x86_64-linux-android/release/libopaque_poc.so \
              ../../android/app/src/main/jniLibs/x86_64/libopaque_poc.so
 
           ls -l ../../android/app/src/main/jniLibs/*/libopaque_poc.so
           sha256sum ../../android/app/src/main/jniLibs/*/libopaque_poc.so
+
+      - name: Publish cargo output
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          {
+            echo "### cargo build log"
+            echo '```'
+            tail -n 120 /tmp/cargo.log 2>/dev/null || echo "no cargo log"
+            echo '```'
+          } > /tmp/body.md
+          gh api -X POST "repos/${{ github.repository }}/commits/${{ github.sha }}/comments" -F body=@/tmp/body.md > /dev/null || true
 
       - name: Verify 16 KB page compatibility (arm64)
         working-directory: poc/opaque-poc
