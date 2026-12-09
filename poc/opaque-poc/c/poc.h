@@ -22,7 +22,7 @@ int32_t poc_register(const uint8_t *password, size_t password_len,
 
 int32_t poc_login_export_key(const uint8_t *password, size_t password_len,
                              const uint8_t *record, size_t record_len,
-                             uint8_t *export_key_out /* 32 bytes */);
+                             uint8_t *export_key_out /* 64 bytes */);
 
 int32_t poc_wrap_mk(const uint8_t *export_key, size_t export_key_len,
                     const uint8_t *mk /* 32 */, uint8_t *blob_out, size_t blob_cap,

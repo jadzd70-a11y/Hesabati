@@ -359,8 +359,10 @@ pub unsafe extern "C" fn poc_login_export_key(
     let record = std::slice::from_raw_parts(record, record_len);
     match login(ffi_setup(), "demo-user", password, record) {
         Ok(secrets) => {
+            // The export key is 64 bytes for Ristretto255/SHA-512; copy it
+            // whole so no truncation happens silently.
             let key = &secrets.export_key;
-            let n = key.len().min(32);
+            let n = key.len().min(64);
             std::ptr::copy_nonoverlapping(key.as_ptr(), export_key_out, n);
             POC_OK
         }

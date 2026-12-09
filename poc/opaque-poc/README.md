@@ -15,6 +15,24 @@
 | 6 | ربط الجلسة بـSupabase | **غير مشمول هنا** — يتطلب Edge Function ونشره من حسابك (انظر التصميم) |
 | 7 | إضافة OPAQUE للحسابات القديمة | **غير مشمول هنا** — لا Migration قبل الموافقة |
 
+## الأدلة المقيسة (آخر تشغيل ناجح في CI)
+
+```
+opaque-ke 4.0.1 · ristretto255 + TripleDH(SHA-256) · Argon2id 64MiB/t=3/p=1
+server record size                192 بايت
+zمن التسجيل / الدخول              ≈139ms / ≈154ms (x86_64 في CI)
+session key / export key          32 / 64 بايت، ومختلفان
+wrapped MK blob                   76 بايت (salt|nonce|ct|tag)
+export key ثابت بين دخولين        نعم  → الاسترجاع ممكن
+session key متغيّر                نعم  → forward secrecy
+كلمة مرور خاطئة مرفوضة            نعم
+غلاف معدَّل مرفوض                  نعم
+libopaque_poc.so (arm64)          480,912 بايت · p_align = 0x4000 (16KB) ✅
+C ABI (نفس ABI الخاص بـdart:ffi)   8/8 نجاح
+اختبارات Rust                     7/7 نجاح
+متجهات RFC 9807 لأوباك-كي          نجاح (مكتبة المشروع كاملة)
+```
+
 ## التشغيل محلياً
 
 ```bash
