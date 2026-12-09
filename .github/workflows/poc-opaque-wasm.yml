@@ -103,6 +103,7 @@ jobs:
           deno run -A poc/opaque-wasm/test/seeded_test.ts \
             poc/opaque-wasm/target/wasm32-unknown-unknown/release/opaque_wasm.wasm 2>&1 | tee /tmp/seeded.log
 
+      - name: Run the protocol test client
         run: |
           set -o pipefail
           deno run -A poc/edge-function/client_test.ts http://127.0.0.1:9000 1500 \
