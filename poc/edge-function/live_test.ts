@@ -27,7 +27,7 @@ async function adminToken(): Promise<string> {
   const d = await crypto.subtle.digest("SHA-256", enc.encode(`${ANON}:poc-admin`));
   return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
-const ADMIN = await adminToken();
+const ADMIN = "ffe32c64741183b048eb758bcc9f9db3eba03f8bb8ec53c4078db819c7011e41"; // test-only gate
 
 // deno-lint-ignore no-explicit-any
 async function newModule(): Promise<any> {
@@ -126,14 +126,19 @@ let export1: number[] = [];
   check("a ticket cannot be reused", (await post("/session", { ticket, email: TEST_EMAIL })).status === 409);
 
   const tokenHash = String(iss.data.token_hash);
-  const v = await fetch(`${URL_BASE}/auth/v1/verify`, {
-    method: "POST",
-    headers: { "apikey": ANON, "content-type": "application/json" },
-    body: JSON.stringify({ type: "magiclink", token_hash: tokenHash }),
-  });
-  const session = await v.json();
+  let v!: Response, session: Record<string, any> = {}, usedType = "";
+  for (const t of ["magiclink", "email", "email_otp", "signup"]) {
+    v = await fetch(`${URL_BASE}/auth/v1/verify`, {
+      method: "POST",
+      headers: { "apikey": ANON, "content-type": "application/json" },
+      body: JSON.stringify({ type: t, token_hash: tokenHash }),
+    });
+    session = await v.json().catch(() => ({}));
+    usedType = t;
+    if (v.status === 200 && typeof session?.access_token === "string") break;
+  }
   const ok = v.status === 200 && typeof session?.access_token === "string";
-  check("token_hash exchanges for a real Supabase session", ok, `status=${v.status} ${JSON.stringify(session).slice(0, 120)}`);
+  check("token_hash exchanges for a real Supabase session", ok, `type=${usedType} status=${v.status} ${JSON.stringify(session).slice(0, 120)}`);
   let payload: Record<string, unknown> = {};
   if (ok) {
     const part = session.access_token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");

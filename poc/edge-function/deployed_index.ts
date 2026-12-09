@@ -1,15 +1,7 @@
-// Hesabati — OPAQUE PoC Edge Function (deployed test copy).
-//
-// Isolation guarantees for this test function:
-//   * no import of any app code, no database client, no SQL;
-//   * touches nothing but Auth admin endpoints, and only for the single test
-//     user whose e-mail matches TEST_EMAIL_RE;
-//   * the app's tables (hesabati_profiles, ledger_entries, hesabati_otp_codes)
-//     and the `whatsapp-otp` function are never referenced.
-//
-// Admin actions (create/delete the throwaway test user, counts) require the
-// header `x-poc-admin`, derived from the project anon key the same way on both
-// sides: sha256(ANON_KEY + ":poc-admin").
+// Hesabati — OPAQUE PoC Edge Function (deployed test copy, v2).
+// Isolation: no app code, no database client, no SQL. Auth admin endpoints are
+// used only for the single throwaway user matching TEST_EMAIL_RE.
+// Admin header `x-poc-admin` must equal POC_ADMIN_HASH (test-only gate).
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -17,6 +9,7 @@ const TTL = Number(Deno.env.get("POC_FLOW_TTL_MS") ?? "60000");
 const WASM_URL = Deno.env.get("POC_WASM_URL") ??
   "https://raw.githubusercontent.com/jadzd70-a11y/Hesabati/a5065959d32727e991c9036bad86650ca1ea0e25/poc/edge-function/opaque_wasm.wasm";
 const TEST_EMAIL_RE = /^poc\.opaque\.[a-z0-9]+@hesabati\.invalid$/;
+const POC_ADMIN_HASH = "ffe32c64741183b048eb758bcc9f9db3eba03f8bb8ec53c4078db819c7011e41";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const SERVICE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
@@ -28,11 +21,7 @@ async function getInstance(): Promise<any> {
   if (instancePromise) return instancePromise;
   instancePromise = (async () => {
     let bytes: Uint8Array | null = null;
-    try {
-      bytes = await Deno.readFile(new URL("./opaque_wasm.wasm", import.meta.url));
-    } catch (_) {
-      bytes = null;
-    }
+    try { bytes = await Deno.readFile(new URL("./opaque_wasm.wasm", import.meta.url)); } catch { bytes = null; }
     if (!bytes) {
       const r = await fetch(WASM_URL, { cache: "no-store" });
       if (!r.ok) throw new Error(`wasm_fetch_${r.status}`);
@@ -41,11 +30,7 @@ async function getInstance(): Promise<any> {
     // deno-lint-ignore no-explicit-any
     let inst: any;
     const { instance } = await WebAssembly.instantiate(bytes, {
-      env: {
-        host_random: (ptr: number, len: number) => {
-          crypto.getRandomValues(new Uint8Array(inst.exports.memory.buffer, ptr, len));
-        },
-      },
+      env: { host_random: (ptr: number, len: number) => crypto.getRandomValues(new Uint8Array(inst.exports.memory.buffer, ptr, len)) },
     });
     inst = instance;
     return inst;
@@ -82,28 +67,29 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
-async function adminHeader(): Promise<string> {
-  const anon = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
-  const d = await crypto.subtle.digest("SHA-256", enc.encode(`${anon}:poc-admin`));
-  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-
 function path(req: Request): string {
   const p = new URL(req.url).pathname;
   const i = p.indexOf("/opaque/");
   return i >= 0 ? p.slice(i + "/opaque".length) : p;
 }
 
-function adminFetch(p: string, init: RequestInit): Promise<Response> {
+function adminFetch(p: string, init: RequestInit = { method: "GET" }): Promise<Response> {
   return fetch(`${SUPABASE_URL}${p}`, {
     ...init,
     headers: {
-      "apikey": SERVICE,
-      "authorization": `Bearer ${SERVICE}`,
+      apikey: SERVICE,
+      authorization: `Bearer ${SERVICE}`,
       "content-type": "application/json",
-      ...(init.headers as Record<string, string> ?? {}),
+      ...((init.headers as Record<string, string>) ?? {}),
     },
   });
+}
+
+async function findUserByEmail(email: string) {
+  const r = await adminFetch(`/auth/v1/admin/users?page=1&per_page=1000`);
+  const data = await r.json();
+  const users = (data.users ?? []) as Array<{ id: string; email?: string }>;
+  return users.find((u) => (u.email ?? "").toLowerCase() === email.toLowerCase()) ?? null;
 }
 
 Deno.serve(async (req) => {
@@ -118,60 +104,47 @@ Deno.serve(async (req) => {
         memory_pages: inst.exports.memory.buffer.byteLength / 65536,
         flow_ttl_ms: TTL,
         service_role_present: SERVICE.length > 0,
+        version: 2,
       });
     }
 
-    // ---- admin (guarded) ----
     if (p.includes("/admin/")) {
-      const given = req.headers.get("x-poc-admin") ?? "";
-      if (given !== await adminHeader()) return json({ error: "forbidden" }, 403);
+      if ((req.headers.get("x-poc-admin") ?? "") !== POC_ADMIN_HASH) return json({ error: "forbidden" }, 403);
 
       if (p.endsWith("/admin/bootstrap")) {
         const email = String((await req.json().catch(() => ({}))).email ?? "");
         if (!TEST_EMAIL_RE.test(email)) return json({ error: "email_not_a_test_address" }, 400);
+        const existing = await findUserByEmail(email);
+        if (existing) return json({ ok: true, created: false, id: existing.id });
         const r = await adminFetch(`/auth/v1/admin/users`, {
           method: "POST",
           body: JSON.stringify({ email, email_confirm: true }),
         });
         const text = await r.text();
-        if (r.status === 422 || r.status === 400) {
-          // already exists — look it up, never create a second one
-          const list = await adminFetch(`/auth/v1/admin/users?page=1&per_page=200`, { method: "GET" });
-          const data = await list.json();
-          const found = (data.users ?? []).find((u: { email: string }) => u.email === email);
-          return found ? json({ ok: true, created: false, id: found.id }) : json({ error: "lookup_failed", detail: text }, 502);
-        }
         if (!r.ok) return json({ error: "create_failed", detail: text.slice(0, 200) }, 502);
-        const data = JSON.parse(text);
-        return json({ ok: true, created: true, id: data.id });
+        return json({ ok: true, created: true, id: JSON.parse(text).id });
       }
-
       if (p.endsWith("/admin/user")) {
         const email = new URL(req.url).searchParams.get("email") ?? "";
-        const list = await adminFetch(`/auth/v1/admin/users?page=1&per_page=200`, { method: "GET" });
-        const data = await list.json();
-        const found = (data.users ?? []).find((u: { email: string }) => u.email === email);
-        return json({ exists: Boolean(found), id: found?.id ?? null });
+        const u = await findUserByEmail(email);
+        return json({ exists: Boolean(u), id: u?.id ?? null });
       }
-
       if (p.endsWith("/admin/stats")) {
-        const list = await adminFetch(`/auth/v1/admin/users?page=1&per_page=200`, { method: "GET" });
-        const data = await list.json();
+        const r = await adminFetch(`/auth/v1/admin/users?page=1&per_page=1000`);
+        const data = await r.json();
         return json({ users: (data.users ?? []).length });
       }
-
       if (p.endsWith("/admin/delete")) {
         const id = String((await req.json().catch(() => ({}))).id ?? "");
         if (!id) return json({ error: "missing_id" }, 400);
         const r = await adminFetch(`/auth/v1/admin/users/${id}`, { method: "DELETE" });
         return json({ ok: r.ok, status: r.status });
       }
-
       return json({ error: "unknown_admin_path" }, 404);
     }
 
     if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
-    const body = await req.json().catch(() => null) as Record<string, unknown> | null;
+    const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
     if (!body) return json({ error: "bad_json" }, 400);
     sweep();
 
@@ -185,8 +158,7 @@ Deno.serve(async (req) => {
     }
     if (p.endsWith("/login/step1")) {
       const user = String(body.user ?? "");
-      const has = call(inst, { op: "s_has_user", user });
-      if (!has.has_user) return json({ error: "unknown_user" }, 404);
+      if (!call(inst, { op: "s_has_user", user }).has_user) return json({ error: "unknown_user" }, 404);
       const r = call(inst, { op: "s_login_start", user, msg: body.msg });
       if (!r.ok) return json(r, 401);
       flows.set(r.state, { user, exp: Date.now() + TTL });
@@ -206,29 +178,26 @@ Deno.serve(async (req) => {
 
     if (p.endsWith("/session")) {
       const ticket = String(body.ticket ?? "");
-      const entry = tickets.get(ticket);
-      if (!entry) return json({ error: "unknown_or_used_ticket" }, 409);
+      if (!tickets.has(ticket)) return json({ error: "unknown_or_used_ticket" }, 409);
       tickets.delete(ticket);
       if (!SUPABASE_URL || !SERVICE) return json({ error: "session_issuance_not_configured" }, 501);
       const email = String(body.email ?? "");
       if (!email) return json({ error: "missing_email" }, 400);
 
-      // type=magiclink never creates a user: an unknown address is a 404.
+      // Explicit pre-check: `generate_link` can create a user for an unknown
+      // address, so the guard must run before it is ever called.
+      const user = await findUserByEmail(email);
+      if (!user) return json({ error: "no_such_user_no_creation" }, 404);
+
       const r = await adminFetch(`/auth/v1/admin/generate_link`, {
         method: "POST",
         body: JSON.stringify({ type: "magiclink", email }),
       });
       const text = await r.text();
-      if (!r.ok) {
-        const missing = r.status === 404 || /not.?found|does not exist/i.test(text);
-        return json(
-          { error: missing ? "no_such_user_no_creation" : "auth_error" },
-          missing ? 404 : 502,
-        );
-      }
+      if (!r.ok) return json({ error: "auth_error", detail: text.slice(0, 200) }, 502);
       const data = JSON.parse(text);
       if (!data.hashed_token) return json({ error: "no_token" }, 502);
-      return json({ ok: true, type: "magiclink", token_hash: data.hashed_token });
+      return json({ ok: true, type: "magiclink", token_hash: data.hashed_token, user_id: user.id });
     }
 
     return json({ error: "not_found", path: p }, 404);
