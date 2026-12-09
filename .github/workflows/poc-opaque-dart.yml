@@ -127,7 +127,6 @@ jobs:
 
       - name: Boot an Android emulator (manual, fully logged)
         id: emu
-        continue-on-error: true
         run: |
           set -x
           LOG="$GITHUB_WORKSPACE/ffi.log"
@@ -135,7 +134,9 @@ jobs:
           exec > >(tee -a "$LOG") 2>&1
 
           SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Android/Sdk}}"
-          echo "SDK=$SDK"
+          export PATH="$SDK/platform-tools:$SDK/emulator:$PATH"
+          ADB="$SDK/platform-tools/adb"
+          echo "SDK=$SDK"; echo "PATH=$PATH"; "$ADB" version || true
           echo "kvm=$([ -e /dev/kvm ] && echo yes || echo no)"; ls -l /dev/kvm || true
           SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
           AVDMANAGER="$SDK/cmdline-tools/latest/bin/avdmanager"
@@ -157,21 +158,21 @@ jobs:
             -memory 2048 > /tmp/emulator.log 2>&1 &
           echo "emulator_pid=$!"
 
-          adb start-server
+          "$ADB" start-server
           echo "=== waiting for boot (max 900s) ==="
           ok=0
           for i in $(seq 1 180); do
-            state="$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')"
+            state="$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')"
             if [ "$state" = "1" ]; then ok=1; echo "booted after $((i*5))s"; break; fi
             sleep 5
           done
           if [ "$ok" != "1" ]; then
             echo "::error::emulator did not boot"
             tail -n 80 /tmp/emulator.log
-            adb devices || true
+            "$ADB" devices || true
             exit 1
           fi
-          adb devices
+          "$ADB" devices
           flutter devices
 
           echo "=== running the Dart FFI test on the emulator ==="
