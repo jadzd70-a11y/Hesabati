@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write # only so a failing job can publish its log as a commit comment
 
 concurrency:
   group: poc-opaque-${{ github.ref }}
@@ -41,25 +41,26 @@ jobs:
         working-directory: poc/opaque-poc
         run: |
           set -euo pipefail
-          cargo build --release 2>&1 | tail -n 25
+          cargo build --release 2>&1 | tee /tmp/diag.log | tail -n 20
 
       - name: Unit + integration tests
         working-directory: poc/opaque-poc
         run: |
           set -o pipefail
-          cargo test --release -- --nocapture 2>&1 | tee /tmp/cargo-test.log
+          cargo test --release -- --nocapture 2>&1 | tee /tmp/diag.log
           rc=$?
           if [ "$rc" -ne 0 ]; then
-            echo "--- capturing diagnostics as annotations ---"
-            grep -aE "^(error|warning)|panicked at|assertion|left:|right:|FAILED|^test .*\.\.\. FAILED|--> " /tmp/cargo-test.log \
-              | head -n 60 | sed 's/\r//g' \
-              | while IFS= read -r line; do echo "::error::${line}"; done
+            grep -aE "^(error|warning)|panicked at|assertion|left:|right:|FAILED|--> " /tmp/diag.log \
+              | head -n 40 | sed 's/\r//g' \
+              | while IFS= read -r line; do echo "::error::${line}"; done || true
           fi
           exit "$rc"
 
       - name: Evidence run (keys, wrap/unwrap, negative cases)
         working-directory: poc/opaque-poc
-        run: cargo run --release --quiet
+        run: |
+          set -euo pipefail
+          cargo run --release --quiet 2>&1 | tee /tmp/evidence.log
 
       - name: C ABI smoke test (same ABI dart:ffi uses)
         working-directory: poc/opaque-poc
@@ -68,6 +69,19 @@ jobs:
           cc -O2 -Wall -I c c/ffi_smoke.c -L target/release -lopaque_poc -o /tmp/ffi_smoke
           LD_LIBRARY_PATH=target/release /tmp/ffi_smoke | tee /tmp/ffi_smoke.log
           grep -q 'ALL PASS' /tmp/ffi_smoke.log
+
+      - name: Publish failing log as a commit comment
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          REPO="${{ github.repository }}"
+          SHA="${{ github.sha }}"
+          BODY=$(tail -c 55000 /tmp/diag.log 2>/dev/null || echo "no diag log")
+          printf '```\n%s\n```\n' "$BODY" > /tmp/body.md
+          gh api -X POST "repos/$REPO/commits/$SHA/comments" -F body=@/tmp/body.md > /dev/null
+          echo "::notice::diagnostics published as commit comment"
 
   rfc9807-vectors:
     name: Upstream RFC 9807 test vectors
@@ -85,7 +99,15 @@ jobs:
           workspaces: 'upstream-opaque -> target'
 
       - name: Fetch the exact released tag we depend on
-        run: git clone --depth 1 --branch v4.0.1 https://github.com/facebook/opaque-ke upstream-opaque
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if git clone --depth 1 --branch v4.0.1 https://github.com/facebook/opaque-ke upstream-opaque; then
+              break
+            fi
+            echo "clone attempt $attempt failed, retrying"; rm -rf upstream-opaque; sleep 10
+          done
+          test -d upstream-opaque
 
       - name: Confirm the dependency version is the audited one
         run: |
@@ -97,14 +119,27 @@ jobs:
       - name: Run the RFC 9807 vectors
         working-directory: upstream-opaque
         run: |
-          set -euo pipefail
-          cargo test --lib rfc9807 --features argon2,std -- --nocapture 2>&1 | tail -n 40
+          set -o pipefail
+          cargo test --lib rfc9807 --features argon2,std -- --nocapture 2>&1 | tee /tmp/diag.log | tail -n 40
 
       - name: Run the full upstream library suite
         working-directory: upstream-opaque
         run: |
+          set -o pipefail
+          cargo test --lib --features argon2,std 2>&1 | tee /tmp/diag.log | tail -n 25
+
+      - name: Publish failing log as a commit comment
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
           set -euo pipefail
-          cargo test --lib --features argon2,std 2>&1 | tail -n 25
+          REPO="${{ github.repository }}"
+          SHA="${{ github.sha }}"
+          BODY=$(tail -c 55000 /tmp/diag.log 2>/dev/null || echo "no diag log")
+          printf '```\n%s\n```\n' "$BODY" > /tmp/body.md
+          gh api -X POST "repos/$REPO/commits/$SHA/comments" -F body=@/tmp/body.md > /dev/null
+          echo "::notice::diagnostics published as commit comment"
 
   android-arm64:
     name: Android arm64 — cross build + 16 KB page check
