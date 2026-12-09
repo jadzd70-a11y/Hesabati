@@ -1,15 +1,7 @@
 name: Build Hesabati Isolated Preview APK
 
 on:
-  push:
-    branches:
-      - 'arena/38ef2884-hesabati'
-      - 'arena/a2fb9b3b-hesabati'
-    paths:
-      - 'lib/**'
-      - 'test/**'
-      - 'android/**'
-      - '.github/workflows/build-test-apk.yml'
+  # معطّل مؤقتاً بأمر صاحب المشروع: لا يُبنى أي APK قبل اكتمال المراحل 2-6.
   workflow_dispatch:
     inputs:
       run_tests:

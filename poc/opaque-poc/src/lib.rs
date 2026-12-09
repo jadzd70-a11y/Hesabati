@@ -425,3 +425,23 @@ pub unsafe extern "C" fn poc_unwrap_mk(
         Err(_) => POC_TAMPERED,
     }
 }
+
+/// Allocation helper for `dart:ffi` (no extra Dart package needed).
+/// # Safety
+/// Must be released exactly once with [`poc_dealloc`] and the same length.
+#[no_mangle]
+pub extern "C" fn poc_alloc(len: usize) -> *mut u8 {
+    let mut buf = Vec::<u8>::with_capacity(len.max(1));
+    let ptr = buf.as_mut_ptr();
+    std::mem::forget(buf);
+    ptr
+}
+
+/// # Safety
+/// `ptr` must come from [`poc_alloc`] with the same `len`.
+#[no_mangle]
+pub unsafe extern "C" fn poc_dealloc(ptr: *mut u8, len: usize) {
+    if !ptr.is_null() && len > 0 {
+        drop(Vec::from_raw_parts(ptr, 0, len));
+    }
+}
