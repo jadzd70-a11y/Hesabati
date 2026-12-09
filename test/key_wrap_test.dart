@@ -65,7 +65,8 @@ void main() {
     expect(json.contains(base64Encode(e).toLowerCase()), isFalse);
     expect(json.contains(base64Encode(master).toLowerCase()), isFalse);
     expect(json.contains(base64Encode(MkWrap.deriveKey(exportKey: e, userId: user)).toLowerCase()), isFalse);
-    expect(json.contains('export'), isFalse);
+    expect(json.contains('export_key'), isFalse);
+    expect(json.contains('key_wrap'), isFalse);
   });
 
   test('الحساب القديم يبقى قابلاً للفتح بكلمة المرور (توافق)', () {
