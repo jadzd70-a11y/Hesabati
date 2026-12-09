@@ -26,7 +26,7 @@ use opaque_ke::{
     ServerRegistration, ServerSetup,
 };
 use serde::{Deserialize, Serialize};
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 
 // ---------------------------------------------------------------------------
@@ -145,20 +145,6 @@ impl opaque_ke::rand::RngCore for SeededRng {
 }
 
 impl opaque_ke::rand::CryptoRng for SeededRng {}
-
-/// Rebuilds the exact `ServerLogin` state from (user record, KE1, seed).
-fn rebuild_server_login(
-    user: &str,
-    ke1: &[u8],
-    seed: &[u8],
-    setup: &ServerSetup<Suite>,
-    record: Option<ServerRegistration<Suite>>,
-) -> Result<ServerLogin<Suite>, String> {
-    let parsed = CredentialRequest::deserialize(ke1).map_err(|e| format!("ke1: {e}"))?;
-    let mut r = seeded_rng(seed);
-    ServerLogin::start(&mut r, setup, record, parsed, user.as_bytes(), ServerLoginParameters::default())
-        .map_err(|e| format!("start: {e}"))
-}
 
 // ---------------------------------------------------------------------------
 // Cipher suite (identical on both sides — a mismatch fails the handshake)
@@ -562,7 +548,18 @@ fn dispatch(req: Req) -> Resp {
                 },
                 None => return Resp::fail("unknown user"),
             };
-            match rebuild_server_login(&req.user, &req.msg, &req.seed, setup, Some(record)) {
+            let mut seeded = seeded_rng(&req.seed);
+            match ServerLogin::start(
+                &mut seeded,
+                setup,
+                Some(record),
+                match CredentialRequest::deserialize(&req.msg) {
+                    Ok(m) => m,
+                    Err(e) => return Resp::fail(e),
+                },
+                req.user.as_bytes(),
+                ServerLoginParameters::default(),
+            ) {
                 Ok(r) => Resp {
                     msg: Some(r.message.serialize().to_vec()),
                     ..Resp::ok()
@@ -588,11 +585,21 @@ fn dispatch(req: Req) -> Resp {
                 },
                 None => return Resp::fail("unknown user"),
             };
-            let server_start =
-                match rebuild_server_login(&req.user, &req.blob, &req.seed, setup, Some(record)) {
-                    Ok(x) => x,
+            let mut seeded = seeded_rng(&req.seed);
+            let server_start = match ServerLogin::start(
+                &mut seeded,
+                setup,
+                Some(record),
+                match CredentialRequest::deserialize(&req.blob) {
+                    Ok(m) => m,
                     Err(e) => return Resp::fail(e),
-                };
+                },
+                req.user.as_bytes(),
+                ServerLoginParameters::default(),
+            ) {
+                Ok(x) => x,
+                Err(e) => return Resp::fail(e),
+            };
             match CredentialFinalization::deserialize(&req.msg) {
                 Ok(f) => match server_start.state.finish(f, ServerLoginParameters::default()) {
                     Ok(_res) => Resp::ok(),
