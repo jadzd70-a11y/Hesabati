@@ -67,3 +67,30 @@ no MK / no export key / no secret field in any request body
 ## المتوقف (يحتاج قرارك)
 
 إصدار **جلسة Supabase حقيقية** والتحقق أن `user_id` نفسه قبل وبعد الدخول، مع اختبار «بريد غير موجود لا يُنشئ حساباً»: يتطلب مستخدماً تجريبياً في مشروعك ودالة منشورة تحمل `service_role`. لم أنفّذ ذلك لأنه يمسّ مشروعك الحقيقي.
+
+---
+
+# المرحلة 2 — الدالة المنشورة وجلسة Supabase حقيقية
+
+## ما نُشر
+- الدالة `hesabati-poc-opaque` في المشروع `wjtpbherkmlseyhsbaxz` («Hesab Demo Free»)، `verify_jwt=false`، version 2.
+- ملف المصدر: `poc/edge-function/deployed_index.ts` — لا يستورد أي كود تطبيق، ولا عميل قاعدة بيانات، ولا SQL.
+- لا لمس لـ`hesabati_profiles` / `ledger_entries` / `hesabati_otp_codes` / الدالة `whatsapp-otp`، ولا لتكوين المصادقة أو RLS.
+
+## النتائج (تشغيل `48262536930`) — 23/23
+- wasm يعمل **داخل الدالة المنشورة** (`memory_pages=17`, `service_role_present=true`).
+- تسجيل/دخول KE1→KE2→KE3 ناجح؛ إعادة استخدام flow → 409؛ إعادة استخدام ticket → 409.
+- `token_hash` ← جلسة Supabase حقيقية (`type=magiclink`, 200) و`sub` **يساوي** معرّف حساب الاختبار تماماً، والدور `authenticated`.
+- عنوان غير موجود → **404 دون إنشاء حساب**، والعدد لم يتغيّر (4 → 4).
+- استرجاع MK على جهازين افتراضيين: نفس `export_key` ونفس MK.
+
+## ملاحظتان يجب أن تعرفهما
+1. **`admin.generate_link` أنشأ مستخدمين فعلاً** في أول تشغيل عندما كان فحص الوجود غائباً. لذلك صار الفحص صريحاً **قبل** الاستدعاء (وإلا لَما صحّ ادعاء «لا إنشاء تلقائي»). الأثر: 3 حسابات اختبار متبقية الآن.
+2. **`SUPABASE_URL` في أسرار GitHub يشير إلى مشروع آخر** (`ivdkenslvyvlzkggvpjq`) غير موجود في قائمة المشاريع المتاحة لحساب Supabase المتصل — أي أن التطبيق الحالي قد يكون مرتبطاً بمشروع لا يظهر لك هنا. هذه نقطة تحتاج تحقّقك.
+
+## خطة الحذف (جاهزة، تُنفَّذ بموافقتك)
+1. حذف الدالة: `delete_edge_function(project_ref=wjtpbherkmlseyhsbaxz, function_slug=hesabati-poc-opaque)`.
+2. حذف حسابات الاختبار: `delete from auth.users where email like 'poc.opaque.%@hesabati.invalid';` (3 حالياً، والحساب الحقيقي الوحيد يبقى).
+3. حذف الـworkflow المؤقت `poc-opaque-live.yml` (اختياري) وإبقاء `poc/` كوثيقة.
+4. التحقق بعد الحذف: `select count(*) from auth.users;` = 1، و`list_edge_functions` تُظهر `whatsapp-otp` فقط.
+5. لا شيء آخر أُنشئ: لا جدول، لا سرّ، لا migration، لا APK.
