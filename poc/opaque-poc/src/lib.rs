@@ -672,3 +672,168 @@ pub unsafe extern "C" fn poc_c_login_finish(
     std::ptr::copy_nonoverlapping(export.as_ptr(), export_out, export.len());
     POC_OK
 }
+
+// ---------------------------------------------------------------------------
+// Split server ABI — النصف الخادم لنفس بروتوكول OPAQUE (نفس ServerSetup
+// ونفس المعاملات). يخدم اختبار الدورة الكاملة على الجهاز فقط.
+// ---------------------------------------------------------------------------
+
+struct SrvState {
+    records: HashMap<Vec<u8>, Vec<u8>>,
+    pending: HashMap<u32, ServerLogin<HesabatiSuite>>,
+    next: u32,
+}
+
+fn srv() -> &'static Mutex<SrvState> {
+    static S: OnceLock<Mutex<SrvState>> = OnceLock::new();
+    S.get_or_init(|| {
+        Mutex::new(SrvState { records: HashMap::new(), pending: HashMap::new(), next: 1 })
+    })
+}
+
+/// # Safety
+/// All pointers must be valid for the lengths given.
+#[no_mangle]
+pub unsafe extern "C" fn poc_s_reg_start(
+    user: *const u8,
+    user_len: usize,
+    req: *const u8,
+    req_len: usize,
+    resp_out: *mut u8,
+    resp_cap: usize,
+    resp_len_out: *mut usize,
+) -> i32 {
+    if user.is_null() || req.is_null() {
+        return POC_ERR;
+    }
+    let user = std::slice::from_raw_parts(user, user_len);
+    let parsed = match CredentialRequest::deserialize(std::slice::from_raw_parts(req, req_len)) {
+        Ok(v) => v,
+        Err(_) => return POC_ERR,
+    };
+    let started = match ServerRegistration::<HesabatiSuite>::start(ffi_setup(), parsed, user) {
+        Ok(v) => v,
+        Err(_) => return POC_ERR,
+    };
+    copy_out(&started.message.serialize(), resp_out, resp_cap, resp_len_out)
+}
+
+/// # Safety
+/// All pointers must be valid for the lengths given.
+#[no_mangle]
+pub unsafe extern "C" fn poc_s_reg_finish(
+    user: *const u8,
+    user_len: usize,
+    upload: *const u8,
+    upload_len: usize,
+) -> i32 {
+    if user.is_null() || upload.is_null() {
+        return POC_ERR;
+    }
+    let user = std::slice::from_raw_parts(user, user_len).to_vec();
+    let up = match RegistrationUpload::<HesabatiSuite>::deserialize(std::slice::from_raw_parts(
+        upload, upload_len,
+    )) {
+        Ok(v) => v,
+        Err(_) => return POC_ERR,
+    };
+    let record = ServerRegistration::<HesabatiSuite>::finish(up).serialize().to_vec();
+    let mut g = match srv().lock() {
+        Ok(g) => g,
+        Err(_) => return POC_ERR,
+    };
+    g.records.insert(user, record);
+    POC_OK
+}
+
+/// # Safety
+/// All pointers must be valid for the lengths given.
+#[no_mangle]
+pub unsafe extern "C" fn poc_s_login_start(
+    user: *const u8,
+    user_len: usize,
+    ke1: *const u8,
+    ke1_len: usize,
+    ke2_out: *mut u8,
+    ke2_cap: usize,
+    ke2_len_out: *mut usize,
+    state_out: *mut u32,
+) -> i32 {
+    if user.is_null() || ke1.is_null() || state_out.is_null() {
+        return POC_ERR;
+    }
+    let user = std::slice::from_raw_parts(user, user_len).to_vec();
+    let parsed = match CredentialRequest::deserialize(std::slice::from_raw_parts(ke1, ke1_len)) {
+        Ok(v) => v,
+        Err(_) => return POC_ERR,
+    };
+    let record = {
+        let g = match srv().lock() {
+            Ok(g) => g,
+            Err(_) => return POC_ERR,
+        };
+        match g.records.get(&user) {
+            Some(r) => r.clone(),
+            None => return POC_ERR,
+        }
+    };
+    let reg = match ServerRegistration::<HesabatiSuite>::deserialize(&record) {
+        Ok(v) => v,
+        Err(_) => return POC_ERR,
+    };
+    let started = match ServerLogin::start(
+        &mut OsRng,
+        ffi_setup(),
+        Some(reg),
+        parsed,
+        &user,
+        ServerLoginParameters::default(),
+    ) {
+        Ok(v) => v,
+        Err(_) => return POC_ERR,
+    };
+    let rc = copy_out(&started.message.serialize(), ke2_out, ke2_cap, ke2_len_out);
+    if rc != POC_OK {
+        return rc;
+    }
+    let mut g = match srv().lock() {
+        Ok(g) => g,
+        Err(_) => return POC_ERR,
+    };
+    let id = g.next;
+    g.next = g.next.wrapping_add(1);
+    g.pending.insert(id, started.state);
+    *state_out = id;
+    POC_OK
+}
+
+/// # Safety
+/// All pointers must be valid for the lengths given.
+#[no_mangle]
+pub unsafe extern "C" fn poc_s_login_finish(
+    state_id: u32,
+    ke3: *const u8,
+    ke3_len: usize,
+) -> i32 {
+    if ke3.is_null() {
+        return POC_ERR;
+    }
+    let state = {
+        let mut g = match srv().lock() {
+            Ok(g) => g,
+            Err(_) => return POC_ERR,
+        };
+        match g.pending.remove(&state_id) {
+            Some(s) => s,
+            None => return POC_ERR,
+        }
+    };
+    let fin = match CredentialFinalization::deserialize(std::slice::from_raw_parts(ke3, ke3_len)) {
+        Ok(v) => v,
+        Err(_) => return POC_ERR,
+    };
+    match state.finish(fin, ServerLoginParameters::default()) {
+        Ok(_) => POC_OK,
+        Err(_) => POC_WRONG_PASSWORD,
+    }
+}
