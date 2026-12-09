@@ -42,9 +42,10 @@ jobs:
 
       - name: Run the live test
         env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
-          FN_BASE: ${{ secrets.SUPABASE_URL }}/functions/v1/hesabati-poc-opaque
+          # Public values of the connected project (URL + publishable anon key).
+          SUPABASE_URL: https://wjtpbherkmlseyhsbaxz.supabase.co
+          SUPABASE_ANON_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6IndqdHBiaGVya21sc2V5aHNiYXh6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU5ODc5NTAsImV4cCI6MjExMTU2Mzk1MH0._Z9o010_YG53gWE-Sf6k2glk06mK6B8yg1IdrKvLWVk
+          FN_BASE: https://wjtpbherkmlseyhsbaxz.supabase.co/functions/v1/hesabati-poc-opaque
         run: |
           set -o pipefail
           deno run -A poc/edge-function/live_test.ts 2>&1 | tee /tmp/live.log

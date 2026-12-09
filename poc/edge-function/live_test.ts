@@ -132,10 +132,15 @@ let export1: number[] = [];
     body: JSON.stringify({ type: "magiclink", token_hash: tokenHash }),
   });
   const session = await v.json();
-  check("token_hash exchanges for a real Supabase session", v.status === 200 && typeof session.access_token === "string", `status=${v.status}`);
-  const payload = JSON.parse(new TextDecoder().decode(
-    Uint8Array.from(atob(session.access_token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")), (ch) => ch.charCodeAt(0)),
-  ));
+  const ok = v.status === 200 && typeof session?.access_token === "string";
+  check("token_hash exchanges for a real Supabase session", ok, `status=${v.status} ${JSON.stringify(session).slice(0, 120)}`);
+  let payload: Record<string, unknown> = {};
+  if (ok) {
+    const part = session.access_token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    payload = JSON.parse(new TextDecoder().decode(
+      Uint8Array.from(atob(part.padEnd(Math.ceil(part.length / 4) * 4, "=")), (ch) => ch.charCodeAt(0)),
+    ));
+  }
   check("session belongs to the SAME user_id as the test account", payload.sub === testUserId, `${payload.sub} vs ${testUserId}`);
   check("session role is the normal authenticated role", payload.role === "authenticated");
 }
