@@ -445,3 +445,223 @@ pub unsafe extern "C" fn poc_dealloc(ptr: *mut u8, len: usize) {
         drop(Vec::from_raw_parts(ptr, 0, len));
     }
 }
+
+// ---------------------------------------------------------------------------
+// Split (network) client ABI — المرحلة 5
+//
+// `poc_register`/`poc_login_export_key` تشغّل الطرفين محلياً (إثبات مفهوم).
+// هذه الأربع تُصدِّر **نصف العميل** فقط، ليتكلم مع خادم OPAQUE حقيقي:
+//   c_reg_start  : كلمة السر ⇒ (state, KE1 = RegistrationRequest)
+//   c_reg_finish : (state, KE2 = RegistrationResponse) ⇒ upload
+//   c_login_start: كلمة السر ⇒ (state, KE1 = CredentialRequest)
+//   c_login_finish: (state, KE2 = CredentialResponse) ⇒ KE3 + export_key
+// لا يُخزَّن أي سرّ بين الاستدعاءات سوى حالة المصافحة، وتُستهلك مرة واحدة.
+// ---------------------------------------------------------------------------
+
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+
+#[derive(Default)]
+struct SplitState {
+    reg: HashMap<u32, ClientRegistration<HesabatiSuite>>,
+    login: HashMap<u32, ClientLogin<HesabatiSuite>>,
+    next: u32,
+}
+
+fn split() -> &'static Mutex<SplitState> {
+    static S: OnceLock<Mutex<SplitState>> = OnceLock::new();
+    S.get_or_init(|| Mutex::new(SplitState { reg: HashMap::new(), login: HashMap::new(), next: 1 }))
+}
+
+unsafe fn copy_out(src: &[u8], out: *mut u8, cap: usize, len_out: *mut usize) -> i32 {
+    if out.is_null() || len_out.is_null() {
+        return POC_ERR;
+    }
+    if src.len() > cap {
+        return POC_BUFFER_TOO_SMALL;
+    }
+    std::ptr::copy_nonoverlapping(src.as_ptr(), out, src.len());
+    *len_out = src.len();
+    POC_OK
+}
+
+/// يبدأ تسجيل عميل: يعيد KE1 + معرّف الحالة.
+/// # Safety
+/// All pointers must be valid for the lengths given.
+#[no_mangle]
+pub unsafe extern "C" fn poc_c_reg_start(
+    password: *const u8,
+    password_len: usize,
+    msg_out: *mut u8,
+    msg_cap: usize,
+    msg_len_out: *mut usize,
+    state_out: *mut u32,
+) -> i32 {
+    if password.is_null() || state_out.is_null() {
+        return POC_ERR;
+    }
+    let pwd = match std::str::from_utf8(std::slice::from_raw_parts(password, password_len)) {
+        Ok(p) => p,
+        Err(_) => return POC_ERR,
+    };
+    let (state, req) = match ClientRegistration::<HesabatiSuite>::start(&mut OsRng, pwd.as_bytes()) {
+        Ok(v) => v,
+        Err(_) => return POC_ERR,
+    };
+    let msg = req.serialize().to_vec();
+    let rc = copy_out(&msg, msg_out, msg_cap, msg_len_out);
+    if rc != POC_OK {
+        return rc;
+    }
+    let mut g = match split().lock() {
+        Ok(g) => g,
+        Err(_) => return POC_ERR,
+    };
+    let id = g.next;
+    g.next = g.next.wrapping_add(1);
+    g.reg.insert(id, state);
+    *state_out = id;
+    POC_OK
+}
+
+/// يكمل التسجيل: (state, KE2) ⇒ upload (يُرسل للخادم ليخزّنه).
+/// # Safety
+/// All pointers must be valid for the lengths given.
+#[no_mangle]
+pub unsafe extern "C" fn poc_c_reg_finish(
+    state_id: u32,
+    password: *const u8,
+    password_len: usize,
+    server_msg: *const u8,
+    server_msg_len: usize,
+    upload_out: *mut u8,
+    upload_cap: usize,
+    upload_len_out: *mut usize,
+) -> i32 {
+    if password.is_null() || server_msg.is_null() {
+        return POC_ERR;
+    }
+    let pwd = match std::str::from_utf8(std::slice::from_raw_parts(password, password_len)) {
+        Ok(p) => p,
+        Err(_) => return POC_ERR,
+    };
+    let state = {
+        let mut g = match split().lock() {
+            Ok(g) => g,
+            Err(_) => return POC_ERR,
+        };
+        match g.reg.remove(&state_id) {
+            Some(s) => s,
+            None => return POC_ERR,
+        }
+    };
+    let resp = match RegistrationResponse::deserialize(std::slice::from_raw_parts(server_msg, server_msg_len)) {
+        Ok(r) => r,
+        Err(_) => return POC_ERR,
+    };
+    let fin = match state.finish(
+        &mut OsRng,
+        pwd.as_bytes(),
+        resp,
+        ClientRegistrationFinishParameters::default(),
+    ) {
+        Ok(f) => f,
+        Err(_) => return POC_ERR,
+    };
+    let upload = fin.message.serialize().to_vec();
+    copy_out(&upload, upload_out, upload_cap, upload_len_out)
+}
+
+/// يبدأ دخول عميل: يعيد KE1 + معرّف الحالة.
+/// # Safety
+/// All pointers must be valid for the lengths given.
+#[no_mangle]
+pub unsafe extern "C" fn poc_c_login_start(
+    password: *const u8,
+    password_len: usize,
+    msg_out: *mut u8,
+    msg_cap: usize,
+    msg_len_out: *mut usize,
+    state_out: *mut u32,
+) -> i32 {
+    if password.is_null() || state_out.is_null() {
+        return POC_ERR;
+    }
+    let pwd = match std::str::from_utf8(std::slice::from_raw_parts(password, password_len)) {
+        Ok(p) => p,
+        Err(_) => return POC_ERR,
+    };
+    let (state, req) = match ClientLogin::<HesabatiSuite>::start(&mut OsRng, pwd.as_bytes()) {
+        Ok(v) => v,
+        Err(_) => return POC_ERR,
+    };
+    let msg = req.serialize().to_vec();
+    let rc = copy_out(&msg, msg_out, msg_cap, msg_len_out);
+    if rc != POC_OK {
+        return rc;
+    }
+    let mut g = match split().lock() {
+        Ok(g) => g,
+        Err(_) => return POC_ERR,
+    };
+    let id = g.next;
+    g.next = g.next.wrapping_add(1);
+    g.login.insert(id, state);
+    *state_out = id;
+    POC_OK
+}
+
+/// يكمل الدخول: (state, KE2) ⇒ KE3 + export_key (64 بايت).
+/// رفض الخادم يظهر هنا كفشل في `finish` — لا مفتاح استخراج.
+/// # Safety
+/// All pointers must be valid for the lengths given.
+#[no_mangle]
+pub unsafe extern "C" fn poc_c_login_finish(
+    state_id: u32,
+    password: *const u8,
+    password_len: usize,
+    server_msg: *const u8,
+    server_msg_len: usize,
+    ke3_out: *mut u8,
+    ke3_cap: usize,
+    ke3_len_out: *mut usize,
+    export_out: *mut u8,
+    export_cap: usize,
+) -> i32 {
+    if password.is_null() || server_msg.is_null() || export_out.is_null() {
+        return POC_ERR;
+    }
+    let pwd = match std::str::from_utf8(std::slice::from_raw_parts(password, password_len)) {
+        Ok(p) => p,
+        Err(_) => return POC_ERR,
+    };
+    let state = {
+        let mut g = match split().lock() {
+            Ok(g) => g,
+            Err(_) => return POC_ERR,
+        };
+        match g.login.remove(&state_id) {
+            Some(s) => s,
+            None => return POC_ERR,
+        }
+    };
+    let resp = match CredentialResponse::deserialize(std::slice::from_raw_parts(server_msg, server_msg_len)) {
+        Ok(r) => r,
+        Err(_) => return POC_ERR,
+    };
+    let fin = match state.finish(resp, ClientLoginFinishParameters::default()) {
+        Ok(f) => f,
+        Err(_) => return POC_WRONG_PASSWORD,
+    };
+    let ke3 = fin.message.serialize().to_vec();
+    let rc = copy_out(&ke3, ke3_out, ke3_cap, ke3_len_out);
+    if rc != POC_OK {
+        return rc;
+    }
+    let export = fin.export_key.to_vec();
+    if export.len() > export_cap {
+        return POC_BUFFER_TOO_SMALL;
+    }
+    std::ptr::copy_nonoverlapping(export.as_ptr(), export_out, export.len());
+    POC_OK
+}
