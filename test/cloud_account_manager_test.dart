@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io' show SocketException;
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -63,10 +64,12 @@ class FakeServer {
   late final http.Client client;
   int registerCalls = 0;
   bool failPut = false;
+  bool down = false;
   int seq = 0;
 
   FakeServer() {
     client = MockClient((req) async {
+      if (down) throw const SocketException('offline');
       final path = req.url.path.substring(
           req.url.path.indexOf('hesabati-opaque') + 'hesabati-opaque'.length);
       final body = req.body.isEmpty
@@ -250,6 +253,42 @@ void main() {
     expect(s.state, CloudState.localOnly);
     expect(await store.read(CloudKeys.session), isNull);
     expect(await store.read(CloudKeys.localKeys), isNotNull);
+  });
+
+  test('10) انقطاع الشبكة أثناء التسجيل: لا حساب ولا حالة مكسورة', () async {
+    final server = FakeServer()..down = true;
+    final store = MemoryCloudStore();
+    final m = managerFor(server, store);
+    await expectLater(m.enable(user: user, password: password), throwsA(anything));
+    expect((await m.snapshot()).state, CloudState.localOnly);
+    expect(store.data, isEmpty, reason: 'لا شيء كُتب محلياً بعد فشل الشبكة');
+    expect(server.users, isEmpty);
+
+    // الإعادة بعد عودة الشبكة تنجح، وبتسجيل واحد فقط
+    server.down = false;
+    final s = await m.enable(user: user, password: password);
+    expect(s.state, CloudState.cloudReady);
+    expect(server.registerCalls, 1);
+    expect(server.wraps[user], isNotNull);
+  });
+
+  test('11) فشل الشبكة أثناء إعادة رفع الغلاف لا يفقد المفاتيح المحلية', () async {
+    final server = FakeServer()..failPut = true;
+    final store = MemoryCloudStore();
+    final m = managerFor(server, store);
+    await expectLater(m.enable(user: user, password: password), throwsA(isA<CloudError>()));
+    expect(await store.read(CloudKeys.localKeys), isNotNull);
+
+    server.down = true;
+    await expectLater(m.retry(user: user, password: password), throwsA(anything));
+    expect((await m.snapshot()).state, CloudState.cloudSetupPending);
+    expect(await store.read(CloudKeys.localKeys), isNotNull, reason: 'لا فقدان محلي');
+
+    server.down = false;
+    server.failPut = false;
+    final s = await m.retry(user: user, password: password);
+    expect(s.state, CloudState.cloudReady);
+    expect(server.registerCalls, 1, reason: 'لا تسجيل مكرر');
   });
 
   test('9) لا كلمة مرور ولا MK ولا export_key في التخزين', () async {
