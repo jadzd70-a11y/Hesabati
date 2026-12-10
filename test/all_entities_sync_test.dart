@@ -61,22 +61,22 @@ void main() {
   }
 
   /// أنواع الكيانات كما تُسجَّل فعلياً في سجل العمليات.
+  /// الأنواع المسموح بها فعلياً في محرّك المزامنة (`SyncEngine.entityKeys`).
+  /// البنك والادخار يُخزَّنان داخل `openings` و`meta`، لذا مشمولان ضمنها.
   const kinds = <String>[
-    'shop_days',
-    'shop_expenses',
-    'shop_goods',
-    'home_income',
-    'home_expenses',
-    'home_purchases',
-    'bank_accounts',
-    'savings',
-    'transfers',
-    'opening_balances',
-    'expenses',
-    'goods',
-    'edit_history',
-    'settings',
+    'shop_days', // المحل: أيام
+    'shop_expenses', // المحل: مصاريف
+    'shop_goods', // المحل: سلع
+    'home_income', // البيت: دخل
+    'home_expenses', // البيت: مصاريف
+    'home_purchases', // البيت: مشتريات
+    'home_goods', // البيت: سلع
+    'transfers', // التحويلات
+    'openings', // الأرصدة الافتتاحية (ومنها أرصدة البنك/الادخار)
+    'audit_log', // سجل التعديلات
+    'meta', // الإعدادات
   ];
+
 
   test('كل أنواع البيانات تنتقل من جهاز إلى آخر دون فقدان', () async {
     final a = await device('a');
