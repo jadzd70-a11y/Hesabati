@@ -149,8 +149,14 @@ export function createHandler(deps: Deps) {
     const ipHeader = deps.trustedIpHeader;
     const ip = ipHeader ? (req.headers.get(ipHeader)?.trim() || null) : null;
 
+    // موضوع الحدّ: اسم المستخدم حيث وُجد، وإلا معرّف التدفق (المرحلة الثانية).
+    // بدون ذلك يصبح `/login/finish` (الذي لا يحمل اسماً) دلوًا مشتركًا بين الجميع.
+    const subject = path === "/login/finish"
+      ? `flow:${String(body.flow ?? "").slice(0, 64)}`
+      : `user:${user.slice(0, 64)}`;
+
     // كل مسار عام: حماية قبل أي عمل آخر.
-    const limited = await guard(deps, path, user.slice(0, 64), ip);
+    const limited = await guard(deps, path, subject, ip);
     if (limited) return limited;
 
     try {
