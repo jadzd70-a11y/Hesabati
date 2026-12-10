@@ -16,11 +16,11 @@
 |---|---|
 | الملف | `apk/hesabati-preview-v1.1.2+8-arm64.apk` |
 | الحجم | 21,566,425 بايت |
-| SHA-256 | `44a5ca903e74da5fd05570c2c0e484fd25e05eecd4ee9b3418c0d3ffaca4664b` |
+| SHA-256 | `7667fa3bbb27d283581716d984af6289a15965783bf4848a0e3b94a0a7098448` |
 | الحزمة / الإصدار | `ma.hesabati.preview` · `1.1.2+8` (ثابتان) |
 | التوقيع | مفتاح Preview الدائم (تحقّق آلي من بصمة الشهادة داخل CI) |
 | البنية | `arm64-v8a` |
-| تشغيل البناء | [48659010055](https://github.com/jadzd70-a11y/Hesabati/actions/runs/48659010055) — **success** (17/17 خطوة) |
+| تشغيل البناء | [48664471877](https://github.com/jadzd70-a11y/Hesabati/actions/runs/48664471877) — **success** (17/17 خطوة) |
 | التحميل المباشر | `https://github.com/jadzd70-a11y/Hesabati/raw/arena/a2fb9b3b-hesabati/apk/hesabati-preview-v1.1.2+8-arm64.apk` |
 
 **ملاحظة:** البصمة أعلاه تخصّ إعادة البناء الأخيرة (نفس الحجم، بايتات مختلفة عن بناء سابق لأن ZIP يحمل توقيتات).
@@ -71,7 +71,7 @@ poc_wrap_mk, poc_unwrap_mk  →  المفقود: لا شيء
 هذه الفحوص صارت **بوابة بناء** في `.github/workflows/build-test-apk.yml` (خطوة
 «Assert the native OPAQUE library is inside the APK»): تتحقق من وجود المكتبات الثلاث لـ arm64،
 ومن كون الملف ELF64/AArch64، ومن محاذاة 16 KB لكل `PT_LOAD`، ومن الرموز العشرة بالاسم،
-ثم تشغّل `zipalign -c -P 16 -v 4` على الحزمة كاملة. نجحت الخطوة في التشغيل 48659010055.
+ثم تشغّل `zipalign -c -P 16 -v 4` على الحزمة كاملة. نجحت الخطوة في التشغيل 48664471877.
 
 ---
 
@@ -80,7 +80,7 @@ poc_wrap_mk, poc_unwrap_mk  →  المفقود: لا شيء
 | التشغيل | ماذا يثبت | النتيجة |
 |---|---|---|
 | [48658844820](https://github.com/jadzd70-a11y/Hesabati/actions/runs/48658844820) `poc-opaque-dart` | تحميل المكتبة الأصلية + دورة OPAQUE كاملة **داخل محاكي Android** (`x86_64`, API 30): `+27 All tests passed!` | success |
-| [48659010055](https://github.com/jadzd70-a11y/Hesabati/actions/runs/48659010055) `build-test-apk` | بناء APK + بوابة المكتبة الأصلية + توقيع + `arm64-v8a` + رفع الحزمة | success |
+| [48664471877](https://github.com/jadzd70-a11y/Hesabati/actions/runs/48664471877) `build-test-apk` | بناء APK + بوابة المكتبة الأصلية + توقيع + `arm64-v8a` + رفع الحزمة | success |
 | [48657953724](https://github.com/jadzd70-a11y/Hesabati/actions/runs/48657953724) `analyze` | البوابة الأمنية الجديدة + 70 اختبار وحدة: `+70 All tests passed!` (rc=0) | success |
 | [48656511822](https://github.com/jadzd70-a11y/Hesabati/actions/runs/48656511822) | إعادة تشغيل بعد فشل عابر في Maven (HTTP 429) — نجح | success |
 
