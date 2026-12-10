@@ -69,9 +69,18 @@ void main() {
       final second = CloudIdentity.loginPasswordFromRecovery(key, iterations: 1000);
 
       expect(first, second, reason: 'نفس المفتاح يجب أن يعطي نفس الاعتماد');
-      expect(first, isNot(contains('-')));
+      // Base64URL يشمل '-' و'_' بطبيعته؛ الشرط الصحيح أنه لا يخرج عن الأبجدية.
+      expect(RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(first), isTrue);
       expect(first.length, greaterThan(40), reason: '256 بت مشفّرة Base64URL');
-      expect(key.replaceAll('-', '').contains(first), isFalse);
+      expect(first, isNot(key), reason: 'الاعتماد ليس المفتاح نفسه');
+      for (var i = 0; i < 20; i++) {
+        final k = Keyring.generateRecoveryKey().$1;
+        final cred = CloudIdentity.loginPasswordFromRecovery(k, iterations: 1000);
+        expect(cred, isNot(k), reason: 'لا يتكرر المفتاح الخام كاعتماد (تكرار $i)');
+        expect(cred.length, greaterThan(40));
+        expect(RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(cred), isTrue);
+        expect(k.replaceAll('-', '').contains(cred), isFalse);
+      }
 
       final other = Keyring.generateRecoveryKey().$1;
       expect(CloudIdentity.loginPasswordFromRecovery(other, iterations: 1000), isNot(first));
