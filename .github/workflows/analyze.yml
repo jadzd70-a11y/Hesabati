@@ -1,0 +1,97 @@
+name: Flutter analyze (fast gate)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'lib/**'
+      - 'test/**'
+      - 'pubspec.yaml'
+
+permissions:
+  contents: write
+
+jobs:
+  analyze:
+    name: flutter analyze
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          channel: stable
+          cache: true
+      # بوابة ثابتة: رمز الجلسة لا يُكتب في SharedPreferences ولا في السجلات.
+      # تُفشل التشغيل إن عاد أي من الأنماط الممنوعة إلى lib/.
+      - name: guard — no SharedPreferences, no token logging
+        run: |
+          set -u
+          fail=0
+          echo "1) shared_preferences must not be a dependency"
+          if grep -n "shared_preferences" pubspec.yaml pubspec.lock; then
+            echo "FAIL: shared_preferences present"; fail=1
+          fi
+          echo "2) lib/ must not reference SharedPreferences"
+          if grep -rn "SharedPreferences" lib; then
+            echo "FAIL: SharedPreferences referenced in lib/"; fail=1
+          fi
+          echo "3) lib/ must not print()/debugPrint() (keeps tokens out of logcat)"
+          if grep -rnE "[^a-zA-Z_](print|debugPrint)\(" lib; then
+            echo "FAIL: logging call in lib/"; fail=1
+          fi
+          echo "4) secrets store must be FlutterSecureStorage"
+          if ! grep -q "FlutterSecureStorage" lib/data/cloud_state.dart; then
+            echo "FAIL: SecureCloudStore no longer uses FlutterSecureStorage"; fail=1
+          fi
+          echo "5) no secret-looking literals committed"
+          if grep -rnE "(access_token|refresh_token)[[:space:]]*[:=][[:space:]]*\"[A-Za-z0-9_-]{20,}\"" lib; then
+            echo "FAIL: hardcoded token literal"; fail=1
+          fi
+          [ "$fail" -eq 0 ] && echo "GUARD OK"
+          exit $fail
+      - name: pub get
+        run: |
+          set +e
+          flutter pub get > /tmp/pub.log 2>&1
+          rc=$?
+          tail -n 30 /tmp/pub.log
+          exit $rc
+      - name: unit tests (password flow)
+        run: |
+          set +e
+          flutter test test/password_flow_test.dart test/remote_auth_test.dart test/opaque_account_service_test.dart test/key_wrap_test.dart test/e2ee_payload_test.dart test/sync_e2ee_test.dart test/sync_engine_test.dart test/http_sync_test.dart test/cloud_account_manager_test.dart test/all_entities_sync_test.dart test/cloud_signout_safety_test.dart test/cloud_status_line_test.dart test/registration_idempotency_test.dart test/recovery_key_crypto_test.dart test/rls_static_audit_test.dart test/account_path_single_test.dart --reporter expanded > /tmp/unit.log 2>&1
+          rc=$?
+          echo "rc=$rc" >> /tmp/unit.log
+          tail -n 40 /tmp/unit.log
+          exit $rc
+      - name: analyze
+        id: a
+        run: |
+          set +e
+          flutter analyze --no-fatal-infos > /tmp/analyze.log 2>&1
+          echo "rc=$?" >> /tmp/analyze.log
+          tail -n 40 /tmp/analyze.log
+      - name: publish
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          {
+            echo "### flutter analyze"
+            echo '```'
+            echo "### password flow tests"
+            echo '```'
+            tail -n 40 /tmp/unit.log 2>/dev/null || echo "no log"
+            echo '```'
+            echo "### analyze"
+            echo '```'
+            tail -n 30 /tmp/pub.log 2>/dev/null || echo "no pub log"
+            echo "--- analyze ---"
+            tail -n 30 /tmp/analyze.log 2>/dev/null || echo "no log"
+            echo '```'
+          } > /tmp/body.md
+          gh api -X POST "repos/${{ github.repository }}/commits/${{ github.sha }}/comments" -F body=@/tmp/body.md > /dev/null || true

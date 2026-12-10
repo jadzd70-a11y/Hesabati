@@ -7,6 +7,7 @@ import '../../data/auth_repository.dart';
 import '../widgets.dart';
 import 'auth_scaffold.dart';
 import 'recover_screen.dart';
+import 'password_screen.dart';
 import 'register_screen.dart';
 
 /// تسجيل الدخول — رقم الهاتف + الرمز السري
@@ -75,6 +76,7 @@ class _LoginScreenState extends State<LoginScreen> {
           AuthErrorCode.notFound => S.accountNotFound,
           AuthErrorCode.wrongPin => S.wrongPinRetry,
           AuthErrorCode.locked => S.lockedOut,
+          AuthErrorCode.legacyAccountLocked => S.legacyAccountLockedMsg,
           _ => S.errorGeneric,
         };
       });
@@ -188,13 +190,28 @@ class _LoginScreenState extends State<LoginScreen> {
               children: [
                 TextButton(
                   onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => RecoverScreen(auth: widget.auth)),
+                    MaterialPageRoute(
+                      builder: (_) => RecoverScreen(auth: widget.auth, initialPhone: _phone.text),
+                    ),
                   ),
-                  child: Text(S.forgotPin, style: const TextStyle(color: kEmerald, fontWeight: FontWeight.w700, fontSize: 12.5)),
+                  child: Text(S.recoverAccountLink, style: const TextStyle(color: kEmerald, fontWeight: FontWeight.w700, fontSize: 12.5)),
                 ),
                 TextButton(
                   onPressed: _openRegister,
                   child: Text(S.createAccount, style: const TextStyle(color: kEmerald, fontWeight: FontWeight.w700, fontSize: 12.5)),
+                ),
+                TextButton(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => PasswordScreen(
+                        userId: _phone.text.trim().isEmpty ? 'local' : 'phone-${_phone.text.trim()}',
+                      ),
+                    ),
+                  ),
+                  child: const Text(
+                    'تعيين كلمة مرور',
+                    style: TextStyle(color: kEmerald, fontWeight: FontWeight.w700, fontSize: 12.5),
+                  ),
                 ),
               ],
             ),

@@ -16,7 +16,7 @@ Future<void> main() async {
   final auth = AuthRepository(dir);
   final savedLang = await auth.getLang();
   AppLanguage.instance.setLang(savedLang == 'fr' ? AppLang.fr : AppLang.ar);
-  AppThemeMode.instance.setMode(ThemeMode.light);
+  AppThemeMode.instance.setFromString(await auth.getThemeMode());
   runApp(HesabatiApp(auth: auth));
 }
 
@@ -65,8 +65,8 @@ class _HesabatiAppState extends State<HesabatiApp> {
                 GlobalCupertinoLocalizations.delegate,
               ],
               theme: buildHesabatiTheme(),
-              darkTheme: buildHesabatiTheme(),
-              themeMode: ThemeMode.light,
+              darkTheme: buildHesabatiDarkTheme(),
+              themeMode: themeMode,
               home: _AuthGate(auth: widget.auth, serviceOverride: widget.serviceOverride),
             );
           },
@@ -98,14 +98,19 @@ class _AuthGateState extends State<_AuthGate> {
   }
 
   Future<void> _restore() async {
-    final account = await widget.auth.currentAccount();
+    // S3: صف الجلسة في قاعدة البيانات ليس دليلاً على الهوية — لا يُفتح الدفتر إلا
+    // إذا وُجد حساب مفتوح صراحةً في هذه العملية التشغيلية (بعد إدخال الرمز).
+    // إعادة تشغيل التطبيق تُفرغ هذه الحالة، فيُطلب الرمز من جديد دون حذف الحساب أو الجلسة.
+    final account = widget.auth.unlockedAccount;
+    DatabaseService? service;
     if (account != null) {
-      _service = widget.serviceOverride ?? DatabaseService(widget.auth.ledgerPathFor(account.id));
-      await _service!.database;
+      service = widget.serviceOverride ?? DatabaseService(widget.auth.ledgerPathFor(account.id));
+      await service.database;
     }
     if (!mounted) return;
     setState(() {
       _account = account;
+      _service = service;
       _checking = false;
     });
   }

@@ -1,0 +1,450 @@
+/// نقل HTTP حقيقي إلى Supabase (GoTrue للمصادقة + PostgREST للبيانات).
+///
+/// لا يستخدم حزمة `http` (غير موجودة في القفل) بل `dart:io`، ويعتمد على عقد
+/// REST القياسي فقط — بلا دوال خادم مخصّصة، كي يعمل على مشروع Supabase عادي
+/// بعد تطبيق ملف SQL المرفق في `supabase/migrations/`.
+///
+/// ما يراه الخادم: بريد، تجزئة كلمة مرور (تديرها GoTrue)، معرّفات أجهزة،
+/// وترويسات عمليات **مشفّرة**. لا يرى أي مبلغ أو اسم جدول مالي.
+library;
+
+import 'dart:convert';
+import 'dart:io';
+
+import 'sync_engine.dart';
+
+/// إعدادات المشروع — تُمرَّر عبر `--dart-define` ولا تُخزَّن في المستودع.
+class SupabaseConfig {
+  final String url;
+  final String anonKey;
+
+  const SupabaseConfig({required this.url, required this.anonKey});
+
+  bool get isConfigured => url.trim().isNotEmpty && anonKey.trim().isNotEmpty;
+
+  static const SupabaseConfig fromEnvironment = SupabaseConfig(
+    url: String.fromEnvironment('SUPABASE_URL', defaultValue: ''),
+    anonKey: String.fromEnvironment('SUPABASE_ANON_KEY', defaultValue: ''),
+  );
+}
+
+class HttpTransportException implements Exception {
+  final int statusCode;
+  final String message;
+  const HttpTransportException(this.statusCode, this.message);
+  @override
+  String toString() => 'HTTP $statusCode: $message';
+
+  /// فشل شبكة/اتصال ⇒ يُعامل كـ"بلا إنترنت" ويُعاد المحاولة.
+  bool get isOffline => statusCode == 0 || statusCode >= 500;
+}
+
+class SupabaseSession {
+  final String accessToken;
+  final String refreshToken;
+  final String userId;
+  final String email;
+
+  const SupabaseSession({
+    required this.accessToken,
+    required this.refreshToken,
+    required this.userId,
+    required this.email,
+  });
+}
+
+class SupabaseRestClient {
+  SupabaseRestClient({
+    required this.config,
+    HttpClient? httpClient,
+    this.timeout = const Duration(seconds: 20),
+  }) : _http = httpClient ?? HttpClient();
+
+  final SupabaseConfig config;
+  final Duration timeout;
+  final HttpClient _http;
+
+  Uri _uri(String path, [Map<String, String>? query]) =>
+      Uri.parse('${config.url.replaceAll(RegExp(r'/+$'), '')}$path')
+          .replace(queryParameters: query);
+
+  Map<String, String> get _baseHeaders => <String, String>{
+        'apikey': config.anonKey,
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+      };
+
+  Future<Map<String, Object?>> _send(
+    String method,
+    Uri uri, {
+    Map<String, String>? headers,
+    Object? body,
+  }) async {
+    HttpClientRequest request;
+    try {
+      request = await _http.openUrl(method, uri).timeout(timeout);
+    } on SocketException catch (e) {
+      throw HttpTransportException(0, 'لا يوجد اتصال بالشبكة: ${e.message}');
+    } catch (e) {
+      throw HttpTransportException(0, 'تعذر الاتصال: $e');
+    }
+
+    headers?.forEach(request.headers.set);
+    if (body != null) {
+      request.add(utf8.encode(jsonEncode(body)));
+    }
+
+    HttpClientResponse response;
+    try {
+      response = await request.close().timeout(timeout);
+    } on SocketException catch (e) {
+      throw HttpTransportException(0, 'انقطع الاتصال: ${e.message}');
+    }
+
+    final text = await utf8.decoder.bind(response).join();
+    final status = response.statusCode;
+    if (status < 200 || status >= 300) {
+      throw HttpTransportException(status, text.isEmpty ? 'فشل الطلب' : text);
+    }
+    if (text.trim().isEmpty) return <String, Object?>{};
+    final decoded = jsonDecode(text);
+    if (decoded is Map) return decoded.cast<String, Object?>();
+    if (decoded is List) return <String, Object?>{'items': decoded};
+    return <String, Object?>{'value': decoded};
+  }
+
+  // ---------- المصادقة (GoTrue) ----------
+
+  Future<SupabaseSession> signUp({
+    required String email,
+    required String password,
+  }) async {
+    final result = await _send(
+      'POST',
+      _uri('/auth/v1/signup'),
+      headers: _baseHeaders,
+      body: <String, Object?>{'email': email, 'password': password},
+    );
+    return _sessionFrom(result, email);
+  }
+
+  Future<SupabaseSession> signIn({
+    required String email,
+    required String password,
+  }) async {
+    final result = await _send(
+      'POST',
+      _uri('/auth/v1/token', <String, String>{'grant_type': 'password'}),
+      headers: _baseHeaders,
+      body: <String, Object?>{'email': email, 'password': password},
+    );
+    return _sessionFrom(result, email);
+  }
+
+  Future<SupabaseSession> refresh(SupabaseSession previous) async {
+    final result = await _send(
+      'POST',
+      _uri('/auth/v1/token', <String, String>{'grant_type': 'refresh_token'}),
+      headers: _baseHeaders,
+      body: <String, Object?>{'refresh_token': previous.refreshToken},
+    );
+    return _sessionFrom(result, previous.email);
+  }
+
+  /// دخول عبر مزوّد خارجي (Google) بـid_token — **بلا إنشاء حساب**.
+  ///
+  /// يستخدمه الربط والدخول معاً: إن كانت الهوية مربوطة سلفاً يعيد نفس `user_id`،
+  /// وإن لم تكن مربوطة يرفض الخادم بدل إنشاء حساب جديد (shouldCreateUser=false).
+  Future<SupabaseSession> signInWithIdToken({
+    required String provider,
+    required String idToken,
+    bool shouldCreateUser = false,
+  }) async {
+    final result = await _send(
+      'POST',
+      _uri('/auth/v1/token', <String, String>{'grant_type': 'id_token'}),
+      headers: _baseHeaders,
+      body: <String, Object?>{
+        'provider': provider,
+        'id_token': idToken,
+        'should_create_user': shouldCreateUser,
+      },
+    );
+    return _sessionFrom(result, '');
+  }
+
+  /// تبديل كود PKCE بجلسة (يستخدمه ربط Google).
+  Future<SupabaseSession> exchangePkceCode({
+    required String authCode,
+    required String codeVerifier,
+  }) async {
+    final result = await _send(
+      'POST',
+      _uri('/auth/v1/token', <String, String>{'grant_type': 'pkce'}),
+      headers: _baseHeaders,
+      body: <String, Object?>{
+        'auth_code': authCode,
+        'code_verifier': codeVerifier,
+      },
+    );
+    return _sessionFrom(result, '');
+  }
+
+  SupabaseSession _sessionFrom(Map<String, Object?> json, String email) {
+    final token = json['access_token'] as String?;
+    final user = (json['user'] as Map?)?.cast<String, Object?>();
+    final userId = user?['id'] as String? ?? json['id'] as String?;
+    if (token == null || token.isEmpty || userId == null) {
+      // حساب جديد بانتظار تأكيد البريد — لا جلسة بعد.
+      throw const HttpTransportException(
+        401,
+        'تعذر بدء الجلسة. إن كان الحساب جديداً فأكّد البريد الإلكتروني ثم سجّل الدخول.',
+      );
+    }
+    return SupabaseSession(
+      accessToken: token,
+      refreshToken: json['refresh_token'] as String? ?? '',
+      userId: userId,
+      email: (user?['email'] as String?) ?? email,
+    );
+  }
+
+  Map<String, String> _auth(SupabaseSession session) => <String, String>{
+        ..._baseHeaders,
+        // بلا توكن = طلب مجهول حقيقي (دور anon). إرسال مفتاح النشر كـBearer
+        // يجعل PostgREST يرفض الطلب بـ400 لأنه ليس JWT.
+        if (session.accessToken.isNotEmpty)
+          'Authorization': 'Bearer ${session.accessToken}',
+      };
+
+  // ---------- حزمة المفاتيح والأجهزة ----------
+
+  Future<void> upsertKeyring({
+    required SupabaseSession session,
+    required Map<String, Object?> keyring,
+  }) async {
+    await _send(
+      'POST',
+      _uri('/rest/v1/keyrings', <String, String>{'on_conflict': 'user_id'}),
+      headers: <String, String>{
+        ..._auth(session),
+        'Prefer': 'resolution=merge-duplicates,return=minimal',
+      },
+      body: <String, Object?>{...keyring, 'user_id': session.userId},
+    );
+  }
+
+  Future<Map<String, Object?>?> fetchKeyring(SupabaseSession session) async {
+    final result = await _send(
+      'GET',
+      _uri('/rest/v1/keyrings', <String, String>{
+        'select': '*',
+        'user_id': 'eq.${session.userId}',
+        'limit': '1',
+      }),
+      headers: _auth(session),
+    );
+    final items = (result['items'] as List?) ?? const <Object?>[];
+    if (items.isEmpty) return null;
+    return (items.first as Map).cast<String, Object?>();
+  }
+
+  Future<void> registerDevice({
+    required SupabaseSession session,
+    required String deviceId,
+    required String deviceName,
+    required String wrappedMasterKey,
+  }) async {
+    await _send(
+      'POST',
+      _uri('/rest/v1/devices', <String, String>{'on_conflict': 'user_id,device_id'}),
+      headers: <String, String>{
+        ..._auth(session),
+        'Prefer': 'resolution=merge-duplicates,return=minimal',
+      },
+      body: <String, Object?>{
+        'user_id': session.userId,
+        'device_id': deviceId,
+        'device_name': deviceName,
+        'wrapped_master_key': wrappedMasterKey,
+        'revoked': false,
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+      },
+    );
+  }
+
+  Future<void> revokeDevice({
+    required SupabaseSession session,
+    required String deviceId,
+  }) async {
+    await _send(
+      'PATCH',
+      _uri('/rest/v1/devices', <String, String>{
+        'user_id': 'eq.${session.userId}',
+        'device_id': 'eq.$deviceId',
+      }),
+      headers: <String, String>{
+        ..._auth(session),
+        'Prefer': 'return=minimal',
+      },
+      body: <String, Object?>{
+        'revoked': true,
+        'revoked_at': DateTime.now().toUtc().toIso8601String(),
+      },
+    );
+  }
+
+  Future<List<Map<String, Object?>>> listDevices(SupabaseSession session) async {
+    final result = await _send(
+      'GET',
+      _uri('/rest/v1/devices', <String, String>{
+        'select': '*',
+        'user_id': 'eq.${session.userId}',
+        'order': 'updated_at.desc',
+      }),
+      headers: _auth(session),
+    );
+    final items = (result['items'] as List?) ?? const <Object?>[];
+    return items.map((e) => (e as Map).cast<String, Object?>()).toList(growable: false);
+  }
+
+  /// يفتح جهازاً جديداً بحزمة المفاتيح المغلّفة له.
+  Future<String?> fetchDeviceKeyBlob({
+    required SupabaseSession session,
+    required String deviceId,
+  }) async {
+    final result = await _send(
+      'GET',
+      _uri('/rest/v1/devices', <String, String>{
+        'select': 'wrapped_master_key,revoked',
+        'user_id': 'eq.${session.userId}',
+        'device_id': 'eq.$deviceId',
+        'limit': '1',
+      }),
+      headers: _auth(session),
+    );
+    final items = (result['items'] as List?) ?? const <Object?>[];
+    if (items.isEmpty) return null;
+    final row = (items.first as Map).cast<String, Object?>();
+    if (row['revoked'] == true) return null;
+    return row['wrapped_master_key'] as String?;
+  }
+
+  // ---------- العمليات المشفّرة ----------
+
+  Future<void> pushOps({
+    required SupabaseSession session,
+    required List<Map<String, Object?>> rows,
+  }) async {
+    if (rows.isEmpty) return;
+    await _send(
+      'POST',
+      _uri('/rest/v1/ops', <String, String>{'on_conflict': 'op_id'}),
+      headers: <String, String>{
+        ..._auth(session),
+        'Prefer': 'resolution=ignore-duplicates,return=minimal',
+      },
+      body: rows
+          .map((r) => <String, Object?>{...r, 'user_id': session.userId})
+          .toList(growable: false),
+    );
+  }
+
+  Future<List<Map<String, Object?>>> pullOps({
+    required SupabaseSession session,
+    String? sinceHlc,
+  }) async {
+    final query = <String, String>{
+      'select': '*',
+      'user_id': 'eq.${session.userId}',
+      'order': 'hlc.asc',
+      if (sinceHlc != null && sinceHlc.isNotEmpty) 'hlc': 'gt.$sinceHlc',
+    };
+    final result = await _send(
+      'GET',
+      _uri('/rest/v1/ops', query),
+      headers: _auth(session),
+    );
+    final items = (result['items'] as List?) ?? const <Object?>[];
+    return items.map((e) => (e as Map).cast<String, Object?>()).toList(growable: false);
+  }
+}
+
+/// نقل مزامنة فوق العميل الحقيقي — يطبّق عقد [SyncTransport].
+///
+/// الحمولة المرفوعة هي `ciphertext` فقط: العميل يشفّر قبل الإرسال، والخادم
+/// لا يملك المفتاح. الحقول العلنية (op_id, hlc, device_id) لازمة للترتيب فقط.
+class SupabaseSyncTransport implements SyncTransport {
+  SupabaseSyncTransport({
+    required this.client,
+    required this.session,
+    required this.seal,
+    required this.open,
+  });
+
+  final SupabaseRestClient client;
+
+  /// جلسة قابلة للتحديث: الخادم قد يجدّد التوكن أثناء العمل.
+  SupabaseSession session;
+
+  /// يشفّر الحمولة قبل الرفع (يملك المفتاح الرئيسي).
+  final String Function(Map<String, Object?> payload) seal;
+
+  /// يفك تشفير الحمولة عند الجلب.
+  final Map<String, Object?> Function(String ciphertext) open;
+
+  @override
+  Future<Set<String>> push({
+    required String userId,
+    required List<Map<String, Object?>> ops,
+  }) async {
+    final rows = <Map<String, Object?>>[];
+    final accepted = <String>{};
+    for (final op in ops) {
+      // كل ما هو مالي أو بنيوي يدخل داخل الشيفرة: اسم الجدول ومفتاح الصف أيضاً.
+      final envelope = <String, Object?>{
+        'entity': op['entity'],
+        'entity_key': op['entity_key'],
+        'op_type': op['op_type'],
+        'op_group': op['op_group'],
+        'payload': op['payload'],
+      };
+      rows.add(<String, Object?>{
+        'op_id': op['op_id'],
+        'device_id': op['device_id'],
+        'hlc': op['hlc'],
+        'ciphertext': seal(envelope),
+        'created_at': op['created_at'] ?? DateTime.now().toUtc().toIso8601String(),
+      });
+      accepted.add(op['op_id'] as String);
+    }
+    await client.pushOps(session: session, rows: rows);
+    return accepted;
+  }
+
+  @override
+  Future<List<Map<String, Object?>>> pull({
+    required String userId,
+    String? sinceHlc,
+  }) async {
+    final rows = await client.pullOps(session: session, sinceHlc: sinceHlc);
+    final out = <Map<String, Object?>>[];
+    for (final row in rows) {
+      final cipher = row['ciphertext'];
+      if (cipher is! String) continue;
+      final envelope = open(cipher);
+      out.add(<String, Object?>{
+        'op_id': row['op_id'],
+        'device_id': row['device_id'],
+        'hlc': row['hlc'],
+        'entity': envelope['entity'],
+        'entity_key': envelope['entity_key'],
+        'op_type': envelope['op_type'],
+        'op_group': envelope['op_group'],
+        'payload': envelope['payload'],
+        'created_at': row['created_at'] ?? '',
+      });
+    }
+    return out;
+  }
+}

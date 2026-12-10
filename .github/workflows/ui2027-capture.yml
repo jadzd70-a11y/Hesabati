@@ -1,0 +1,251 @@
+name: UI 2027 — Live Screenshots (Light & Dark)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'arena/a2fb9b3b-hesabati'
+    paths:
+      - 'lib/ui/**'
+      - '.github/workflows/ui2027-capture.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ui2027-capture-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  capture:
+    name: Boot real app on Linux & capture 5 screens in both themes
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.ref_name }}
+          fetch-depth: 0
+
+      - name: Set up Flutter 3.50.1
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          flutter-version: '3.50.1'
+          cache: true
+          pub-cache: true
+
+      - name: Install Linux desktop & SQLite dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev \
+            libsqlite3-dev xvfb openbox imagemagick
+
+      - name: Build Linux preview host
+        run: |
+          set -uo pipefail
+          fail() {
+            msg="$(tail -n 35 "$1" | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g')"
+            echo "::error title=$2::${msg}"
+            exit 1
+          }
+          L="$(mktemp)"; flutter config --enable-linux-desktop >"$L" 2>&1 || fail "$L" "flutter config"
+          L="$(mktemp)"; flutter create --platforms=linux . >"$L" 2>&1 || fail "$L" "flutter create"
+          python3 -c 'p="linux/runner/my_application.cc"; s=open(p).read(); s=s.replace("gtk_window_set_default_size(window, 1280, 720);", "gtk_window_set_decorated(window, FALSE);\n  gtk_window_set_default_size(window, 412, 915);\n  gtk_window_fullscreen(window);"); open(p,"w").write(s)'
+          python3 -c 'p="pubspec.yaml"; s=open(p).read(); s=s.replace("  sqflite_common_ffi: ^2.4.7\n",""); s=s.replace("  sqflite: ^2.4.6\n","  sqflite: ^2.4.6\n  sqflite_common_ffi: ^2.4.7\n"); open(p,"w").write(s)'
+          L="$(mktemp)"; flutter pub get >"$L" 2>&1 || fail "$L" "pub get"
+
+          cat <<'DART' > lib/_ui2027_preview_main.dart
+          import 'dart:io';
+
+          import 'package:flutter/material.dart';
+          import 'package:flutter_localizations/flutter_localizations.dart';
+          import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+          import 'core/formatters.dart';
+          import 'core/i18n.dart';
+          import 'core/theme.dart';
+          import 'data/app_database.dart';
+          import 'data/auth_repository.dart';
+          import 'data/shop_repository.dart';
+          import 'ui/auth/login_screen.dart';
+          import 'ui/main_shell.dart';
+          import 'ui/settings/settings_screen.dart';
+
+          Future<void> main() async {
+            WidgetsFlutterBinding.ensureInitialized();
+            sqfliteFfiInit();
+            databaseFactory = databaseFactoryFfi;
+
+            final env = Platform.environment;
+            final screen = env['HS_SCREEN'] ?? 'dashboard';
+            final dark = (env['HS_THEME'] ?? 'light') == 'dark';
+
+            final dir = await Directory.systemTemp.createTemp('hs_ui2027_');
+            final auth = AuthRepository(dir.path);
+            final reg = await auth.register(
+              name: 'أحمد الإدريسي',
+              phone: '0612345678',
+              pin: '1234',
+            );
+            final account = reg.account!;
+            final service = DatabaseService(auth.ledgerPathFor(account.id));
+            await service.database;
+
+            final shop = ShopRepository(service);
+            final today = DateTime.now();
+            final yesterday = today.subtract(const Duration(days: 1));
+            await shop.saveDay(
+                date: isoDate(yesterday), lacisToday: 950, worker: 0, dailyProfit: 0);
+            await shop.addExpense(isoDate(today), 420, 'كهرباء ولوازم');
+            await shop.addGoods(isoDate(today), 1200, 'سلعة');
+            await shop.saveDay(
+                date: isoDate(today), lacisToday: 3400, worker: 800, dailyProfit: 0);
+
+            AppLanguage.instance.setLang(AppLang.ar);
+            AppThemeMode.instance.setMode(dark ? ThemeMode.dark : ThemeMode.light);
+
+            runApp(_Host(
+              screen: screen,
+              dark: dark,
+              auth: auth,
+              service: service,
+              account: account,
+            ));
+          }
+
+          class _Host extends StatelessWidget {
+            final String screen;
+            final bool dark;
+            final AuthRepository auth;
+            final DatabaseService service;
+            final HesabatiAccount account;
+
+            const _Host({
+              required this.screen,
+              required this.dark,
+              required this.auth,
+              required this.service,
+              required this.account,
+            });
+
+            Widget _body() {
+              switch (screen) {
+                case 'shop':
+                  return MainShell(
+                    service: service,
+                    auth: auth,
+                    account: account,
+                    onLoggedOut: () {},
+                    initialTab: 0,
+                  );
+                case 'home':
+                  return MainShell(
+                    service: service,
+                    auth: auth,
+                    account: account,
+                    onLoggedOut: () {},
+                    initialTab: 1,
+                  );
+                case 'bank':
+                  return MainShell(
+                    service: service,
+                    auth: auth,
+                    account: account,
+                    onLoggedOut: () {},
+                    initialTab: 2,
+                  );
+                case 'reports':
+                  return MainShell(
+                    service: service,
+                    auth: auth,
+                    account: account,
+                    onLoggedOut: () {},
+                    initialTab: 3,
+                  );
+                case 'settings':
+                  return SettingsScreen(
+                    service: service,
+                    auth: auth,
+                    account: account,
+                    onLoggedOut: () {},
+                  );
+                case 'login':
+                  return LoginScreen(auth: auth, onAuthenticated: (_) async {});
+                default:
+                  return MainShell(
+                    service: service,
+                    auth: auth,
+                    account: account,
+                    onLoggedOut: () {},
+                    initialTab: -1,
+                  );
+              }
+            }
+
+            @override
+            Widget build(BuildContext context) {
+              return MaterialApp(
+                debugShowCheckedModeBanner: false,
+                locale: const Locale('ar', 'MA'),
+                supportedLocales: const [Locale('ar', 'MA'), Locale('ar'), Locale('fr')],
+                localizationsDelegates: const [
+                  WesternDigitsMaterialLocalizationsDelegate(),
+                  GlobalMaterialLocalizations.delegate,
+                  GlobalWidgetsLocalizations.delegate,
+                  GlobalCupertinoLocalizations.delegate,
+                ],
+                theme: buildHesabatiTheme(),
+                darkTheme: buildHesabatiDarkTheme(),
+                themeMode: dark ? ThemeMode.dark : ThemeMode.light,
+                home: _body(),
+              );
+            }
+          }
+          DART
+
+          L="$(mktemp)"; flutter build linux --debug -t lib/_ui2027_preview_main.dart >"$L" 2>&1 || fail "$L" "linux build"
+
+      - name: Capture screenshots (5 screens × light/dark)
+        run: |
+          set -uo pipefail
+          mkdir -p screenshots/ui-2027
+          Xvfb :99 -screen 0 824x1830x24 -ac +extension GLX +render -noreset &
+          XVFB_PID=$!
+          sleep 2
+          export DISPLAY=:99 GDK_SCALE=2 LIBGL_ALWAYS_SOFTWARE=1
+          openbox &
+          OB_PID=$!
+          sleep 1
+
+          for screen in dashboard shop reports settings login; do
+            for theme in light dark; do
+              HS_SCREEN="$screen" HS_THEME="$theme" ./build/linux/x64/debug/bundle/hesabati &
+              APP_PID=$!
+              sleep 9
+              import -display :99 -window root "screenshots/ui-2027/${screen}-${theme}.png" || true
+              kill "$APP_PID" 2>/dev/null || true
+              wait "$APP_PID" 2>/dev/null || true
+              sleep 1
+            done
+          done
+
+          kill "$OB_PID" "$XVFB_PID" 2>/dev/null || true
+          rm -rf linux build lib/_ui2027_preview_main.dart test/widget_test.dart
+          git checkout -- pubspec.yaml pubspec.lock .metadata 2>/dev/null || true
+          ls -lh screenshots/ui-2027/
+
+      - name: Commit screenshots to branch
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f screenshots/ui-2027/*.png
+          if ! git diff --cached --quiet; then
+            git commit -m "Capture live UI 2027 screenshots (light & dark) [skip ci]"
+            git pull --rebase --autostash origin "${GITHUB_REF_NAME}"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi

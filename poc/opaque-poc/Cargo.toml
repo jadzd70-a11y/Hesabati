@@ -1,0 +1,28 @@
+[package]
+name = "opaque-poc"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+publish = false
+description = "Proof of concept: OPAQUE (RFC 9807) password authentication that yields a device-independent KEK for the Hesabati master key. Touches no app code, no database, no accounts."
+
+[lib]
+name = "opaque_poc"
+crate-type = ["rlib", "cdylib", "staticlib"]
+
+[dependencies]
+# Pinned to the last *released* (non-pre-release) opaque-ke, the version whose
+# CHANGELOG states "Synced implementation with RFC 9807".
+opaque-ke = { version = "=4.0.1", features = ["argon2", "ristretto255", "std"] }
+sha2 = "0.10"
+hkdf = "0.12"
+chacha20poly1305 = "0.10"
+# Same rand version opaque-ke uses; the `getrandom` feature is what makes
+# `OsRng` available to a downstream crate.
+rand = { version = "0.8", features = ["getrandom"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true

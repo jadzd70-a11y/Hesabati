@@ -1,0 +1,161 @@
+/// منسّق المزامنة التلقائية: يعمل بلا إنترنت، ويحاول عند توفره.
+///
+/// لا يعتمد على أي حزمة اتصال: كل محاولة تفشل تُعامل كـ"بلا شبكة" ويُعاد
+/// جدولتها، والعمليات تبقى في الطابور المحلي.
+library;
+
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
+import '../data/app_database.dart';
+import 'account_service.dart';
+import 'http_transport.dart';
+import 'op_log.dart';
+import 'sync_engine.dart';
+
+enum SyncPhase { idle, syncing, done, offline, error }
+
+@immutable
+class SyncStatus {
+  final SyncPhase phase;
+  final int pending;
+  final DateTime? lastSyncAt;
+  final String? message;
+
+  const SyncStatus({
+    required this.phase,
+    required this.pending,
+    this.lastSyncAt,
+    this.message,
+  });
+
+  const SyncStatus.initial()
+      : phase = SyncPhase.idle,
+        pending = 0,
+        lastSyncAt = null,
+        message = null;
+
+  bool get isBusy => phase == SyncPhase.syncing;
+
+  String get label {
+    switch (phase) {
+      case SyncPhase.idle:
+        return pending == 0 ? 'كل شيء محفوظ' : 'بانتظار المزامنة ($pending)';
+      case SyncPhase.syncing:
+        return 'جارٍ المزامنة…';
+      case SyncPhase.done:
+        return 'تمت المزامنة';
+      case SyncPhase.offline:
+        return 'بلا إنترنت — سيعاد المحاولة ($pending محفوظة)';
+      case SyncPhase.error:
+        return message ?? 'تعذرت المزامنة';
+    }
+  }
+}
+
+class SyncCoordinator {
+  SyncCoordinator({
+    required this.service,
+    required this.account,
+    required this.rest,
+    this.log = const OpLog(),
+  });
+
+  final DatabaseService service;
+  final AccountSession account;
+  final SupabaseRestClient rest;
+  final OpLog log;
+
+  final ValueNotifier<SyncStatus> status =
+      ValueNotifier<SyncStatus>(const SyncStatus.initial());
+
+  Timer? _timer;
+  bool _running = false;
+
+  /// يبدأ محاولات دورية. كل محاولة قصيرة ولا تعطّل الواجهة.
+  void start({Duration interval = const Duration(seconds: 45)}) {
+    stop();
+    _timer = Timer.periodic(interval, (_) => syncNow());
+    syncNow();
+  }
+
+  void stop() {
+    _timer?.cancel();
+    _timer = null;
+  }
+
+  void dispose() {
+    stop();
+    status.dispose();
+  }
+
+  Future<SyncStatus> refreshPending() async {
+    final db = await service.database;
+    final pending = await log.pendingCount(db);
+    return SyncStatus(
+      phase: status.value.phase,
+      pending: pending,
+      lastSyncAt: status.value.lastSyncAt,
+      message: status.value.message,
+    );
+  }
+
+  /// جولة واحدة. لا ترمي أبداً: كل فشل يتحول إلى حالة معروضة.
+  Future<SyncStatus> syncNow() async {
+    if (_running) return status.value;
+    _running = true;
+    final db = await service.database;
+    final pendingBefore = await log.pendingCount(db);
+
+    status.value = SyncStatus(
+      phase: SyncPhase.syncing,
+      pending: pendingBefore,
+      lastSyncAt: status.value.lastSyncAt,
+    );
+
+    try {
+      final transport = SupabaseSyncTransport(
+        client: rest,
+        session: SupabaseSession(
+          accessToken: account.accessToken,
+          refreshToken: '',
+          userId: account.userId,
+          email: account.email,
+        ),
+        seal: account.sealOp,
+        open: account.openOp,
+      );
+      final engine = SyncEngine(service: service, transport: transport, log: log);
+      final report = await engine.syncNow(userId: account.userId);
+
+      final pendingAfter = await log.pendingCount(db);
+      if (!report.ok) {
+        status.value = SyncStatus(
+          phase: report.offline ? SyncPhase.offline : SyncPhase.error,
+          pending: pendingAfter,
+          lastSyncAt: status.value.lastSyncAt,
+          message: report.error,
+        );
+      } else {
+        status.value = SyncStatus(
+          phase: SyncPhase.done,
+          pending: pendingAfter,
+          lastSyncAt: DateTime.now(),
+        );
+        await log.putState(db, OpLog.lastSyncKey, DateTime.now().toIso8601String());
+      }
+      return status.value;
+    } catch (e) {
+      status.value = SyncStatus(
+        phase: SyncPhase.offline,
+        pending: pendingBefore,
+        lastSyncAt: status.value.lastSyncAt,
+        message: e.toString(),
+      );
+      return status.value;
+    } finally {
+      _running = false;
+    }
+  }
+}

@@ -10,10 +10,10 @@ import '../../core/theme.dart';
 import '../../data/app_database.dart';
 import '../../data/auth_repository.dart';
 import '../../data/backup_repository.dart';
-import '../../data/otp_service.dart';
 import '../../services/app_update_service.dart';
 import '../../services/backup_export_service.dart';
 import '../backup/backup_options_sheet.dart';
+import 'cloud_account_screen.dart';
 import '../update/update_dialog.dart';
 import '../widgets.dart';
 import 'opening_balances_screen.dart';
@@ -45,35 +45,16 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   late final BackupRepository _backup;
-  late final OtpService _otp;
-  final _url = TextEditingController();
-  final _anonKey = TextEditingController();
-  bool _otpConfigured = false;
   bool _busy = false;
 
   @override
   void initState() {
     super.initState();
     _backup = BackupRepository(widget.service);
-    _otp = OtpService(widget.auth);
-    _loadOtp();
-  }
-
-  Future<void> _loadOtp() async {
-    final cfg = await widget.auth.getOtpConfig();
-    final configured = await widget.auth.isOtpConfigured();
-    if (!mounted) return;
-    setState(() {
-      _url.text = cfg.url;
-      _anonKey.text = cfg.anonKey;
-      _otpConfigured = configured;
-    });
   }
 
   @override
   void dispose() {
-    _url.dispose();
-    _anonKey.dispose();
     super.dispose();
   }
 
@@ -89,6 +70,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Future<void> _openCloudAccount() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => CloudAccountScreen(service: widget.service),
+      ),
+    );
   }
 
   Future<void> _restore() async {
@@ -219,6 +208,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _changePin() async {
+    final state = await widget.auth.securityStateFor(widget.account.phone);
+    if (!mounted) return;
+    if (state != AccountSecurityState.healthy) {
+      showSnack(context, state == AccountSecurityState.locked ? S.lockedOut : S.legacyAccountLockedMsg);
+      return;
+    }
     final oldCtrl = TextEditingController();
     final newCtrl = TextEditingController();
     final confirmCtrl = TextEditingController();
@@ -289,116 +284,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
       textDirection: TextDirection.ltr,
       maxLength: 12,
       decoration: InputDecoration(labelText: label, counterText: '', isDense: true),
-    );
-  }
-
-  Future<void> _openOtpSheet() async {
-    final night = nightOf(context);
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => Padding(
-        padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
-        child: StatefulBuilder(
-          builder: (ctx, setSheetState) => Container(
-            padding: const EdgeInsets.fromLTRB(18, 14, 18, 24),
-            decoration: BoxDecoration(
-              color: night ? kNightBg : kIvory,
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-            ),
-            child: SafeArea(
-              top: false,
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    SectionHeader(
-                      icon: Icons.verified_user_rounded,
-                      title: S.otpSection,
-                      trailing: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: _otpConfigured ? kGood.withValues(alpha: 0.14) : kGoldSoft.withValues(alpha: 0.6),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Text(
-                          _otpConfigured ? S.otpEnabled : S.otpDisabled,
-                          style: TextStyle(
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w800,
-                            color: _otpConfigured ? kGood : const Color(0xFF8A6D1B),
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    Text(
-                      S.otpSetupBody,
-                      style: TextStyle(fontSize: 11.5, color: night ? kNightMuted : kMuted, height: 1.55),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: _url,
-                      textDirection: TextDirection.ltr,
-                      decoration: InputDecoration(
-                        labelText: S.supabaseUrl,
-                        hintText: 'https://xxxx.supabase.co',
-                        isDense: true,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    TextField(
-                      controller: _anonKey,
-                      textDirection: TextDirection.ltr,
-                      decoration: InputDecoration(
-                        labelText: S.anonKey,
-                        hintText: 'eyJhbGciOi...',
-                        isDense: true,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    PrimaryButton(
-                      label: S.saveOtpSetup,
-                      icon: Icons.save_rounded,
-                      onPressed: () async {
-                        await widget.auth.setOtpConfig(url: _url.text, anonKey: _anonKey.text);
-                        final configured = await widget.auth.isOtpConfigured();
-                        if (!mounted) return;
-                        setState(() => _otpConfigured = configured);
-                        setSheetState(() {});
-                        if (ctx.mounted) Navigator.of(ctx).pop();
-                        if (mounted) showSnack(context, S.otpSetupSaved);
-                      },
-                    ),
-                    if (_otpConfigured) ...[
-                      const SizedBox(height: 8),
-                      SecondaryButton(
-                        label: S.testOtpSend,
-                        icon: Icons.send_rounded,
-                        onPressed: () async {
-                          final result = await _otp.sendOtp(widget.account.phone);
-                          if (!mounted) return;
-                          if (result.ok) {
-                            showSnack(context, S.otpSent);
-                          } else {
-                            showSnack(
-                              context,
-                              '${S.otpSendFailed}${result.error != null ? '\n(${result.error})' : ''}',
-                              isError: true,
-                            );
-                          }
-                        },
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
     );
   }
 
@@ -713,13 +598,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       const Divider(height: 1, indent: 16, endIndent: 16),
                       _settingsMenuTile(
                         context,
-                        icon: Icons.verified_user_rounded,
-                        title: S.otpSecurityItem,
-                        onTap: _busy ? null : _openOtpSheet,
-                      ),
-                      const Divider(height: 1, indent: 16, endIndent: 16),
-                      _settingsMenuTile(
-                        context,
                         icon: Icons.calculate_rounded,
                         title: S.openingBalancesTitle,
                         onTap: _busy ? null : _openOpeningBalances,
@@ -730,6 +608,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         icon: Icons.cloud_upload_rounded,
                         title: S.backupDataItem,
                         onTap: _busy ? null : _openBackupChoices,
+                      ),
+                      const Divider(height: 1, indent: 16, endIndent: 16),
+                      _settingsMenuTile(
+                        context,
+                        icon: Icons.cloud_sync_rounded,
+                        title: 'الحساب والمزامنة',
+                        onTap: _busy ? null : _openCloudAccount,
                       ),
                       const Divider(height: 1, indent: 16, endIndent: 16),
                       _settingsMenuTile(

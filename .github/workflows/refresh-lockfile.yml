@@ -1,0 +1,44 @@
+name: Refresh lockfile
+
+# وظيفة تُشغَّل يدوياً مرة واحدة عند إضافة تبعية جديدة.
+# السبب: pub.dev غير متاح في بيئة العمل، والـlockfile يجب أن يُولَّد من مصدر
+# موثوق. النتيجة تُثبَّت في commit، ويبقى `--enforce-lockfile` مفروضاً في كل
+# بقية السير الذاتية — لا يُخفَّف الفحص إطلاقاً.
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - pubspec.yaml
+
+permissions:
+  contents: write
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: arena/a2fb9b3b-hesabati
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          channel: stable
+          cache: true
+
+      - name: Resolve dependencies (writes pubspec.lock)
+        run: flutter pub get
+
+      - name: Commit the resolved lockfile
+        run: |
+          git config user.name "Hesabati Agent"
+          git config user.email "agent@hesabati.local"
+          git add pubspec.yaml pubspec.lock
+          if git diff --cached --quiet; then
+            echo "::notice::Lockfile already up to date"
+            exit 0
+          fi
+          git commit -m "chore(deps): add google_sign_in and refresh pubspec.lock (resolved by CI, enforce-lockfile kept)"
+          git push

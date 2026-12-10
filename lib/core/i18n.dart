@@ -69,7 +69,7 @@ class S {
   static String get phoneTaken => _s('هذا الرقم مسجل بالفعل', 'Ce numéro est déjà enregistré');
   static String get wrongPin => _s('رمز سري غير صحيح', 'Code secret incorrect');
   static String get accountNotFound => _s('لا يوجد حساب بهذا الرقم', 'Aucun compte avec ce numéro');
-  static String get lockedOut => _s('محاولات كثيرة — حاول بعد دقيقة', 'Trop de tentatives — réessayez dans une minute');
+  static String get lockedOut => _s('محاولات كثيرة — انتظر قليلاً ثم أعد المحاولة (القفل مؤقت ويتصاعد تدريجياً)', 'Trop de tentatives — patientez puis réessayez (verrou temporaire et progressif)');
   static String get wrongPinRetry => _s('رمز غير صحيح، حاول مجدداً', 'Code incorrect, réessayez');
 
   static String get recoverTitle => _s('استرجاع الحساب عبر WhatsApp', 'Récupération via WhatsApp');
@@ -415,5 +415,23 @@ class S {
   static String get saveJsonToPhoneBtn => _s('حفظ JSON في الهاتف', 'Enregistrer JSON');
   static String get shareJsonBtn => _s('مشاركة JSON', 'Partager JSON');
   static String get backupSavedSuccessPrefix => _s('تم حفظ النسخة الاحتياطية بنجاح في الهاتف:', 'Sauvegarde enregistrée sur le téléphone :');
+
+  // استعادة حساب قديم محمي (إثبات ملكية — بلا شبكة)
+  static String get recoverAccountLink => _s('استعادة حساب محمي', 'Récupérer un compte protégé');
+  static String get recoveryTitle => _s('تأكيد ملكية الحساب', 'Confirmer la propriété du compte');
+  static String get recoveryIntro => _s('هذا الحساب أُنشئ بإصدار قديم لا يمكن التحقق من رمزه على الجهاز، لذلك هو محمي ومقفل حتى تأكيد الملكية. بياناتك ودفترك محفوظان كما هما ولم يُحذف شيء. اطلب «كود إثبات الملكية» من الدعم مع مرجع حسابك، ثم أدخل الكود ورمزاً جديداً.', 'Ce compte a été créé par une ancienne version dont le code ne peut pas être vérifié localement. Vos données sont intactes. Demandez un code de preuve de propriété au support avec la référence de votre compte.');
+  static String get recoveryCodeLabel => _s('كود إثبات الملكية', 'Code de preuve de propriété');
+  static String get recoverySubmit => _s('تأكيد الملكية وتعيين الرمز', 'Confirmer et définir le code');
+  static String get recoveryShowRef => _s('عرض مرجع حسابي للدعم', 'Afficher la référence de mon compte');
+  static String get recoveryRefTitle => _s('مرجع الحساب', 'Référence du compte');
+  static String get recoveryRefBody => _s('أعطِ هذا المرجع للدعم فقط. لا يحتوي أي معلومة سرية، ولا يسمح بالدخول وحده.', 'Communiquez cette référence au support uniquement. Elle ne contient aucun secret et ne permet pas la connexion.');
+  static String get claimSuccessTitle => _s('تم تأكيد الملكية ✓', 'Propriété confirmée ✓');
+  static String get claimOk => _s('تم تأكيد ملكية الحساب وتعيين رمزك الجديد. سجّل الدخول الآن برمزك الجديد. دفترك المالي لم يتغيّر.', 'Propriété confirmée. Connectez-vous avec votre nouveau code. Votre registre est inchangé.');
+  static String get claimNotNeeded => _s('هذا الحساب سليم ولا يحتاج استعادة — سجّل الدخول برمزك العادي.', 'Ce compte est sain : connectez-vous normalement.');
+  static String get claimExpired => _s('انتهت صلاحية كود إثبات الملكية. اطلب كوداً جديداً من الدعم.', 'Le code a expiré. Demandez-en un nouveau au support.');
+  static String get claimUsed => _s('هذا الكود استُعمل من قبل. كل كود يُستعمل مرة واحدة فقط.', 'Ce code a déjà été utilisé. Chaque code est à usage unique.');
+  static String get claimInvalid => _s('كود إثبات الملكية غير صحيح أو لا يخصّ هذا الحساب.', 'Code invalide ou ne correspondant pas à ce compte.');
+  static String get claimPinTooShort => _s('الرمز الجديد قصير جداً (4 أرقام على الأقل).', 'Nouveau code trop court (4 chiffres minimum).');
+  static String get legacyAccountLockedMsg => _s('هذا حساب قديم محمي: رمزه لا يمكن التحقق منه على الجهاز. استخدم «استعادة حساب محمي» لتأكيد الملكية — بياناتك سليمة ولم يُحذف شيء.', 'Compte ancien protégé : son code ne peut pas être vérifié localement. Utilisez « Récupérer un compte protégé ». Vos données sont intactes.');
 }
 
