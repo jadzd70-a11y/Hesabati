@@ -19,6 +19,9 @@ class FakeSupabase {
   /// البُرد المسجّلة فعلياً — كي يُعيد التسجيل المكرر رداً صريحاً (422).
   final Map<String, String> usersByEmail = <String, String>{};
 
+  /// كلمات المرور كما خزّنها الخادم — كي يُرفض الدخول بكلمة خاطئة (سلوك GoTrue).
+  final Map<String, String> passwordsByEmail = <String, String>{};
+
   /// مسار يُغلق فيه المقبس **بعد** تنفيذ العملية وقبل إرسال أي رد.
   /// يحاكي «وصل الطلب، ونجح الخادم، وضاع الرد».
   String? dropAfterPath;
@@ -76,6 +79,7 @@ class FakeSupabase {
       if (path == dropAfterPath) {
         // الخادم ينشئ الحساب فعلاً ثم يضيع الرد.
         usersByEmail.putIfAbsent(email, () => 'user-${usersByEmail.length + 1}');
+        passwordsByEmail[email] = (data['password'] as String?) ?? '';
         await _drop(request);
         return;
       }
@@ -94,6 +98,7 @@ class FakeSupabase {
         return;
       }
       usersByEmail[email] = userId;
+      passwordsByEmail[email] = (data['password'] as String?) ?? '';
       await _json(request, <String, Object?>{
         'access_token': 'token-abc',
         'refresh_token': 'refresh-abc',
@@ -106,6 +111,11 @@ class FakeSupabase {
       final data = body.isEmpty ? <String, Object?>{} : jsonDecode(body) as Map;
       final email = ((data['email'] as String?) ?? 'user@example.com').toLowerCase();
       final known = usersByEmail[email];
+      final stored = passwordsByEmail[email];
+      if (stored != null && stored != ((data['password'] as String?) ?? '')) {
+        await _json(request, <String, Object?>{'error': 'invalid_grant'}, status: 400);
+        return;
+      }
       if (known == null && strictUsers) {
         await _json(request, <String, Object?>{'error': 'invalid_grant'}, status: 400);
         return;
