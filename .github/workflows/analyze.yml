@@ -26,7 +26,12 @@ jobs:
           channel: stable
           cache: true
       - name: pub get
-        run: flutter pub get
+        run: |
+          set +e
+          flutter pub get > /tmp/pub.log 2>&1
+          rc=$?
+          tail -n 30 /tmp/pub.log
+          exit $rc
       - name: unit tests (password flow)
         run: |
           set +e
@@ -54,6 +59,8 @@ jobs:
             echo '```'
             echo "### analyze"
             echo '```'
+            tail -n 30 /tmp/pub.log 2>/dev/null || echo "no pub log"
+            echo "--- analyze ---"
             tail -n 30 /tmp/analyze.log 2>/dev/null || echo "no log"
             echo '```'
           } > /tmp/body.md
