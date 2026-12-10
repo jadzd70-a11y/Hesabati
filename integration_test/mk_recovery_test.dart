@@ -88,6 +88,13 @@ void main() {
     final a = _device(lib, server);
     final created = await a.createAccount(user: kUser, password: kPassword);
     final mkA = PasswordFlow.open(keys: created.keys, password: kPassword, userId: kUser);
+
+    // الجهاز أ: مصادقة OPAQUE ثم لفّ MK بمفتاح مشتق من export_key الخاص به.
+    // (إعادة التسجيل تغيّر export_key، فالغلاف يُبنى دائماً من التسجيل الحالي.)
+    final aSigned = await a.signInWithExport(user: kUser, password: kPassword, keys: created.keys);
+    await _putWrap(server, kUser,
+        MkWrap.wrapFromExport(masterKey: mkA, exportKey: aSigned.exportKey, userId: kUser));
+
     // الجهاز ب لا يملك WrappedKeySet المحلي: يعتمد على الغلاف السحابي فقط.
     final b = _device(lib, server);
     final wrap = await _getWrap(server, kUser);
@@ -100,6 +107,8 @@ void main() {
     final fin = await b.opaque.loginFinish(
         state: bLogin.state, password: kPassword, ke2: began!.ke2);
     expect(await b.remote.loginFinish(flow: began.flow, ke3: fin.ke3), isTrue);
+    expect(fin.exportKey, equals(aSigned.exportKey),
+        reason: 'export_key متطابق بين تثبيتين لنفس كلمة المرور (خاصية OPAQUE)');
 
     final mk = MkWrap.unwrapFromExport(
         blob: wrap!, exportKey: fin.exportKey, userId: kUser);
