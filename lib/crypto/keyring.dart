@@ -109,8 +109,9 @@ class Keyring {
     const checkChars = (recoveryChecksumLength * 8 + 4) ~/ 5; // 4
     if (cleaned.length != secretChars + checkChars) return null;
 
+    final secretText = cleaned.substring(0, secretChars);
     final secret = decodeBase32(
-      cleaned.substring(0, secretChars),
+      secretText,
       expectedBytes: recoverySecretLength,
     );
     if (secret == null) return null;
@@ -118,6 +119,13 @@ class Keyring {
     final checkText = cleaned.substring(secretChars);
     final provided = decodeBase32(checkText);
     if (provided == null || provided.length < recoveryChecksumLength) return null;
+
+    // صرامة قانونية: البتّات الحشوية (padding) في آخر مجموعة يجب أن تكون أصفاراً،
+    // وإلا قُبل مفتاح مختلف نصياً عن المفتاح المولَّد دون كشف الخطأ.
+    if (encodeBase32(secret) != secretText) return null;
+    if (encodeBase32(provided.sublist(0, recoveryChecksumLength)) != checkText) {
+      return null;
+    }
 
     final expected = sha256.convert(secret).bytes.sublist(0, recoveryChecksumLength);
     for (var i = 0; i < recoveryChecksumLength; i++) {

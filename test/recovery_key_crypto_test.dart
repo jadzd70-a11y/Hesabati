@@ -68,6 +68,14 @@ void main() {
     final tampered = text.substring(0, text.length - 1) +
         (text.endsWith('0') ? '1' : '0');
     expect(Keyring.isValidRecoveryKey(tampered), isFalse);
+
+    // وآخر حرف يحمل بتّات حشو: تغييره يجب أن يُرفض أيضاً (لا يُتجاهل بصمت).
+    const lastIdx = 43; // آخر حرف في 44 حرفاً
+    final lastChar = text.replaceAll('-', '')[lastIdx];
+    final paddingTamper = text.substring(0, text.length - 1) +
+        (lastChar == 'Z' ? 'Y' : 'Z');
+    expect(Keyring.isValidRecoveryKey(paddingTamper), isFalse,
+        reason: 'بتّات الحشو غير الأصفار تُرفض بدل أن تُقبل كأنها صحيحة');
   });
 
   test('صيغة العرض: 44 حرفاً في 11 مجموعة', () {
