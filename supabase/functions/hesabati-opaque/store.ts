@@ -52,7 +52,7 @@ export function createStore(sql: Sql, pepper: string): Store {
 
     async getVerifierByKey(userKey) {
       const rows = await sql`
-        select record, alg, ksf from opaque_verifiers where user_key = ${userKey} limit 1`;
+        select record, alg, ksf from hesabati_opaque_verifiers where user_key = ${userKey} limit 1`;
       if (rows.length === 0) return null;
       const r = rows[0] as unknown as { record: string; alg: string; ksf: string };
       return { record: r.record, alg: r.alg, ksf: r.ksf };
@@ -61,7 +61,7 @@ export function createStore(sql: Sql, pepper: string): Store {
     async putVerifier(user, v) {
       const k = await key(user);
       await sql`
-        insert into opaque_verifiers (user_key, record, alg, ksf, updated_at)
+        insert into hesabati_opaque_verifiers (user_key, record, alg, ksf, updated_at)
         values (${k}, ${v.record}, ${v.alg}, ${v.ksf}, now())
         on conflict (user_key) do update
           set record = excluded.record, alg = excluded.alg, ksf = excluded.ksf, updated_at = now()`;
@@ -75,14 +75,14 @@ export function createStore(sql: Sql, pepper: string): Store {
     async insertFlow(f) {
       const k = await key(f.user);
       await sql`
-        insert into opaque_flows (id, user_key, ke1, seed, exp)
+        insert into hesabati_opaque_flows (id, user_key, ke1, seed, exp)
         values (${f.id}, ${k}, ${f.ke1}, ${f.seed}, to_timestamp(${f.exp}::double precision / 1000))`;
     },
 
     async consumeFlow(id, now) {
       // استهلاك ذرّي: صف واحد فقط يُحدَّث، ولا يُعاد استخدام التدفق أبداً.
       const rows = await sql`
-        update opaque_flows set used_at = now()
+        update hesabati_opaque_flows set used_at = now()
         where id = ${id} and used_at is null
           and exp > to_timestamp(${now}::double precision / 1000)
         returning user_key, ke1, seed`;
@@ -94,13 +94,13 @@ export function createStore(sql: Sql, pepper: string): Store {
     async bumpAttempt(raw, now) {
       const b = await bucket(raw);
       const rows = await sql`
-        insert into opaque_attempts (bucket, n, window_start)
+        insert into hesabati_opaque_attempts (bucket, n, window_start)
         values (${b}, 1, to_timestamp(${now}::double precision / 1000))
         on conflict (bucket) do update set
-          n = case when opaque_attempts.window_start < to_timestamp(${now}::double precision / 1000) - interval '10 minutes'
-                   then 1 else opaque_attempts.n + 1 end,
-          window_start = case when opaque_attempts.window_start < to_timestamp(${now}::double precision / 1000) - interval '10 minutes'
-                   then to_timestamp(${now}::double precision / 1000) else opaque_attempts.window_start end
+          n = case when hesabati_opaque_attempts.window_start < to_timestamp(${now}::double precision / 1000) - interval '10 minutes'
+                   then 1 else hesabati_opaque_attempts.n + 1 end,
+          window_start = case when hesabati_opaque_attempts.window_start < to_timestamp(${now}::double precision / 1000) - interval '10 minutes'
+                   then to_timestamp(${now}::double precision / 1000) else hesabati_opaque_attempts.window_start end
         returning n`;
       return (rows[0] as unknown as { n: number }).n;
     },

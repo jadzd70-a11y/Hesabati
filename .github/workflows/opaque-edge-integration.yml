@@ -54,6 +54,8 @@ jobs:
           cp target/wasm32-unknown-unknown/release/opaque_wasm.wasm \
              ../../supabase/functions/hesabati-opaque/opaque_core.wasm
           ls -l ../../supabase/functions/hesabati-opaque/opaque_core.wasm
+          sha256sum ../../supabase/functions/hesabati-opaque/opaque_core.wasm | tee /tmp/wasm.sha
+          test -f Cargo.lock && echo "Cargo.lock present: $(sha256sum Cargo.lock)" || echo "Cargo.lock missing"
 
       - uses: denoland/setup-deno@v2
         with:
@@ -86,6 +88,17 @@ jobs:
           echo "edge_rc=$rc"
           exit $rc
 
+      - name: Commit Cargo.lock for reproducible builds
+        if: always()
+        run: |
+          git config user.name "hesabati-ci"
+          git config user.email "ci@hesabati.local"
+          git add poc/opaque-wasm/Cargo.lock
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(wasm): pin the dependency graph (Cargo.lock) [skip ci]"
+            git push
+          fi
+
       - name: Publish output as a commit comment
         if: always()
         env:
@@ -95,6 +108,7 @@ jobs:
             echo "### OPAQUE edge integration"
             echo '```'
             echo "--- wasm build ---"; tail -n 15 /tmp/wasm.log 2>/dev/null || true
+            echo "--- wasm sha256 ---"; cat /tmp/wasm.sha 2>/dev/null || true
             echo "--- core ---"; tail -n 20 /tmp/core.log 2>/dev/null || true
             echo "--- edge ---"; tail -n 120 /tmp/edge.log 2>/dev/null || true
             echo '```'

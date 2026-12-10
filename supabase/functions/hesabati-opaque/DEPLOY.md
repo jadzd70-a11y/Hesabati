@@ -39,17 +39,36 @@ supabase secrets set \
 psql "$SUPABASE_DB_URL" -f supabase/functions/hesabati-opaque/schema.sql
 ```
 
-تنشئ: `opaque_verifiers` · `opaque_flows` · `opaque_attempts` · `opaque_gc()`.
-لا تحذف ولا تعدّل أي جدول قائم.
+تنشئ **جداول مستقلة**: `hesabati_opaque_verifiers` · `hesabati_opaque_flows` ·
+`hesabati_opaque_attempts` · `hesabati_opaque_gc()`، مع:
 
-## 4) بناء نواة WASM ووضعها مكانها
+- `enable row level security` على الثلاثة،
+- `revoke all … from anon, authenticated`،
+- **بلا أي سياسة** ⇒ لا وصول مباشر عبر PostgREST، الدالة وحدها تصل.
+
+لا تحذف ولا تعدّل ولا تلمس أي جدول قائم (`opaque_flows` · `credential_verifiers` ·
+`auth_attempts` تبقى كما هي تماماً).
+
+## 4) بناء نواة WASM ووضعها مكانها (مثبَّت بالكامل)
 
 ```bash
+rustup toolchain install 1.85 --profile minimal
+rustup target add wasm32-unknown-unknown --toolchain 1.85
+
 cd poc/opaque-wasm
-cargo build --release --target wasm32-unknown-unknown
+cargo +1.85 generate-lockfile     # Cargo.lock يجب أن يكون مُودَعاً في Git
+cargo +1.85 build --release --locked --target wasm32-unknown-unknown
 cp target/wasm32-unknown-unknown/release/opaque_wasm.wasm \
    ../../supabase/functions/hesabati-opaque/opaque_core.wasm
+sha256sum ../../supabase/functions/hesabati-opaque/opaque_core.wasm
 ```
+
+> قارن البصمة الناتجة ببصمة التشغيل الأخضر لـ `opaque-edge-integration`
+> (تُنشر في تعليق الكوميت). **إن اختلفت، لا تنشر.**
+
+> البناء يتطلب `--locked`: أي تغيّر في شجرة التبعيات يوقف البناء بدل أن يُنتج
+> وحدة مختلفة بصمت. لا تُرقِّ `opaque-ke` أبداً بعد أول تسجيل — الترقية تغيّر
+> اشتقاق `ServerSetup` وتبطل كل الحسابات.
 
 ## 5) النشر
 

@@ -129,7 +129,7 @@ const PWD2 = "Hesabati2027q";
 const reg = await register(isolateA.url, USER1, PWD1);
 ok("1a) التسجيل على النسخة أ ينجح", reg.ok, `status=${reg.res.status}`);
 
-const rows = await sql("select record from opaque_verifiers");
+const rows = await sql("select record from hesabati_opaque_verifiers");
 ok("1b) السجل مخزَّن في Postgres", rows.length === 1 && String(rows[0].record).length > 32);
 
 const crossLogin = await login(isolateB.url, USER1, PWD1);
@@ -154,7 +154,7 @@ if (!crossLogin.ok) {
     if (ke3) {
       const rawFin = isolateA.app.core.raw({
         op: "s_login_finish_seeded",
-        user: (await isolateA.app.sql`select user_key from opaque_verifiers limit 1`)[0].user_key,
+        user: (await isolateA.app.sql`select user_key from hesabati_opaque_verifiers limit 1`)[0].user_key,
         blob: s2.ke1,
         msg: ke3,
         seed,
@@ -162,8 +162,8 @@ if (!crossLogin.ok) {
       console.log(`probe rawFinish=${rawFin.ok} err=${rawFin.errText ?? ""}`);
     }
   }
-  const vrows = await isolateB.app.sql`select user_key, length(record) as n from opaque_verifiers`;
-  const frows = await isolateB.app.sql`select user_key, length(ke1) as k, length(seed) as sd, used_at, exp > now() as live from opaque_flows`;
+  const vrows = await isolateB.app.sql`select user_key, length(record) as n from hesabati_opaque_verifiers`;
+  const frows = await isolateB.app.sql`select user_key, length(ke1) as k, length(seed) as sd, used_at, exp > now() as live from hesabati_opaque_flows`;
   console.log(`probe verifiers=${JSON.stringify(vrows)}`);
   console.log(`probe flows=${JSON.stringify(frows)}`);
   console.log(`probe crossLoginFlow=${crossLogin.flow} finishStatus=${crossLogin.res.status}`);
@@ -205,8 +205,30 @@ ok("6b) الحساب الثاني يدخل بكلمته", user2Login.ok);
 const crossPwd = await login(freshB.url, USER2, PWD1);
 ok("6c) كلمة مرور حساب آخر لا تعمل (عزل)", !crossPwd.ok);
 
-const count = await sql("select count(*)::int as n from opaque_verifiers");
+const count = await sql("select count(*)::int as n from hesabati_opaque_verifiers");
 ok("6d) سجلان منفصلان في القاعدة", Number(count[0].n) === 2);
+
+// 8) تزامن حقيقي: طلبان متوازيان على التدفق نفسه
+{
+  const s = loginStart(PWD1);
+  const started = await post(freshB.url, "/login/start", { user: USER1, ke1: s.ke1 }, "198.51.100.7");
+  const ke3 = loginFinish(s.state, PWD1, (started.json.msg ?? []) as number[]);
+  const flow = String(started.json.flow ?? "");
+  if (started.status !== 200 || !ke3 || !flow) {
+    ok("8) تزامن: بدء الدخول", false, `status=${started.status}`);
+  } else {
+    const [r1, r2] = await Promise.all([
+      post(freshB.url, "/login/finish", { flow, ke3 }, "198.51.100.7"),
+      post(freshB.url, "/login/finish", { flow, ke3 }, "198.51.100.7"),
+    ]);
+    const wins = [r1, r2].filter((r) => r.status === 200).length;
+    const lost = [r1, r2].filter((r) => r.status === 409).length;
+    ok("8a) التزامن: واحد فقط ينجح", wins === 1, `wins=${wins} statuses=${r1.status},${r2.status}`);
+    ok("8b) التزامن: الآخر يحصل على 409", lost === 1, `lost=${lost}`);
+    const after = await post(freshB.url, "/login/finish", { flow, ke3 }, "198.51.100.7");
+    ok("8c) التدفق ميت بعد التزامن (لا استهلاك ثانٍ)", after.status === 409, `status=${after.status}`);
+  }
+}
 
 // حدود المعدّل
 let saw429 = false;
