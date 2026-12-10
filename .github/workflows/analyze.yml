@@ -63,7 +63,7 @@ jobs:
       - name: unit tests (password flow)
         run: |
           set +e
-          flutter test test/password_flow_test.dart test/remote_auth_test.dart test/opaque_account_service_test.dart test/key_wrap_test.dart test/e2ee_payload_test.dart test/sync_e2ee_test.dart test/sync_engine_test.dart test/http_sync_test.dart test/cloud_account_manager_test.dart test/all_entities_sync_test.dart --reporter expanded > /tmp/unit.log 2>&1
+          flutter test test/password_flow_test.dart test/remote_auth_test.dart test/opaque_account_service_test.dart test/key_wrap_test.dart test/e2ee_payload_test.dart test/sync_e2ee_test.dart test/sync_engine_test.dart test/http_sync_test.dart test/cloud_account_manager_test.dart test/all_entities_sync_test.dart test/cloud_signout_safety_test.dart --reporter expanded > /tmp/unit.log 2>&1
           rc=$?
           echo "rc=$rc" >> /tmp/unit.log
           tail -n 40 /tmp/unit.log

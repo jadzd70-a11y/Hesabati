@@ -65,6 +65,10 @@ class FakeServer {
   int registerCalls = 0;
   bool failPut = false;
   bool down = false;
+
+  /// انقطاع **بعد** أن يعالج الخادم الطلب (ضاع الرد في الطريق) — سيناريو
+  /// مختلف تماماً عن `down` الذي يمنع الطلب قبل وصوله.
+  bool dropOnRegisterFinish = false;
   int seq = 0;
 
   FakeServer() {
@@ -86,6 +90,9 @@ class FakeServer {
           users[u] = 'verifier';
           final t = 'tok-${++seq}';
           sessions[t] = {'user': u, 'exp': DateTime.now().add(const Duration(days: 30)), 'revoked': false};
+          if (dropOnRegisterFinish) {
+            throw const SocketException('response lost after server stored the verifier');
+          }
           return _json({'ok': true, 'session': {'token': t, 'exp': 1}});
         case '/login/start':
           final u = body['user'] as String;
@@ -289,6 +296,29 @@ void main() {
     final s = await m.retry(user: user, password: password);
     expect(s.state, CloudState.cloudReady);
     expect(server.registerCalls, 1, reason: 'لا تسجيل مكرر');
+  });
+
+  test('12) انقطاع بعد وصول الطلب للخادم: لا ادّعاء نجاح ولا فقدان محلي (ثغرة موثّقة)', () async {
+    final server = FakeServer()..dropOnRegisterFinish = true;
+    final store = MemoryCloudStore();
+    final m = managerFor(server, store);
+
+    await expectLater(m.enable(user: user, password: password), throwsA(anything));
+
+    // ما يضمنه العميل: لا حالة مكسورة، ولا ادّعاء «جاهز»، ولا كتابة نصفية.
+    expect((await m.snapshot()).state, CloudState.localOnly);
+    expect(store.data, isEmpty, reason: 'لا مفاتيح محفوظة ولا جلسة معلّقة');
+
+    // وما نعرفه عن الخادم: الطلب وصل فعلاً، والحساب قد يكون أُنشئ.
+    expect(server.users, contains(user), reason: 'الخادم استلم طلب التسجيل');
+
+    // إعادة المحاولة = محاولة تسجيل ثانية (لا يستطيع العميل التمييز).
+    // هذه **ثغرة معروفة** موثّقة صراحةً، لا سلوك مقبول:
+    server.dropOnRegisterFinish = false;
+    await m.enable(user: user, password: password);
+    expect(server.registerCalls, 2,
+        reason: 'ثغرة: انقطاع الرد يجعل العميل يعيد التسجيل؛ الحل يحتاج خادماً '
+            'يقبل إعادة المحاولة بشكل متكرر (idempotent) — غير متاح في مسار بلا سيرفر');
   });
 
   test('9) لا كلمة مرور ولا MK ولا export_key في التخزين', () async {
