@@ -275,13 +275,80 @@ jobs:
           set -euo pipefail
           APK="build/app/outputs/flutter-apk/app-release.apk"
           unzip -l "$APK" | tee /tmp/apk_libs.txt | grep -E 'lib/[^/]+/' || true
-          if ! grep -q 'lib/arm64-v8a/libopaque_poc.so' /tmp/apk_libs.txt; then
-            echo "::error title=Missing native library::libopaque_poc.so غير موجود داخل APK"
-            exit 1
-          fi
+
+          # (1) كل مكتبة لازمة موجودة فعلياً لـ arm64-v8a
+          for lib in libapp.so libflutter.so libopaque_poc.so; do
+            if ! grep -q "lib/arm64-v8a/$lib" /tmp/apk_libs.txt; then
+              echo "::error title=Missing native library::lib/arm64-v8a/$lib غير موجود داخل APK"
+              exit 1
+            fi
+          done
           SIZE=$(awk '/lib\/arm64-v8a\/libopaque_poc.so/ {print $1}' /tmp/apk_libs.txt | head -1)
           echo "libopaque_poc.so size=${SIZE} bytes"
           test "${SIZE}" -gt 100000
+
+          # (2) المكتبة الملحومة داخل APK ليست ملفاً فارغاً أو معمولاً لبنية أخرى:
+          #     ELF64/AArch64، محاذاة 16 KB، وكل رمز يستدعيه dart:ffi مُصدَّر باسمه.
+          rm -rf /tmp/apkchk && mkdir -p /tmp/apkchk
+          unzip -o -q "$APK" 'lib/arm64-v8a/*' -d /tmp/apkchk
+          python3 - <<'PY'
+          import struct, sys
+          so = "/tmp/apkchk/lib/arm64-v8a/libopaque_poc.so"
+          d = open(so, "rb").read()
+          assert d[:4] == b"\x7fELF" and d[4] == 2, "not ELF64"
+          machine, = struct.unpack_from("<H", d, 18)
+          print("ELF machine:", machine)
+          if machine != 183:
+              sys.exit("not AArch64 (183)")
+          e_phoff, = struct.unpack_from("<Q", d, 0x20)
+          e_phentsize, e_phnum = struct.unpack_from("<HH", d, 0x36)
+          aligns = []
+          for i in range(e_phnum):
+              off = e_phoff + i * e_phentsize
+              p_type, = struct.unpack_from("<I", d, off)
+              p_align, = struct.unpack_from("<Q", d, off + 0x30)
+              if p_type == 1:
+                  aligns.append(p_align)
+          print("PT_LOAD p_align:", [hex(a) for a in aligns])
+          if not aligns or min(aligns) < 0x4000:
+              sys.exit("PT_LOAD not 16 KB aligned")
+          e_shoff, = struct.unpack_from("<Q", d, 0x28)
+          e_shentsize, = struct.unpack_from("<H", d, 0x3A)
+          e_shnum, e_shstrndx = struct.unpack_from("<HH", d, 0x3C)
+          secs = []
+          for i in range(e_shnum):
+              off = e_shoff + i * e_shentsize
+              name, typ, flags, addr, offset, size, link, info, align, entsize = struct.unpack_from("<IIQQQQIIQQ", d, off)
+              secs.append(dict(name=name, typ=typ, off=offset, size=size, link=link, addr=addr))
+          dynsym = next((s for s in secs if s["typ"] == 11 and s["addr"] == 0), None)
+          if dynsym is None:
+              dynsym = next(s for s in secs if s["typ"] == 11)
+          strtab = secs[dynsym["link"]]
+          exported = set()
+          for i in range(1, dynsym["size"] // 24):
+              st_name, st_info, st_other, st_shndx = struct.unpack_from("<IBBH", d, dynsym["off"] + i * 24)
+              if st_shndx == 0:
+                  continue
+              nm = d[strtab["off"] + st_name:]
+              exported.add(nm[:nm.index(b"\0")].decode())
+          need = ["poc_alloc", "poc_dealloc", "poc_c_reg_start", "poc_c_reg_finish",
+                  "poc_c_login_start", "poc_c_login_finish", "poc_register",
+                  "poc_login_export_key", "poc_wrap_mk", "poc_unwrap_mk"]
+          missing = [n for n in need if n not in exported]
+          print("exported poc_* symbols:", len([n for n in exported if n.startswith("poc_")]))
+          if missing:
+              sys.exit(f"missing symbols required by dart:ffi: {missing}")
+          print("ALL dart:ffi symbols present")
+          PY
+
+          # (3) محاذاة الحزمة كلها لصفحات 16 KB (شرط Android 15+)
+          BUILD_TOOLS_DIR="$(ls -d "${ANDROID_HOME}/build-tools/"* | sort -V | tail -n 1)"
+          if ! "${BUILD_TOOLS_DIR}/zipalign" -c -P 16 -v 4 "$APK" > /tmp/zipalign.log 2>&1; then
+            tail -n 25 /tmp/zipalign.log
+            echo "::error title=zipalign 16KB::APK غير محاذى لصفحات 16 KB"
+            exit 1
+          fi
+          tail -n 2 /tmp/zipalign.log
 
       - name: Verify APK installability, package ID, ABI, and signature
         run: |
