@@ -237,6 +237,25 @@ jobs:
                 'publishable' if key.startswith('sb_publishable_') else ('jwt' if key.startswith('eyJ') else 'none'))
           PY
 
+      - name: Build the native OPAQUE core for arm64-v8a
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.85 --profile minimal
+          rustup target add aarch64-linux-android --toolchain 1.85
+          cargo install cargo-ndk --locked
+          NDK_DIR="$(ls -d ${ANDROID_HOME}/ndk/* 2>/dev/null | sort -V | tail -1 || true)"
+          if [ -z "${NDK_DIR}" ]; then
+            yes | sdkmanager "ndk;27.0.12077973" > /dev/null
+            NDK_DIR="${ANDROID_HOME}/ndk/27.0.12077973"
+          fi
+          export ANDROID_NDK_HOME="${NDK_DIR}"
+          export ANDROID_NDK_ROOT="${NDK_DIR}"
+          echo "NDK=${NDK_DIR}"
+          cd poc/opaque-poc
+          cargo +1.85 ndk -t arm64-v8a -o ../../android/app/src/main/jniLibs build --release
+          ls -l ../../android/app/src/main/jniLibs/arm64-v8a/
+          test -s ../../android/app/src/main/jniLibs/arm64-v8a/libopaque_poc.so
+
       - name: Build Installable 64-bit Isolated Preview APK (ma.hesabati.preview)
         env:
           ORG_GRADLE_PROJECT_hesabatiPreviewBuild: 'true'
@@ -250,6 +269,19 @@ jobs:
             echo "::error title=Flutter APK Build Error::${TAIL_MSG}"
             exit 1
           fi
+
+      - name: Assert the native OPAQUE library is inside the APK
+        run: |
+          set -euo pipefail
+          APK="build/app/outputs/flutter-apk/app-release.apk"
+          unzip -l "$APK" | tee /tmp/apk_libs.txt | grep -E 'lib/[^/]+/' || true
+          if ! grep -q 'lib/arm64-v8a/libopaque_poc.so' /tmp/apk_libs.txt; then
+            echo "::error title=Missing native library::libopaque_poc.so غير موجود داخل APK"
+            exit 1
+          fi
+          SIZE=$(awk '/lib\/arm64-v8a\/libopaque_poc.so/ {print $1}' /tmp/apk_libs.txt | head -1)
+          echo "libopaque_poc.so size=${SIZE} bytes"
+          test "${SIZE}" -gt 100000
 
       - name: Verify APK installability, package ID, ABI, and signature
         run: |
