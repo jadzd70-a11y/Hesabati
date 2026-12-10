@@ -115,6 +115,61 @@ void main() {
         reason: 'كل عملية تحمل معرّفاً وترتيباً');
   });
 
+  test('قيم البنك والتوفير والتحويلات والأرصدة تُنقل حرفياً بلا تدوير', () async {
+    final a = await device('values');
+    addTearDown(a.service.close);
+    final db = await a.service.database;
+
+    // أرقام «غريبة» كي لا يمرّ أي خطأ تقريب بصمت.
+    final rows = <String, Map<String, Object?>>{
+      // المحل
+      'shop_days': {'date': '2026-12-07', 'lacis': 123.45, 'worker': 67.89},
+      'shop_expenses': {'amount': 10.01, 'note': 'ورق'},
+      'shop_goods': {'amount': 999.99},
+      // البيت
+      'home_income': {'amount': 2500.75},
+      'home_expenses': {'amount': 33.33},
+      'home_purchases': {'amount': 44.44},
+      'home_goods': {'amount': 55.55},
+      // البنك والتوفير يُخزَّنان داخل الأرصدة الافتتاحية/البيانات الوصفية
+      'openings': {'shop': 100.1, 'home': 200.2, 'bank': 300.3, 'savings': 400.4},
+      'meta': {'bank_name': 'بنك الاختبار', 'savings_goal': 1234.56},
+      // التحويلات وسجل التعديلات
+      'transfers': {'kind': 'home_to_bank', 'amount': 78.9},
+      'audit_log': {'action': 'edit', 'before': 1.1, 'after': 2.2},
+    };
+
+    final transport = MemoryTransport();
+    var i = 0;
+    for (final entry in rows.entries) {
+      await a.recorder.record(
+        db,
+        entity: entry.key,
+        entityKey: '${entry.key}-k${i++}',
+        type: OpType.insert,
+        after: <String, Object?>{'uuid': '${entry.key}-k$i', ...entry.value},
+      );
+    }
+
+    final engine = SyncEngine(service: a.service, transport: transport);
+    final report = await engine.syncNow(userId: 'owner-1');
+    expect(report.pushed, rows.length);
+
+    final wire = transport.store['owner-1']!;
+    final byEntity = <String, Map<String, Object?>>{
+      for (final op in wire) op['entity'] as String: (op['after'] as Map).cast<String, Object?>(),
+    };
+    for (final entry in rows.entries) {
+      final sent = byEntity[entry.key];
+      expect(sent, isNotNull, reason: 'نوع مفقود على السلك: ${entry.key}');
+      for (final kv in entry.value.entries) {
+        expect(sent![kv.key], kv.value,
+            reason: 'قيمة ${entry.key}.${kv.key} تغيّرت في الطريق');
+      }
+    }
+    expect(await const OpLog().pendingCount(db), 0, reason: 'لا معلّق بعد الرفع');
+  });
+
   test('بلا إنترنت: تبقى الشغل محلياً ثم تُرفع مرة واحدة بعد العودة', () async {
     final a = await device('off');
     addTearDown(a.service.close);

@@ -12,8 +12,10 @@ import '../crypto/aead.dart';
 import '../crypto/keyring.dart';
 import '../crypto/kdf.dart';
 import '../data/app_database.dart';
+import '../core/ids.dart';
 import 'http_transport.dart';
 import 'identity.dart';
+import 'registration_journal.dart';
 import 'keystore.dart';
 import 'op_log.dart';
 import 'op_recorder.dart';
@@ -70,16 +72,46 @@ class AccountSession {
       Keyring.sealOp(masterKey: masterKey, userId: userId, payload: payload);
 }
 
+/// نتيجة تسجيل مبني على سجلّ المحاولة (idempotent).
+enum RegistrationOutcome {
+  /// أُنشئ الحساب في هذه المحاولة.
+  created,
+
+  /// الحساب كان موجوداً من محاولة سابقة ضاع ردها — استُعيد ولم يُكرَّر.
+  recoveredAfterRetry,
+}
+
+class RegistrationResult {
+  const RegistrationResult({
+    required this.session,
+    required this.outcome,
+    required this.recoveryKeyText,
+    required this.reusedExistingKeys,
+  });
+
+  final AccountSession session;
+  final RegistrationOutcome outcome;
+
+  /// `null` عند الاستعادة: مفتاح الاسترجاع الذي أُنشئ في المحاولة الضائعة
+  /// لم يُعرَض ولن يُعرض — يجب إصدار مفتاح جديد.
+  final String? recoveryKeyText;
+
+  /// `true` إذا وُجدت حزمة مفاتيح على الخادم فأُعيد استخدامها بدل توليد MK جديد.
+  final bool reusedExistingKeys;
+}
+
 class AccountService {
   AccountService({
     required this.rest,
     required this.db,
     this.log = const OpLog(),
-  });
+    RegistrationJournal? journal,
+  }) : journal = journal ?? const RegistrationJournal();
 
   final SupabaseRestClient rest;
   final DatabaseService db;
   final OpLog log;
+  final RegistrationJournal journal;
 
   static const String kUserId = 'account_user_id';
   static const String kEmail = 'account_email';
@@ -181,6 +213,216 @@ class AccountService {
       archived: const <int, Uint8List>{},
     );
     return (session: session, recoveryKey: recovery.$1);
+  }
+
+  // ---------- تسجيل لا يُكرَّر (idempotent) ----------
+
+  /// تسجيل آمن ضد فقدان الردّ.
+  ///
+  /// 1) يُكتب سجلّ المحاولة **قبل** أي طلب شبكي (بريد + معرّف محاولة).
+  /// 2) عند نجاح الردّ: يُسجَّل معرّف المستخدم ثم تُجهَّز المفاتيح والجهاز.
+  /// 3) عند انقطاع بلا ردّ: النتيجة **غير معروفة** ⇒ يبقى السجلّ، ويُرفض أي
+  ///    «نجاح» مُعلن. المحاولة التالية تتحقق من الحساب بدل إنشائه.
+  /// 4) عند ردّ صريح بأن الحساب موجود: استعادة بعد التحقق من الهوية
+  ///    (نفس معرّف المستخدم) وفتح حزمته بكلمة المرور نفسها.
+  Future<RegistrationResult> registerIdempotent({
+    required String email,
+    required String password,
+    required String deviceName,
+    int iterations = Keyring.defaultIterations,
+  }) async {
+    final database = await db.database;
+    // إن كانت هناك محاولة معلّقة لنفس البريد نُكملها بنفس المعرّف، بدل
+    // بدء محاولة جديدة تُخفي ما حدث فعلاً على الخادم.
+    final pendingBefore = await journal.read(database);
+    final sameAttempt = pendingBefore != null &&
+        pendingBefore.email == email.toLowerCase().trim();
+    await journal.begin(
+      database,
+      registrationId: sameAttempt ? pendingBefore.registrationId : uuidV4(),
+      email: email,
+      userId: sameAttempt ? pendingBefore.userId : null,
+    );
+
+    final SupabaseSession auth;
+    try {
+      auth = await rest.signUp(email: email, password: password);
+    } on HttpTransportException catch (e) {
+      if (e.statusCode == 0) {
+        throw const AccountException(
+          'لم يصل ردّ من الخادم: قد يكون الحساب أُنشئ. أعد المحاولة — '
+          'سيُتحقق من الحساب بدل إنشاء واحد جديد.',
+        );
+      }
+      if (_isAlreadyRegistered(e)) {
+        return _resumeRegistration(
+          password: password,
+          deviceName: deviceName,
+          iterations: iterations,
+        );
+      }
+      await journal.clear(database);
+      rethrow;
+    } catch (_) {
+      // أي خطأ نقل آخر (انقطاع مقبس/مهلة) = نتيجة غير معروفة كذلك.
+      throw const AccountException(
+        'انقطع الاتصال قبل تأكيد التسجيل. أعد المحاولة — '
+        'لن يُنشأ حساب ثانٍ.',
+      );
+    }
+
+    await journal.recordUser(database, auth.userId);
+    return _finishRegistration(
+      auth: auth,
+      password: password,
+      deviceName: deviceName,
+      iterations: iterations,
+      outcome: RegistrationOutcome.created,
+    );
+  }
+
+  /// استعادة محاولة تسجيل سابقة بدل البدء من الصفر.
+  Future<RegistrationResult> _resumeRegistration({
+    required String password,
+    required String deviceName,
+    required int iterations,
+  }) async {
+    final database = await db.database;
+    final pending = await journal.read(database);
+    if (pending == null) {
+      throw const AccountException(
+        'الحساب موجود لكن لا سجلّ محاولة على هذا الجهاز — استخدم «تسجيل الدخول».',
+      );
+    }
+
+    final SupabaseSession auth;
+    try {
+      auth = await rest.signIn(email: pending.email, password: password);
+    } on HttpTransportException catch (e) {
+      if (e.statusCode == 0) {
+        throw const AccountException(
+          'لا اتصال بالإنترنت — الحساب لم يُمسّ. أعد المحاولة.',
+        );
+      }
+      throw const AccountException(
+        'الحساب موجود على الخادم، لكن كلمة المرور لا تفتحه. '
+        'استخدم كلمة المرور التي استُخدمت في المحاولة الأولى. لم يُنشأ حساب جديد.',
+      );
+    }
+
+    // شرط صريح: لا «نجاح» إلا بعد التحقق من هوية الحساب نفسه.
+    if (pending.userId != null && pending.userId != auth.userId) {
+      throw const AccountException(
+        'هوية الحساب لا تطابق المحاولة السابقة — أوقفنا العملية ولم نُنشئ شيئاً.',
+      );
+    }
+    await journal.recordUser(database, auth.userId);
+
+    return _finishRegistration(
+      auth: auth,
+      password: password,
+      deviceName: deviceName,
+      iterations: iterations,
+      outcome: RegistrationOutcome.recoveredAfterRetry,
+    );
+  }
+
+  /// يُكمل التجهيز بعد تأكيد الهوية: يعيد استخدام حزمة موجودة إن وُجدت،
+  /// وإلا ينشئ واحدة ويرفعها. لا يمسح السجلّ إلا بعد نجاح كل شيء.
+  Future<RegistrationResult> _finishRegistration({
+    required SupabaseSession auth,
+    required String password,
+    required String deviceName,
+    required int iterations,
+    required RegistrationOutcome outcome,
+  }) async {
+    final database = await db.database;
+
+    final existing = await rest.fetchKeyring(auth);
+    final WrappedKeySet keys;
+    final Uint8List masterKey;
+    final String? recoveryKeyText;
+    final bool reused;
+
+    if (existing != null) {
+      keys = WrappedKeySet.fromJson(existing);
+      try {
+        masterKey = Keyring.openWithPassword(
+          keys: keys,
+          password: password,
+          userId: auth.userId,
+        );
+      } on AeadFailure {
+        throw const AccountException(
+          'حزمة المفاتيح الموجودة لا تُفتح بكلمة المرور هذه. '
+          'استخدم الكلمة نفسها من المحاولة الأولى.',
+        );
+      }
+      recoveryKeyText = null;
+      reused = true;
+    } else {
+      final recovery = Keyring.generateRecoveryKey();
+      final created = Keyring.createAccountKeys(
+        password: password,
+        recoveryKeyText: recovery.$1,
+        userId: auth.userId,
+        iterations: iterations,
+      );
+      keys = created.keys;
+      masterKey = created.masterKey;
+      recoveryKeyText = recovery.$1;
+      reused = false;
+      await rest.upsertKeyring(session: auth, keyring: keys.toJson());
+    }
+
+    final session = await _bindDevice(
+      auth: auth,
+      masterKey: masterKey,
+      deviceName: deviceName,
+      keyVersion: keys.keyVersion,
+      archived: await _loadArchived(),
+    );
+
+    await journal.clear(database);
+    return RegistrationResult(
+      session: session,
+      outcome: outcome,
+      recoveryKeyText: recoveryKeyText,
+      reusedExistingKeys: reused,
+    );
+  }
+
+  static bool _isAlreadyRegistered(HttpTransportException e) {
+    final text = e.message.toLowerCase();
+    return e.statusCode == 422 ||
+        text.contains('already') ||
+        text.contains('exists');
+  }
+
+  /// إصدار مفتاح استرجاع جديد لنفس MK (يُستخدم إن ضاع المفتاح القديم).
+  Future<String> issueNewRecoveryKey({
+    required AccountSession session,
+    required String password,
+  }) async {
+    final auth = await rest.signIn(email: session.email, password: password);
+    if (auth.userId != session.userId) {
+      throw const AccountException('هوية الحساب لا تطابق الجلسة — لم يتغيّر شيء.');
+    }
+    final keys = await _fetchKeys(auth);
+    final masterKey = Keyring.openWithPassword(
+      keys: keys,
+      password: password,
+      userId: auth.userId,
+    );
+    final recovery = Keyring.generateRecoveryKey();
+    final rewrapped = Keyring.rewrapRecovery(
+      keys: keys,
+      masterKey: masterKey,
+      recoveryKeyText: recovery.$1,
+      userId: auth.userId,
+    );
+    await rest.upsertKeyring(session: auth, keyring: rewrapped.toJson());
+    return recovery.$1;
   }
 
   // ---------- الدخول ----------

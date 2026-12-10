@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../../crypto/keyring.dart';
 import '../../data/app_database.dart';
+import '../../data/recovery_availability.dart';
 import '../../sync/account_service.dart';
 import '../../sync/oauth_channel.dart';
 import '../../sync/oauth_link.dart';
@@ -32,7 +33,6 @@ class CloudAccountScreen extends StatefulWidget {
 class _CloudAccountScreenState extends State<CloudAccountScreen> {
   final TextEditingController _email = TextEditingController();
   final TextEditingController _password = TextEditingController();
-  final TextEditingController _recovery = TextEditingController();
 
   late final SupabaseRestClient _rest;
   AccountService? _account;
@@ -64,7 +64,6 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
     _coordinator?.dispose();
     _email.dispose();
     _password.dispose();
-    _recovery.dispose();
     super.dispose();
   }
 
@@ -139,14 +138,21 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
   }
 
   Future<void> _register() => _guard('إنشاء الحساب', () async {
-        final result = await _account!.register(
+        final result = await _account!.registerIdempotent(
           email: _email.text.trim(),
           password: _password.text,
           deviceName: _deviceName,
         );
         setState(() {
           _session = result.session;
-          _freshRecoveryKey = result.recoveryKey;
+          _freshRecoveryKey = result.recoveryKeyText;
+          if (result.outcome == RegistrationOutcome.recoveredAfterRetry) {
+            _info = 'كان الحساب قد أُنشئ في محاولة سابقة ضاع ردّها — استُعيد '
+                'ولم يُنشأ حساب ثانٍ. مفتاح الاسترجاع القديم لم يُعرض؛ '
+                'أصدر مفتاحاً جديداً من الأسفل.';
+          } else if (result.reusedExistingKeys) {
+            _info = 'استُخدمت حزمة المفاتيح الموجودة على الخادم (نفس المفتاح الرئيسي).';
+          }
         });
         _startSync(result.session);
       });
@@ -158,20 +164,6 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
           deviceName: _deviceName,
         );
         setState(() => _session = session);
-        _startSync(session);
-      });
-
-  Future<void> _recover() => _guard('الاسترجاع', () async {
-        final session = await _account!.recoverWithKey(
-          email: _email.text.trim(),
-          newPassword: _password.text,
-          recoveryKeyText: _recovery.text,
-          deviceName: _deviceName,
-        );
-        setState(() {
-          _session = session;
-          _info = 'تم استرجاع المفتاح. كلمة المرور الجديدة تعمل الآن.';
-        });
         _startSync(session);
       });
 
@@ -216,15 +208,33 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
         await _loadDevices();
       });
 
+  /// إصدار مفتاح استرجاع جديد — معطّل حتى يُثبت مسار الاسترجاع.
+  Future<void> _issueRecoveryKey() => _guard('إصدار مفتاح استرجاع', () async {
+        if (!RecoveryPath.isAvailable) {
+          setState(() => _error = RecoveryPath.disabledReason);
+          return;
+        }
+        final text = await _account!.issueNewRecoveryKey(
+          session: _session!,
+          password: _password.text,
+        );
+        setState(() {
+          _freshRecoveryKey = text;
+          _info = 'أُصدر مفتاح استرجاع جديد. المفتاح القديم لم يعد يعمل.';
+        });
+      });
+
   Future<void> _rotate() => _guard('تدوير المفاتيح', () async {
-        if (_recovery.text.trim().isEmpty) {
-          setState(() => _error = 'أدخل مفتاح الاسترجاع لتدوير المفاتيح بأمان.');
+        final issued = _freshRecoveryKey ?? '';
+        if (issued.isEmpty) {
+          setState(() => _error =
+              'التدوير يحتاج مفتاح استرجاع صادراً في هذه الجلسة (${RecoveryPath.disabledReason})');
           return;
         }
         final session = await _account!.rotateKeys(
           session: _session!,
           password: _password.text,
-          recoveryKeyText: _recovery.text,
+          recoveryKeyText: issued,
           deviceName: _deviceName,
         );
         setState(() {
@@ -305,15 +315,6 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
                   textDirection: TextDirection.ltr,
                   decoration: const InputDecoration(labelText: 'كلمة المرور'),
                 ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: _recovery,
-                  textDirection: TextDirection.ltr,
-                  decoration: const InputDecoration(
-                    labelText: 'مفتاح الاسترجاع (للترميم فقط)',
-                    hintText: 'XXXX-XXXX-XXXX-…',
-                  ),
-                ),
                 const SizedBox(height: 14),
                 FilledButton(
                   onPressed: _busyLabel == null ? _register : null,
@@ -324,16 +325,53 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
                   onPressed: _busyLabel == null ? _login : null,
                   child: const Text('تسجيل الدخول'),
                 ),
-                const SizedBox(height: 8),
-                TextButton(
-                  onPressed: _busyLabel == null ? _recover : null,
-                  child: const Text('استرجاع بمفتاح الاسترجاع'),
-                ),
+                const SizedBox(height: 12),
+                _recoveryGate(theme),
               ],
             ),
           ),
         ),
       ];
+
+  /// عرض صريح لحالة الاسترجاع: معطّل برسالة، لا ادّعاء توفّر.
+  Widget _recoveryGate(ThemeData theme) => Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                const Icon(Icons.lock_clock_outlined, size: 18),
+                const SizedBox(width: 6),
+                Text('الاسترجاع بمفتاح الاسترجاع',
+                    style: theme.textTheme.titleSmall),
+                const Spacer(),
+                Chip(
+                  label: Text(RecoveryPath.isAvailable ? 'متاح' : 'غير متاح'),
+                  visualDensity: VisualDensity.compact,
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'هذا الجهاز وكلمة المرور يعملان الآن. '
+              '${RecoveryPath.disabledReason}',
+              style: theme.textTheme.bodySmall,
+            ),
+            const SizedBox(height: 6),
+            FilledButton.tonal(
+              onPressed: (_busyLabel == null && RecoveryPath.isAvailable)
+                  ? () => _issueRecoveryKey()
+                  : null,
+              child: const Text('إصدار مفتاح استرجاع جديد'),
+            ),
+          ],
+        ),
+      );
 
   List<Widget> _accountPanel(ThemeData theme) {
     final session = _session!;

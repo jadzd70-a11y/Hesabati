@@ -286,6 +286,33 @@ class Keyring {
     );
   }
 
+  /// يعيد تغليف **نفس** MK بمفتاح استرجاع **جديد** — بلا تغيير MK.
+  ///
+  /// يُستخدم إذا لم يُعرض مفتاح الاسترجاع (مثلاً ضاع رد التسجيل) أو إذا
+  /// أراد المستخدم استبداله. القديم يتوقّف عن العمل فوراً.
+  static WrappedKeySet rewrapRecovery({
+    required WrappedKeySet keys,
+    required List<int> masterKey,
+    required String recoveryKeyText,
+    required String userId,
+  }) {
+    final secret = parseRecoveryKey(recoveryKeyText);
+    if (secret == null) {
+      throw const AeadFailure('مفتاح استرجاع غير صالح');
+    }
+    return WrappedKeySet(
+      passwordSalt: keys.passwordSalt,
+      iterations: keys.iterations,
+      wrappedByPassword: keys.wrappedByPassword,
+      wrappedByRecovery: wrap(
+        keyToWrap: masterKey,
+        wrappingKey: recoveryKey(secret),
+        context: 'hesabati/mk/recovery/$userId',
+      ),
+      keyVersion: keys.keyVersion,
+    );
+  }
+
   /// يغلّف MK لجهازهذا — يُخزَّن على الخادم ليجلبه الجهاز الجديد.
   static String wrapForDevice({
     required List<int> masterKey,

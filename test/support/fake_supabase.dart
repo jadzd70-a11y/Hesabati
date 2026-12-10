@@ -16,6 +16,20 @@ class FakeSupabase {
   final List<String> requestLog = <String>[];
   String userId = 'seed-user';
 
+  /// البُرد المسجّلة فعلياً — كي يُعيد التسجيل المكرر رداً صريحاً (422).
+  final Map<String, String> usersByEmail = <String, String>{};
+
+  /// مسار يُغلق فيه المقبس **بعد** تنفيذ العملية وقبل إرسال أي رد.
+  /// يحاكي «وصل الطلب، ونجح الخادم، وضاع الرد».
+  String? dropAfterPath;
+
+  /// يمنع أي رد على هذا المسار قبل تنفيذه — محاكاة انقطاع قبل الوصول.
+  bool offline = false;
+
+  /// صارم: لا يقبل تسجيل دخول لبريد غير مسجّل (السلوك الحقيقي).
+  /// الافتراضي متسامح كي لا تتغيّر الاختبارات القديمة.
+  bool strictUsers = false;
+
   String get url => 'http://127.0.0.1:${_server.port}';
 
   Future<void> start() async {
@@ -24,6 +38,9 @@ class FakeSupabase {
   }
 
   Future<void> stop() async => _server.close(force: true);
+
+  /// معرّفات المستخدمين التي رُفعت لها مفاتيح (للتحقق من عدم التكرار).
+  List<String> userIdsInKeyrings() => keyrings.keys.toList()..sort();
 
   Future<String> _readBody(HttpRequest request) =>
       utf8.decoder.bind(request).join();
@@ -37,18 +54,66 @@ class FakeSupabase {
     await request.response.close();
   }
 
+  Future<void> _drop(HttpRequest request) async {
+    final socket = await request.response.detachSocket(writeHeaders: false);
+    socket.destroy();
+  }
+
   Future<void> _handle(HttpRequest request) async {
     final path = request.uri.path;
     final body = await _readBody(request);
     requestLog.add('${request.method} $path');
 
-    if (path == '/auth/v1/signup' || path == '/auth/v1/token') {
+    if (offline) {
+      await _drop(request);
+      return;
+    }
+
+    if (path == '/auth/v1/signup') {
       final data = body.isEmpty ? <String, Object?>{} : jsonDecode(body) as Map;
-      final email = (data['email'] as String?) ?? 'user@example.com';
+      final email = ((data['email'] as String?) ?? 'user@example.com').toLowerCase();
+
+      if (path == dropAfterPath) {
+        // الخادم ينشئ الحساب فعلاً ثم يضيع الرد.
+        usersByEmail.putIfAbsent(email, () => 'user-${usersByEmail.length + 1}');
+        await _drop(request);
+        return;
+      }
+
+      final existing = usersByEmail[email];
+      if (existing != null) {
+        await _json(
+          request,
+          <String, Object?>{
+            'code': 422,
+            'error_code': 'user_already_exists',
+            'msg': 'User already registered',
+          },
+          status: 422,
+        );
+        return;
+      }
+      usersByEmail[email] = userId;
       await _json(request, <String, Object?>{
         'access_token': 'token-abc',
         'refresh_token': 'refresh-abc',
         'user': <String, Object?>{'id': userId, 'email': email},
+      });
+      return;
+    }
+
+    if (path == '/auth/v1/token') {
+      final data = body.isEmpty ? <String, Object?>{} : jsonDecode(body) as Map;
+      final email = ((data['email'] as String?) ?? 'user@example.com').toLowerCase();
+      final known = usersByEmail[email];
+      if (known == null && strictUsers) {
+        await _json(request, <String, Object?>{'error': 'invalid_grant'}, status: 400);
+        return;
+      }
+      await _json(request, <String, Object?>{
+        'access_token': 'token-abc',
+        'refresh_token': 'refresh-abc',
+        'user': <String, Object?>{'id': known, 'email': email},
       });
       return;
     }
@@ -65,6 +130,10 @@ class FakeSupabase {
     if (path == '/rest/v1/keyrings' && request.method == 'POST') {
       final data = (jsonDecode(body) as Map).cast<String, Object?>();
       keyrings[data['user_id'] as String] = data;
+      if (path == dropAfterPath) {
+        await _drop(request);
+        return;
+      }
       await _json(request, null, status: 201);
       return;
     }
