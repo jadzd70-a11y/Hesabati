@@ -409,6 +409,69 @@ ok("8b) السجل الخادمي غير مُسرَّب", !sample.includes(Strin
     cols.map((c) => c.column_name).join(","));
 }
 
+// ── 13) تدقيق الجلسات: لا مسار محمي بجلسة منتهية أو ملغاة ─────────────────
+{
+  const { SESSION_TTL_MS } = await import("./core.ts");
+  ok("13a) مدة الجلسة = 30 يوماً", SESSION_TTL_MS === 30 * 24 * 60 * 60_000, `ms=${SESSION_TTL_MS}`);
+
+  const U7 = "sess2.user@example.test";
+  const P7 = "Hesabati2027s2";
+  const reg = await register(freshB.url, U7, P7);
+  const tok = String((reg.res.json as any)?.session?.token ?? "");
+  ok("13b) التسجيل يصدر جلسة للمستخدم الجديد", tok.length >= 32, `len=${tok.length}`);
+
+  const hash = await sha256hex(tok);
+  const byHash = await sql(`select token_hash from hesabati_opaque_sessions where token_hash = '${hash}'`) as unknown as Array<{ token_hash: string }>;
+  ok("13c) القاعدة تخزّن SHA-256 للرمز", byHash.length === 1, `rows=${byHash.length}`);
+
+  const rawCount = await sql(`select count(*)::int as c from hesabati_opaque_sessions where token_hash = '${tok}'`) as unknown as Array<{ c: number }>;
+  ok("13d) الرمز الخام لا يُخزَّن إطلاقاً", rawCount[0].c === 0);
+
+  const auth = { "x-session-token": tok };
+  const b1 = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(76))));
+  const b2 = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(76))));
+  const put1 = await postAuthed(freshB.url, "/wrap/put", { blob: b1 }, auth);
+  const put2 = await postAuthed(freshB.url, "/wrap/put", { blob: b2 }, auth);
+  const got2 = await postAuthed(freshB.url, "/wrap/get", {}, auth);
+  ok("13e) الرفع المتكرر آمن ويستبدل الغلاف (إعادة محاولة)",
+    put1.status === 200 && put2.status === 200 && (got2.json as any).blob === b2);
+
+  // مستخدم آخر لا يرى غلاف غيره (المفتاح من الجلسة لا من الطلب)
+  const regOther = await register(freshB.url, "sess3.user@example.test", "Hesabati2027s3");
+  const tokOther = String((regOther.res.json as any)?.session?.token ?? "");
+  const crossGet = await postAuthed(freshB.url, "/wrap/get", {}, { "x-session-token": tokOther });
+  ok("13f) جلسة مستخدم آخر لا ترى غلاف غيره", crossGet.status === 404, `status=${crossGet.status}`);
+
+  // انتهاء الصلاحية: كل المسارات المحمية تُرفض
+  await sql(`update hesabati_opaque_sessions set exp = now() - interval '1 minute' where token_hash = '${hash}'`);
+  const gExp = await postAuthed(freshB.url, "/wrap/get", {}, auth);
+  const pExp = await postAuthed(freshB.url, "/wrap/put", { blob: b1 }, auth);
+  const cExp = await postAuthed(freshB.url, "/session/check", { token: tok }, {});
+  ok("13g) جلسة منتهية ⇒ 401 على /wrap/get و/wrap/put و/session/check",
+    gExp.status === 401 && pExp.status === 401 && cExp.status === 401,
+    `${gExp.status}/${pExp.status}/${cExp.status}`);
+
+  const stillB2 = await sql(`select blob from hesabati_opaque_wraps where user_key = (select user_key from hesabati_opaque_sessions where token_hash = '${hash}')`) as unknown as Array<{ blob: string }>;
+  ok("13h) الرفض لا يعدّل الغلاف المخزَّن", stillB2.length === 1 && stillB2[0].blob === b2);
+
+  // إلغاء جلسة صالحة ثم محاولة كل المسارات
+  const reg3 = await register(freshB.url, "sess4.user@example.test", "Hesabati2027s4");
+  const tok3 = String((reg3.res.json as any)?.session?.token ?? "");
+  const rev1 = await postAuthed(freshB.url, "/session/revoke", { token: tok3 }, {});
+  const rev2 = await postAuthed(freshB.url, "/session/revoke", { token: tok3 }, {});
+  const a3 = { "x-session-token": tok3 };
+  const gRev = await postAuthed(freshB.url, "/wrap/get", {}, a3);
+  const pRev = await postAuthed(freshB.url, "/wrap/put", { blob: b1 }, a3);
+  const cRev = await postAuthed(freshB.url, "/session/check", { token: tok3 }, {});
+  ok("13i) الإلغاء المتكرر آمن (idempotent)", rev1.status === 200 && rev2.status === 200);
+  ok("13j) جلسة ملغاة ⇒ 401 على كل المسارات المحمية",
+    gRev.status === 401 && pRev.status === 401 && cRev.status === 401,
+    `${gRev.status}/${pRev.status}/${cRev.status}`);
+
+  const noTok = await postAuthed(freshB.url, "/wrap/put", { blob: b1 }, {});
+  ok("13k) بلا رمز ⇒ 401 (لا مسار محمي مفتوح)", noTok.status === 401);
+}
+
 // ── 9) فحص WASM الحقيقي وبوابة التشخيص ────────────────────────────────────
 {
   const DIAG = "edge-test-diag-token-0123456789abcdef";
