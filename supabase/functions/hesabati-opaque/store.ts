@@ -19,6 +19,10 @@ export interface Store {
   insertFlow(f: Flow & { id: string; exp: number }): Promise<void>;
   consumeFlow(id: string, now: number): Promise<Flow | null>;
   bumpAttempt(bucket: string, now: number): Promise<number>;
+  createSession?(s: { hash: string; userKey: string; exp: number }): Promise<void>;
+  getSession?(hash: string): Promise<{ userKey: string; exp: number; revokedAt: number | null } | null>;
+  touchSession?(hash: string, now: number): Promise<void>;
+  revokeSession?(hash: string, now: number): Promise<void>;
 }
 
 const enc = new TextEncoder();
