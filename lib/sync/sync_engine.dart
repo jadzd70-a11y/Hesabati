@@ -12,10 +12,12 @@
 library;
 
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:sqflite/sqflite.dart';
 
 import '../data/app_database.dart';
+import 'e2ee_payload.dart';
 import 'op_log.dart';
 
 /// نقل العمليات إلى الخادم. التطبيق الحقيقي يستخدم HTTP؛ الاختبارات تستخدم ذاكرة.
@@ -74,11 +76,18 @@ class SyncEngine {
     required this.service,
     required this.transport,
     this.log = const OpLog(),
+    this.masterKey,
   });
 
   final DatabaseService service;
   final SyncTransport transport;
   final OpLog log;
+
+  /// MK الخاصة بالمستخدم — عند تمريرها تُشفَّر كل حمولات المزامنة قبل الرفع
+  /// وتُفكّ بعد الجلب. الخادم لا يرى أي بيانات مالية بنص واضح.
+  final Uint8List? masterKey;
+
+  E2eePayload? get _codec => masterKey == null ? null : E2eePayload(masterKey: masterKey!);
 
   /// جداول مسموح بكتابتها من السحابة، ومفتاح كل جدول.
   /// أي كيان خارج هذه القائمة يُرفض — السحابة لا تكتب في جداول عشوائية.
@@ -104,9 +113,13 @@ class SyncEngine {
     try {
       final pending = await log.pending(db);
       if (pending.isNotEmpty) {
+        final codec = _codec;
+        final outbound = pending.map((o) => o.toJson()).toList(growable: false);
         final accepted = await transport.push(
           userId: userId,
-          ops: pending.map((o) => o.toJson()).toList(growable: false),
+          ops: codec == null
+              ? outbound
+              : outbound.map((o) => codec.sealOp(o, userId: userId)).toList(growable: false),
         );
         await log.markUploaded(db, accepted);
         pushed = accepted.length;
@@ -114,7 +127,22 @@ class SyncEngine {
 
       final since = await log.getState(db, OpLog.lastPulledKey);
       final incomingRaw = await transport.pull(userId: userId, sinceHlc: since);
-      final incoming = incomingRaw.map(OpRecord.fromJson).toList(growable: false);
+      // فك التشفير هنا: ما لا يُفتح بحساب هذا المستخدم يُتجاهل ولا يُطبَّق أبداً.
+      final codec = _codec;
+      final readable = <Map<String, Object?>>[];
+      var undecryptable = 0;
+      for (final row in incomingRaw) {
+        if (codec == null) {
+          readable.add(row);
+          continue;
+        }
+        try {
+          readable.add(codec.openOp(row, userId: userId));
+        } catch (_) {
+          undecryptable++;
+        }
+      }
+      final incoming = readable.map(OpRecord.fromJson).toList(growable: false);
       final outcome = await applyIncoming(db, incoming);
 
       if (outcome.maxHlc != null) {
@@ -129,7 +157,7 @@ class SyncEngine {
       return SyncReport(
         pushed: pushed,
         applied: outcome.applied,
-        skipped: outcome.skipped,
+        skipped: outcome.skipped + undecryptable,
         conflicts: outcome.conflicts,
       );
     } catch (e) {
