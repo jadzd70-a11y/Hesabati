@@ -25,6 +25,34 @@ jobs:
           flutter-version: '3.50.1'
           channel: stable
           cache: true
+      # بوابة ثابتة: رمز الجلسة لا يُكتب في SharedPreferences ولا في السجلات.
+      # تُفشل التشغيل إن عاد أي من الأنماط الممنوعة إلى lib/.
+      - name: guard — no SharedPreferences, no token logging
+        run: |
+          set -u
+          fail=0
+          echo "1) shared_preferences must not be a dependency"
+          if grep -n "shared_preferences" pubspec.yaml pubspec.lock; then
+            echo "FAIL: shared_preferences present"; fail=1
+          fi
+          echo "2) lib/ must not reference SharedPreferences"
+          if grep -rn "SharedPreferences" lib; then
+            echo "FAIL: SharedPreferences referenced in lib/"; fail=1
+          fi
+          echo "3) lib/ must not print()/debugPrint() (keeps tokens out of logcat)"
+          if grep -rnE "[^a-zA-Z_](print|debugPrint)\(" lib; then
+            echo "FAIL: logging call in lib/"; fail=1
+          fi
+          echo "4) secrets store must be FlutterSecureStorage"
+          if ! grep -q "FlutterSecureStorage" lib/data/cloud_state.dart; then
+            echo "FAIL: SecureCloudStore no longer uses FlutterSecureStorage"; fail=1
+          fi
+          echo "5) no secret-looking literals committed"
+          if grep -rnE "(access_token|refresh_token)[[:space:]]*[:=][[:space:]]*\"[A-Za-z0-9_-]{20,}\"" lib; then
+            echo "FAIL: hardcoded token literal"; fail=1
+          fi
+          [ "$fail" -eq 0 ] && echo "GUARD OK"
+          exit $fail
       - name: pub get
         run: |
           set +e
