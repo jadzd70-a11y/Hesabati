@@ -41,6 +41,8 @@ export interface Store {
   getSession?(hash: string): Promise<{ userKey: string; exp: number; revokedAt: number | null } | null>;
   touchSession?(hash: string, now: number): Promise<void>;
   revokeSession?(hash: string, now: number): Promise<void>;
+  putWrapBlob?(userKey: string, blob: string): Promise<void>;
+  getWrapBlob?(userKey: string): Promise<string | null>;
 }
 
 export interface Wasm {
@@ -212,8 +214,9 @@ export function createHandler(deps: Deps) {
         });
         // جلسة فورية كي يستطيع الجهاز رفع غلاف MK قبل أول دخول.
         if (!deps.store.createSession || !deps.identity) return json({ ok: true });
+        const nowMs = deps.now ? deps.now() : Date.now();
         const token = newSessionToken();
-        const exp = now + (deps.sessionTtlMs ?? SESSION_TTL_MS);
+        const exp = nowMs + (deps.sessionTtlMs ?? SESSION_TTL_MS);
         await deps.store.createSession({
           hash: await sessionHash(token),
           userKey: await deps.identity(user),
