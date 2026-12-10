@@ -154,7 +154,7 @@ if (!crossLogin.ok) {
     if (ke3) {
       const rawFin = isolateA.app.core.raw({
         op: "s_login_finish_seeded",
-        user: USER1,
+        user: (await isolateA.app.sql`select user_key from opaque_verifiers limit 1`)[0].user_key,
         blob: s2.ke1,
         msg: ke3,
         seed,

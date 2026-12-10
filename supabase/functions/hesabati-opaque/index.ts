@@ -41,39 +41,45 @@ export async function buildHandler(opts: {
   const sql = createSql(opts.databaseUrl);
   const store = createStore(sql, opts.pepper);
 
+  // معرّف OPAQUE = بصمة HMAC للاسم. يُستخدم في البروتوكول وفي القاعدة معاً،
+  // فيبقى الاسم الحقيقي خارج الخادم تماماً، ويبقى التتبّع متسقاً بين النسخ.
+  const opaqueId = (user: string) => fingerprint(opts.pepper, `opaque|${user}`);
+
   // الجسر بين عقدة النواة والمخزن الدائم: استيراد السجل قبل أي دخول.
   const wasm: Deps["wasm"] = {
     async regStart(user, ke1) {
-      const msg = core.regStart(user, ke1);
+      const msg = core.regStart(await opaqueId(user), ke1);
       return msg ? { ok: true, msg } : { ok: false, err: "reg_start" };
     },
     async regFinish(user, upload) {
-      if (!core.regFinish(user, upload)) return { ok: false, err: "reg_finish" };
-      const rec = core.exportRecord(user);
+      const id = await opaqueId(user);
+      if (!core.regFinish(id, upload)) return { ok: false, err: "reg_finish" };
+      const rec = core.exportRecord(id);
       if (!rec) return { ok: false, err: "record_missing" };
       return { ok: true, record: Array.from(b64ToBytes(rec)) };
     },
     async loginStartSeeded(user, ke1, seed) {
+      const id = await opaqueId(user);
       const v = await store.getVerifier(user);
       if (!v) return { ok: false };
       try {
-        core.importRecord(user, v.record);
+        core.importRecord(id, v.record);
       } catch {
         return { ok: false };
       }
-      const msg = core.loginStart(user, ke1, seed);
+      const msg = core.loginStart(id, ke1, seed);
       return msg ? { ok: true, msg } : { ok: false };
     },
-    async loginFinishSeeded(user, ke1, seed, ke3) {
-      // `user` هنا هو المعرّف المبحوظ العائد من consumeFlow — لا نُعيد تجزئته.
-      const v = await store.getVerifierByKey(user);
+    async loginFinishSeeded(userKey, ke1, seed, ke3) {
+      // `userKey` هو معرّف OPAQUE نفسه العائد من consumeFlow.
+      const v = await store.getVerifierByKey(userKey);
       if (!v) return { ok: false };
       try {
-        core.importRecord(user, v.record);
+        core.importRecord(userKey, v.record);
       } catch {
         return { ok: false };
       }
-      return { ok: core.loginFinish(user, ke1, seed, ke3) };
+      return { ok: core.loginFinish(userKey, ke1, seed, ke3) };
     },
   };
 

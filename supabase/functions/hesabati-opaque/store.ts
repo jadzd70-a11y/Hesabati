@@ -41,7 +41,8 @@ export function createSql(databaseUrl: string): Sql {
 }
 
 export function createStore(sql: Sql, pepper: string): Store {
-  const key = async (user: string) => fingerprint(pepper, `user|${user}`);
+  // نفس المعرّف يُستخدم في القاعدة وفي بروتوكول OPAQUE: لا يظهر اسم المستخدم أبداً.
+  const key = async (user: string) => fingerprint(pepper, `opaque|${user}`);
   const bucket = async (raw: string) => fingerprint(pepper, `bucket|${raw}`);
 
   return {
