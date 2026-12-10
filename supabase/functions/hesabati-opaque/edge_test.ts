@@ -183,7 +183,11 @@ ok("3) المفتاح ثابت — دخول متكرر من نسخة رابعة"
 const freshA = await startIsolate();
 const freshB = await startIsolate();
 const wrong = await login(freshB.url, USER1, "Hesabati2027Z");
-ok("4a) كلمة مرور خاطئة تُرفض", !wrong.ok && wrong.res.status === 401);
+// كلمة مرور خاطئة: إما يفشل العميل محلياً (لا يُنتج KE3)، أو يرفض الخادم 401.
+ok("4a) كلمة مرور خاطئة لا تنجح أبداً", !wrong.ok, `step=${wrong.step}`);
+if (wrong.step === "finish") {
+  ok("4a2) رفض الخادم صريح (401)", wrong.res.status === 401, `status=${wrong.res.status}`);
+}
 
 const reuse = await post(freshB.url, "/login/finish", { flow: crossLogin.flow, ke3: [1, 2, 3] });
 ok("4b) إعادة استخدام التدفق تُرفض (409)", reuse.status === 409, `status=${reuse.status}`);
