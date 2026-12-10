@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:hesabati/core/ids.dart';
+import 'package:hesabati/crypto/keyring.dart';
 import 'package:hesabati/data/app_database.dart';
 import 'package:hesabati/data/key_wrap.dart';
 import 'package:hesabati/data/opaque_account_service.dart';
