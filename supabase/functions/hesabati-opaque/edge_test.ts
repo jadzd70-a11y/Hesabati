@@ -162,10 +162,11 @@ if (!crossLogin.ok) {
       console.log(`probe rawFinish=${rawFin.ok} err=${rawFin.errText ?? ""}`);
     }
   }
-  for (const [name, app] of [["A", isolateA.app], ["B", isolateB.app]] as const) {
-    const v = await app.sql`select record from opaque_verifiers limit 1`;
-    console.log(`probe ${name}: verifier rows=${v.length} len=${String(v[0]?.record ?? "").length}`);
-  }
+  const vrows = await isolateB.app.sql`select user_key, length(record) as n from opaque_verifiers`;
+  const frows = await isolateB.app.sql`select user_key, length(ke1) as k, length(seed) as sd, used_at, exp > now() as live from opaque_flows`;
+  console.log(`probe verifiers=${JSON.stringify(vrows)}`);
+  console.log(`probe flows=${JSON.stringify(frows)}`);
+  console.log(`probe crossLoginFlow=${crossLogin.flow} finishStatus=${crossLogin.res.status}`);
 }
 
 // إعادة تشغيل كاملة: نسخ جديدة تماماً + اتصالات جديدة
