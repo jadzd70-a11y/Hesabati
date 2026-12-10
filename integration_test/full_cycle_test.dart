@@ -268,6 +268,49 @@ void main() {
     expect((await dbA.query('home_expenses', where: 'note = ?', whereArgs: ['بلا شبكة'])), hasLength(1));
   });
 
+  testWidgets('6) حذف التطبيق وإعادة التثبيت: استرجاع الحساب والبيانات', (tester) async {
+    // «حذف التطبيق» = اختفاء كل ملفات الجهاز المحلية (قاعدة البيانات هنا).
+    await deviceB.service.close();
+    final dbPath = p.join(tmp.path, 'device_b.db');
+    for (final suffix in <String>['', '-journal', '-wal', '-shm']) {
+      final f = File('$dbPath$suffix');
+      if (f.existsSync()) f.deleteSync();
+    }
+    expect(File(dbPath).existsSync(), isFalse);
+
+    // إعادة تثبيت: لا مفاتيح محلية ولا قاعدة — فقط كلمة المرور
+    final c = OpaqueAccountService(
+        remote: RemoteAuth(projectUrl: server.projectUrl), opaque: OpaqueFfiClient(library: lib));
+    final start = await c.opaque.loginStart(kPassword);
+    final began = await c.remote.loginStart(user: kUser, ke1: start.ke1);
+    expect(began, isNotNull);
+    final fin = await c.opaque.loginFinish(state: start.state, password: kPassword, ke2: began!.ke2);
+    expect(await c.remote.loginFinish(flow: began.flow, ke3: fin.ke3), isTrue);
+
+    final wrapRes = await http.post(
+      Uri.parse('${server.projectUrl}/functions/v1/hesabati-opaque/wrap/get'),
+      headers: const {'content-type': 'application/json'},
+      body: jsonEncode({'user': kUser}),
+    );
+    final wrap = (jsonDecode(wrapRes.body) as Map<String, dynamic>)['wrap'] as String;
+    final mkC = MkWrap.unwrapFromExport(blob: wrap, exportKey: fin.exportKey, userId: kUser);
+    expect(mkC, equals(mkA), reason: 'MK استُرجعت بعد إعادة التثبيت');
+
+    final fresh = await openDevice('device_after_reinstall', mkC);
+    final pull = await fresh.engine.syncNow(userId: kUser);
+    expect(pull.ok, isTrue);
+    expect(pull.applied, greaterThanOrEqualTo(5), reason: 'كل البيانات عادت من السحابة');
+
+    final dbFresh = await fresh.service.database;
+    final dbAnow = await deviceA.service.database;
+    double sum(List<Map<String, Object?>> rows) =>
+        rows.fold(0.0, (acc, r) => acc + (r['amount'] as num).toDouble());
+    expect(sum(await dbFresh.query('home_income')), sum(await dbAnow.query('home_income')));
+    expect(sum(await dbFresh.query('home_expenses')), sum(await dbAnow.query('home_expenses')));
+    expect((await dbFresh.query('transfers')).single['amount'], 60.0);
+    await fresh.service.close();
+  });
+
   testWidgets('5) حساب ثانٍ معزول تماماً', (tester) async {
     final other = OpaqueAccountService(
         remote: RemoteAuth(projectUrl: server.projectUrl), opaque: OpaqueFfiClient(library: lib));
