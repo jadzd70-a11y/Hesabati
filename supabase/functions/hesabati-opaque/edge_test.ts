@@ -308,13 +308,18 @@ ok("8b) السجل الخادمي غير مُسرَّب", !sample.includes(Strin
 
 // ── 11) جلسات ما بعد OPAQUE + حدود لا تُتجاوَز بتدوير الترويسة ─────────────
 {
-  // تشخيص مؤقت: هل الحدّ يشترك بين الحسابات؟
+  // تشخيص مؤقت
   {
-    const probeUser = `probe.${crypto.randomUUID()}@hesabati.invalid`;
-    const pr = await post(freshB.url, "/login/start", { user: probeUser, ke1: [1] });
-    const rows = await sql(`select bucket, n from hesabati_opaque_attempts order by n desc limit 3`) as unknown as Array<{ bucket: string; n: number }>;
-    console.log(`DIAG probe status=${pr.status} body=${pr.text.slice(0, 60)}`);
-    console.log(`DIAG attempts ${rows.map((r) => `${String(r.bucket).slice(0, 8)}=${r.n}`).join(" ")}`);
+    const { fingerprint } = await import("./store.ts");
+    const bucketOf = async (raw: string) => await fingerprint(PEPPER, `bucket|acct|/login/start|${raw}`);
+    const nOf = async (u: string) => {
+      const b = await bucketOf(u);
+      const r = await sql(`select coalesce(n, 0) as n from hesabati_opaque_attempts where bucket = '${b}'`) as unknown as Array<{ n: number }>;
+      return r.length ? r[0].n : 0;
+    };
+    console.log(`DIAG n_before user5=${await nOf(USER5)} user2=${await nOf(USER2)} user1=${await nOf(USER1)}`);
+    const t = await post(freshB.url, "/login/start", { user: USER5, ke1: [1] });
+    console.log(`DIAG user5 probe status=${t.status} body=${t.text.slice(0, 60)} n_after=${await nOf(USER5)}`);
   }
 
   await register(freshB.url, USER5, PWD5); // مستخدم مخصّص لهذا الاختبار (نظيف من الحدّ)
