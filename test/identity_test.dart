@@ -7,10 +7,20 @@ void main() {
     test('البصمة ثابتة لنفس الرقم على أي جهاز', () {
       final a = CloudIdentity.phoneHash('0612345678');
       final b = CloudIdentity.phoneHash('06 12 34 56 78');
-      final c = CloudIdentity.phoneHash('+212612345678'.substring(3));
+      final c = CloudIdentity.phoneHash('06-12-34-56-78');
       expect(a, b);
       expect(a, c);
       expect(a.length, CloudIdentity.hashChars);
+    });
+
+    // قيد معروف وموثّق: لا تطبيع للبادئة الدولية (`+212…` يعطي بصمة مختلفة).
+    // إصلاحه يحتاج سياسة دولة واحدة معتمدة — غير مطبّقة الآن.
+    test('قيد معروف: البادئة الدولية لا تُطبَّع (سلوك مسجّل لا نجاح)', () {
+      expect(
+        CloudIdentity.phoneHash('+212612345678'),
+        isNot(CloudIdentity.phoneHash('0612345678')),
+        reason: 'إن تغيّر هذا فالتطبيع أُضيف — حدّث الاختبار والوثيقة',
+      );
     });
 
     test('أرقام مختلفة ⇒ بصمات مختلفة', () {

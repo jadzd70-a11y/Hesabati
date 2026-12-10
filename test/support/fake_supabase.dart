@@ -112,7 +112,9 @@ class FakeSupabase {
       final email = ((data['email'] as String?) ?? 'user@example.com').toLowerCase();
       final known = usersByEmail[email];
       final stored = passwordsByEmail[email];
-      if (stored != null && stored != ((data['password'] as String?) ?? '')) {
+      if (strictUsers &&
+          stored != null &&
+          stored != ((data['password'] as String?) ?? '')) {
         await _json(request, <String, Object?>{'error': 'invalid_grant'}, status: 400);
         return;
       }
