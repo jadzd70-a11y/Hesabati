@@ -7,10 +7,22 @@
 //  * كل مسار عام محمي بحدّ معدّل دائم مفتاحه bucket مُجزَّأ (HMAC).
 
 export const FLOW_TTL_MS = 90_000;
-export const MAX_ATTEMPTS_PER_BUCKET = 8;
-/** سقف أعلى لكل IP عبر كل الحسابات — يمنع التعداد بتدوير أسماء المستخدمين. */
+/**
+ * حدّ الحساب: مفتاحه (المسار + معرّف الحساب) فقط — **لا يدخل IP في المفتاح**.
+ * لذلك تدوير `x-forwarded-for` أو أي ترويسة أخرى لا يتجاوزه.
+ */
+export const MAX_ATTEMPTS_PER_ACCOUNT = 8;
+/** اسم قديم محفوظ للتوافق مع الاختبارات القائمة. */
+export const MAX_ATTEMPTS_PER_BUCKET = MAX_ATTEMPTS_PER_ACCOUNT;
+/**
+ * سقف اختياري لكل IP — **يُطبَّق فقط** إذا ضُبط `trustedIpHeader` بترويسة
+ * يضخّها وكيل موثوق (لا تُقرأ `x-forwarded-for` القادمة من العميل إطلاقاً).
+ */
 export const MAX_ATTEMPTS_PER_IP = 24;
 export const ATTEMPT_WINDOW_MS = 10 * 60_000;
+
+/** مدة الجلسة الافتراضية بعد مصافحة OPAQUE ناجحة (30 يوماً). */
+export const SESSION_TTL_MS = 30 * 24 * 60 * 60_000;
 
 export type Verifier = { record: string; alg: string; ksf: string };
 /// `user` هنا معرّف مبهم يعيده المخزن كما هو (قد يكون بصمة) — النواة لا تفسّره.
@@ -24,6 +36,11 @@ export interface Store {
   insertFlow(f: Flow & { id: string; exp: number }): Promise<void>;
   consumeFlow(id: string, now: number): Promise<Flow | null>;
   bumpAttempt(bucket: string, now: number): Promise<number>;
+  /** الجلسات اختيارية: غيابها يُعطّل إصدار الرموز (لا يكسر أي اختبار قائم). */
+  createSession?(s: { hash: string; userKey: string; exp: number }): Promise<void>;
+  getSession?(hash: string): Promise<{ userKey: string; exp: number; revokedAt: number | null } | null>;
+  touchSession?(hash: string, now: number): Promise<void>;
+  revokeSession?(hash: string, now: number): Promise<void>;
 }
 
 export interface Wasm {
@@ -41,6 +58,9 @@ export type Deps = {
   now?: () => number;
   newId?: () => string;
   newSeed?: () => number[];
+  /** اسم ترويسة IP يضخّها وكيل موثوق. غير مضبوط ⇒ لا حدّ IP (لا ثقة بالعميل). */
+  trustedIpHeader?: string;
+  sessionTtlMs?: number;
 };
 
 const GENERIC = { error: "invalid_request" };
@@ -50,6 +70,18 @@ const bytesToB64 = (b: number[]) => {
   for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i] & 0xff);
   return btoa(s);
 };
+/** رمز جلسة 256-bit بصيغة base64url — لا يُخزَّن كما هو، بل بصمته فقط. */
+export function newSessionToken(): string {
+  const b = new Uint8Array(32);
+  crypto.getRandomValues(b);
+  return bytesToB64(Array.from(b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+export async function sessionHash(token: string): Promise<string> {
+  const d = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token)));
+  return Array.from(d, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
     status,
@@ -57,11 +89,20 @@ const json = (body: unknown, status = 200) =>
   });
 
 /** كل مسار عام يمرّ من هنا: حدّان دائمـان — لكل حساب ولكل IP. */
-async function guard(deps: Deps, path: string, ip: string, user: string): Promise<Response | null> {
+async function guard(
+  deps: Deps,
+  path: string,
+  user: string,
+  ip: string | null,
+): Promise<Response | null> {
   const now = deps.now ? deps.now() : Date.now();
-  const perUser = await deps.store.bumpAttempt(await deps.bucketFor(`${path}|${ip}|${user}`), now);
-  const perIp = await deps.store.bumpAttempt(await deps.bucketFor(`ip|${ip}`), now);
-  if (perUser > MAX_ATTEMPTS_PER_BUCKET || perIp > MAX_ATTEMPTS_PER_IP) {
+  // (1) حدّ الحساب — مستقل تماماً عن أي عنوان يرسله العميل.
+  const perAccount = await deps.store.bumpAttempt(await deps.bucketFor(`acct|${path}|${user}`), now);
+  // (2) حدّ IP — فقط عند تكوين ترويسة موثوقة من المنصة/الوكيل.
+  const perIp = ip === null
+    ? 0
+    : await deps.store.bumpAttempt(await deps.bucketFor(`ip|${ip}`), now);
+  if (perAccount > MAX_ATTEMPTS_PER_ACCOUNT || (ip !== null && perIp > MAX_ATTEMPTS_PER_IP)) {
     return new Response(JSON.stringify({ error: "rate_limited" }), {
       status: 429,
       headers: { "content-type": "application/json", "retry-after": "600" },
@@ -87,11 +128,29 @@ export function createHandler(deps: Deps) {
       return json(GENERIC, 400);
     }
 
+    // ── الجلسات: مسارات لا تحمل حساباً، وحمايتها من إنتروبيا الرمز (256-bit) ──
+    if (path === "/session/check" || path === "/session/revoke") {
+      const token = String(body.token ?? "").trim();
+      if (token.length < 32) return json(GENERIC, 401);
+      const hash = await sessionHash(token);
+      if (path === "/session/check") {
+        const s = deps.store.getSession ? await deps.store.getSession(hash) : null;
+        const now = deps.now ? deps.now() : Date.now();
+        if (!s || s.revokedAt !== null || s.exp <= now) return json(GENERIC, 401);
+        await deps.store.touchSession?.(hash, now);
+        return json({ ok: true, exp: s.exp });
+      }
+      await deps.store.revokeSession?.(hash, deps.now ? deps.now() : Date.now());
+      return json({ ok: true }); // إلغاء متكرر آمن، ولا يكشف وجود الرمز
+    }
+
     const user = String(body.user ?? "").trim().toLowerCase();
-    const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown";
+    // لا نثق بأي IP يرسله العميل: يُقرأ فقط من ترويسة يضبطها المشغّل بعد إثباتها.
+    const ipHeader = deps.trustedIpHeader;
+    const ip = ipHeader ? (req.headers.get(ipHeader)?.trim() || null) : null;
 
     // كل مسار عام: حماية قبل أي عمل آخر.
-    const limited = await guard(deps, path, ip, user.slice(0, 64));
+    const limited = await guard(deps, path, user.slice(0, 64), ip);
     if (limited) return limited;
 
     try {
@@ -138,8 +197,13 @@ export function createHandler(deps: Deps) {
         const ke1 = JSON.parse(flow.ke1) as number[];
         const seed = JSON.parse(flow.seed) as number[];
         const r = await deps.wasm.loginFinishSeeded(flow.user, ke1, seed, ke3);
-        // لا مفتاح ولا جلسة ولا هوية — فقط "نجح".
-        return r.ok ? json({ ok: true }) : json(GENERIC, 401);
+        if (!r.ok) return json(GENERIC, 401);
+        // لا مفتاح ولا هوية: رمز جلسة عشوائي فقط، مخزَّن كبصمة SHA-256.
+        if (!deps.store.createSession) return json({ ok: true });
+        const token = newSessionToken();
+        const exp = now + (deps.sessionTtlMs ?? SESSION_TTL_MS);
+        await deps.store.createSession({ hash: await sessionHash(token), userKey: flow.user, exp });
+        return json({ ok: true, session: { token, exp } });
       }
 
       return json(GENERIC, 404);

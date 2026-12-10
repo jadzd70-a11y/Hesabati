@@ -65,6 +65,9 @@ export async function buildHandler(opts: {
   pepper: string;
   expectedWasmSha256?: string;
   diagnosticToken?: string;
+  /** ترويسة IP يضخّها وكيل موثوق؛ غير مضبوطة ⇒ لا حدّ IP (لا ثقة بالعميل). */
+  trustedIpHeader?: string;
+  sessionTtlMs?: number;
 }) {
   const core = await OpaqueCore.load(opts.wasmPath, opts.expectedWasmSha256);
   core.setup(opts.setupSecret);
@@ -118,6 +121,8 @@ export async function buildHandler(opts: {
     store,
     wasm,
     bucketFor: (raw) => fingerprint(opts.pepper, `bucket|${raw}`),
+    trustedIpHeader: opts.trustedIpHeader,
+    sessionTtlMs: opts.sessionTtlMs,
   };
 
   // ── فحص ذاتي محمي ────────────────────────────────────────────────────────
@@ -250,6 +255,9 @@ if (import.meta.main) {
     pepper: required("OPAQUE_BUCKET_PEPPER"),
     expectedWasmSha256: (Deno.env.get("OPAQUE_WASM_SHA256") ?? EXPECTED_WASM_SHA256).toLowerCase(),
     diagnosticToken: Deno.env.get("OPAQUE_DIAGNOSTIC_TOKEN") ?? undefined,
+    // لا تُقرأ x-forwarded-for: فقط ترويسة صريحة يضبطها المشغّل بعد إثبات مصدرها.
+    trustedIpHeader: Deno.env.get("OPAQUE_TRUSTED_IP_HEADER") ?? undefined,
+    sessionTtlMs: Number(Deno.env.get("OPAQUE_SESSION_TTL_MS") ?? "") || undefined,
   });
   Deno.serve((req) => app.fetch(req));
 }

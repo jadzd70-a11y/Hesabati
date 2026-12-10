@@ -87,5 +87,19 @@ async function rejectsWith(fn: () => Promise<unknown>): Promise<string> {
   );
 }
 
+// ── e) ABI: export_key عند التسجيل (بعد إصلاح c_reg_finish) ────────────────
+{
+  const core = await OpaqueCore.load(WASM, EXPECTED_WASM_SHA256);
+  core.setup(new Uint8Array(32).map((_, i) => (i * 5 + 3) & 0xff));
+  const pwd = "abi-vector-not-a-secret";
+  const c1 = core.raw({ op: "c_reg_start", pwd });
+  ok("e1) c_reg_start يعيد state+msg وبلا export", c1.ok === true && !!c1.state && c1.export === undefined);
+  const s1 = core.regStart("abi:user", c1.msg!);
+  ok("e2) s_reg_start يعيد رسالة الخادم", s1 !== null);
+  const c2 = core.raw({ op: "c_reg_finish", state: c1.state, pwd, msg: s1! });
+  ok("e3) c_reg_finish يعيد export_key = 64 بايت", c2.export?.length === 64, `export=${c2.export?.length ?? "undefined"}`);
+  ok("e4) c_reg_finish يعيد upload أيضاً", c2.ok === true && (c2.msg?.length ?? 0) > 0, `upload=${c2.msg?.length ?? 0}`);
+}
+
 console.log(`\n${fail === 0 ? "ALL PASSED" : "FAILURES"}: ${pass} passed, ${fail} failed`);
 if (fail > 0) Deno.exit(1);

@@ -104,5 +104,42 @@ export function createStore(sql: Sql, pepper: string): Store {
         returning n`;
       return (rows[0] as unknown as { n: number }).n;
     },
+
+    // ── الجلسات: تُخزَّن بصمة الرمز فقط، ولا مفتاح ولا بيانات مالية ──────────
+    async createSession(s) {
+      await sql`
+        insert into hesabati_opaque_sessions (token_hash, user_key, exp, created_at, last_seen)
+        values (${s.hash}, ${s.userKey}, to_timestamp(${s.exp}::double precision / 1000), now(), now())
+        on conflict (token_hash) do nothing`;
+    },
+
+    async getSession(hash) {
+      const rows = await sql`
+        select user_key,
+               (extract(epoch from exp) * 1000)::bigint as exp_ms,
+               case when revoked_at is null then null
+                    else (extract(epoch from revoked_at) * 1000)::bigint end as rev_ms
+        from hesabati_opaque_sessions
+        where token_hash = ${hash}
+        limit 1`;
+      if (rows.length === 0) return null;
+      const r = rows[0] as unknown as { user_key: string; exp_ms: string; rev_ms: string | null };
+      return {
+        userKey: r.user_key,
+        exp: Number(r.exp_ms),
+        revokedAt: r.rev_ms === null ? null : Number(r.rev_ms),
+      };
+    },
+
+    async touchSession(hash) {
+      await sql`update hesabati_opaque_sessions set last_seen = now() where token_hash = ${hash}`;
+    },
+
+    async revokeSession(hash) {
+      await sql`
+        update hesabati_opaque_sessions
+        set revoked_at = coalesce(revoked_at, now())
+        where token_hash = ${hash}`;
+    },
   };
 }

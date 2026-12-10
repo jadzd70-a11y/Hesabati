@@ -26,6 +26,21 @@ create table if not exists hesabati_opaque_flows (
 );
 create index if not exists hesabati_opaque_flows_exp_idx on hesabati_opaque_flows (exp);
 
+-- جلسات ما بعد OPAQUE: بصمة الرمز (SHA-256) فقط. لا MK، لا export_key،
+-- لا بيانات مالية. يمكن إلغاء أي جلسة وحدها دون المساس بالحساب.
+create table if not exists hesabati_opaque_sessions (
+  token_hash text primary key,
+  user_key   text not null,
+  exp        timestamptz not null,
+  created_at timestamptz not null default now(),
+  last_seen  timestamptz,
+  revoked_at timestamptz
+);
+create index if not exists hesabati_opaque_sessions_user_idx on hesabati_opaque_sessions (user_key);
+create index if not exists hesabati_opaque_sessions_exp_idx on hesabati_opaque_sessions (exp);
+alter table hesabati_opaque_sessions enable row level security;
+revoke all on hesabati_opaque_sessions from anon, authenticated;
+
 create table if not exists hesabati_opaque_attempts (
   bucket       text primary key,
   n            integer not null default 0,

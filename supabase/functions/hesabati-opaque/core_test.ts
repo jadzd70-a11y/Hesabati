@@ -52,13 +52,19 @@ function deps(store: FakeStore, t = 1_000_000): Deps {
     now: () => t,
     newId: () => `flow-${++n}`,
     newSeed: () => [7, 7, 7],
+    // في الإنتاج لا تُضبط إلا بعد إثبات أن الترويسة تضخّها المنصة.
+    trustedIpHeader: "x-test-ip",
   };
 }
 
 const post = (h: (r: Request) => Promise<Response>, path: string, body: unknown, ip = "1.1.1.1") =>
   h(new Request(`https://x.supabase.co/hesabati-opaque${path}`, {
     method: "POST",
-    headers: { "content-type": "application/json", "x-forwarded-for": ip },
+    headers: {
+      "content-type": "application/json",
+      "x-forwarded-for": ip, // ترويسة يرسلها العميل — لا يعتمد عليها الحدّ
+      "x-test-ip": ip,       // تُحاكي ترويسة وكيل موثوق في هذه الاختبارات
+    },
     body: JSON.stringify(body),
   }));
 
@@ -138,6 +144,24 @@ Deno.test("one IP cannot hammer many accounts", async () => {
     if (r.status === 429) limited++;
   }
   ok("enumeration over one IP is blocked", res(limited > 0), `limited=${limited}/40`);
+});
+
+Deno.test("rotating x-forwarded-for cannot bypass the account limit", async () => {
+  const store = new FakeStore();
+  const d = deps(store);
+  delete d.trustedIpHeader; // أسوأ حالة: لا ترويسة موثوقة إطلاقاً
+  const h = createHandler(d);
+  let codes: number[] = [];
+  for (let i = 0; i < 12; i++) {
+    const r = await post(h, "/login/start", { user: "rot@x", ke1: [1] }, `172.16.0.${i}`);
+    codes.push(r.status);
+  }
+  const limited = codes.filter((c) => c === 429).length;
+  ok(
+    "same account is limited despite a fresh IP per request",
+    codes.slice(0, 8).every((c) => c === 401) && limited === 4,
+    codes.join(","),
+  );
 });
 
 Deno.test("no key material ever leaves the server", async () => {

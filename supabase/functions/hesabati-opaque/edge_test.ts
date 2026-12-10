@@ -119,6 +119,16 @@ async function sql(query: string) {
   try { return await s.unsafe(query); } finally { await s.end({ timeout: 5 }); }
 }
 
+function sameBytes(a?: number[], b?: number[]): boolean {
+  if (!a || !b) return false;
+  return a.length === b.length && a.every((x, i) => x === b[i]);
+}
+
+async function sha256hex(v: string): Promise<string> {
+  const d = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(v)));
+  return Array.from(d, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 // ---------------------------------------------------------------------------
 const isolateA = await startIsolate();
 const isolateB = await startIsolate();
@@ -248,6 +258,96 @@ const sample = JSON.stringify([
 const secretB64 = btoa(String.fromCharCode(...SETUP_SECRET));
 ok("8a) السرّ غير موجود في أي استجابة", !sample.includes(secretB64));
 ok("8b) السجل الخادمي غير مُسرَّب", !sample.includes(String(rows[0].record).slice(0, 24)));
+
+// ── 10) مسار MK: تسجيل على جهاز أول ⇒ فك الغلاف على جهاز ثانٍ ─────────────
+{
+  const devA = await OpaqueCore.load(WASM);
+  const devB = await OpaqueCore.load(WASM); // تثبيت ثانٍ مستقل تماماً
+  const USER3 = "mk.user@example.test";
+  const OTHER = "mk.other@example.test";
+  const PWD3 = "Hesabati2027mk";
+  const mk = Array.from({ length: 32 }, (_, i) => (i * 13 + 7) & 0xff);
+
+  const c1 = devA.raw({ op: "c_reg_start", pwd: PWD3 });
+  const s1 = await post(freshB.url, "/register/start", { user: USER3, ke1: c1.msg });
+  const c2 = devA.raw({ op: "c_reg_finish", state: c1.state, pwd: PWD3, msg: s1.json.msg });
+  const s2 = await post(freshB.url, "/register/finish", { user: USER3, upload: c2.msg });
+  ok("10a) التسجيل يعيد export_key (64 بايت)", s2.status === 200 && c2.export?.length === 64,
+    `status=${s2.status} export=${c2.export?.length ?? "undefined"}`);
+
+  const wrapped = devA.raw({ op: "wrap", key: c2.export, mk });
+  ok("10b) غلاف MK أُنشئ على الجهاز الأول",
+    wrapped.ok === true && (wrapped.blob?.length ?? 0) > 44, `blob=${wrapped.blob?.length ?? 0}`);
+
+  const l1 = devB.raw({ op: "c_login_start", pwd: PWD3 });
+  const ls = await post(freshB.url, "/login/start", { user: USER3, ke1: l1.msg });
+  const l2 = devB.raw({ op: "c_login_finish", state: l1.state, pwd: PWD3, msg: ls.json.msg });
+  ok("10c) التثبيت الثاني حصل على export_key", l2.export?.length === 64, `export=${l2.export?.length ?? 0}`);
+  ok("10d) مفتاح التغليف نفسه في الجهازين", sameBytes(c2.export, l2.export));
+
+  const opened = devB.raw({ op: "unwrap", key: l2.export, blob: wrapped.blob, mk });
+  ok("10e) MK استُعيد على الجهاز الثاني", opened.ok === true && sameBytes(opened.mk, mk));
+
+  // مستخدم آخر: مفتاحه مختلف ⇒ لا يفتح غلاف غيره
+  const c3 = devA.raw({ op: "c_reg_start", pwd: PWD3 + "other" });
+  const s3 = await post(freshB.url, "/register/start", { user: OTHER, ke1: c3.msg });
+  const c4 = devA.raw({ op: "c_reg_finish", state: c3.state, pwd: PWD3 + "other", msg: s3.json.msg });
+  await post(freshB.url, "/register/finish", { user: OTHER, upload: c4.msg });
+  const cross = devA.raw({ op: "unwrap", key: c4.export, blob: wrapped.blob, mk });
+  ok("10f) مستخدم آخر لا يفتح الغلاف", cross.ok === false);
+
+  // كلمة مرور خاطئة: لا export_key ⇒ لا مفتاح تغليف
+  const w1 = devB.raw({ op: "c_login_start", pwd: PWD3 });
+  const ws = await post(freshB.url, "/login/start", { user: USER3, ke1: w1.msg });
+  const w2 = devB.raw({ op: "c_login_finish", state: w1.state, pwd: crypto.randomUUID(), msg: ws.json.msg });
+  ok("10g) كلمة مرور خاطئة ⇒ بلا export_key", w2.ok === false && (w2.export?.length ?? 0) === 0);
+}
+
+// ── 11) جلسات ما بعد OPAQUE + حدود لا تُتجاوَز بتدوير الترويسة ─────────────
+{
+  const a = await login(freshB.url, USER2, PWD2);
+  const b = await login(freshB.url, USER2, PWD2); // جهاز ثانٍ
+  const t1 = String((a.res.json as any)?.session?.token ?? "");
+  const t2 = String((b.res.json as any)?.session?.token ?? "");
+  ok("11a) الدخول يصدر رمز جلسة (256-bit)", t1.length >= 32 && t2.length >= 32, `len=${t1.length}/${t2.length}`);
+  ok("11b) رمزان مختلفان لأجهزة متعددة", t1 !== t2 && t1.length > 0);
+
+  const c1 = await post(freshB.url, "/session/check", { token: t1 });
+  const c2 = await post(freshB.url, "/session/check", { token: t2 });
+  ok("11c) الجلستان صالحتان معاً", c1.status === 200 && c2.status === 200, `${c1.status}/${c2.status}`);
+
+  const tampered = t1.slice(0, -1) + (t1.endsWith("A") ? "B" : "A");
+  const bad = await post(freshB.url, "/session/check", { token: tampered });
+  ok("11d) رمز معدّل ⇒ 401", bad.status === 401, `status=${bad.status}`);
+
+  const unknown = await post(freshB.url, "/session/check", { token: "x".repeat(43) });
+  ok("11e) رمز مجهول ⇒ 401", unknown.status === 401, `status=${unknown.status}`);
+
+  const rev = await post(freshB.url, "/session/revoke", { token: t1 });
+  const after1 = await post(freshB.url, "/session/check", { token: t1 });
+  const after2 = await post(freshB.url, "/session/check", { token: t2 });
+  ok("11f) الإلغاء يبطل جلسة واحدة فقط",
+    rev.status === 200 && after1.status === 401 && after2.status === 200, `${after1.status}/${after2.status}`);
+
+  const expTok = "expired." + crypto.randomUUID();
+  await sql(`insert into hesabati_opaque_sessions (token_hash, user_key, exp) values ('${await sha256hex(expTok)}', 'k', now() - interval '1 hour')`);
+  const exp = await post(freshB.url, "/session/check", { token: expTok });
+  ok("11g) جلسة منتهية ⇒ 401", exp.status === 401, `status=${exp.status}`);
+
+  const cols = await sql(`select column_name from information_schema.columns where table_name = 'hesabati_opaque_sessions'`) as unknown as Array<{ column_name: string }>;
+  const banned = ["export_key", "export", "mk", "master_key", "password", "secret"];
+  ok("11h) جدول الجلسات بلا أي مفتاح أو سرّ",
+    !cols.some((c) => banned.includes(c.column_name.toLowerCase())),
+    cols.map((c) => c.column_name).join(","));
+
+  // تدوير x-forwarded-for في كل طلب: الحدّ الحسابي يتجاهله تماماً
+  let seen429 = false;
+  for (let i = 0; i < 12 && !seen429; i++) {
+    const r = await post(freshB.url, "/login/start", { user: "rotate@hesabati.invalid", ke1: [1] }, `10.0.0.${i}`);
+    if (r.status === 429) seen429 = true;
+  }
+  ok("11i) تدوير x-forwarded-for لا يتجاوز حدّ الحساب", seen429);
+}
 
 // ── 9) فحص WASM الحقيقي وبوابة التشخيص ────────────────────────────────────
 {

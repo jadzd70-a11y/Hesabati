@@ -393,8 +393,11 @@ fn dispatch(req: Req) -> Resp {
                     },
                     ClientRegistrationFinishParameters::default(),
                 ) {
+                    // export_key يُشتق عند التسجيل أيضاً — يسمح بلفّ MK قبل أول دخول.
+                    // يبقى على العميل فقط: لا يُرسل إلى الخادم ولا يُخزَّن.
                     Ok(f) => Resp {
                         msg: Some(f.message.serialize().to_vec()),
+                        export: Some(f.export_key.to_vec()),
                         ..Resp::ok()
                     },
                     Err(e) => Resp::fail(e),
