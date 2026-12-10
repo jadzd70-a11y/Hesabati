@@ -311,15 +311,21 @@ ok("8b) السجل الخادمي غير مُسرَّب", !sample.includes(Strin
   // تشخيص مؤقت
   {
     const { fingerprint } = await import("./store.ts");
-    const bucketOf = async (raw: string) => await fingerprint(PEPPER, `bucket|acct|/login/start|${raw}`);
+    const bucketOf = async (raw: string) =>
+      await fingerprint(PEPPER, `bucket|${await fingerprint(PEPPER, `bucket|acct|/login/start|${raw}`)}`);
     const nOf = async (u: string) => {
       const b = await bucketOf(u);
       const r = await sql(`select coalesce(n, 0) as n from hesabati_opaque_attempts where bucket = '${b}'`) as unknown as Array<{ n: number }>;
       return r.length ? r[0].n : 0;
     };
-    console.log(`DIAG n_before user5=${await nOf(USER5)} user2=${await nOf(USER2)} user1=${await nOf(USER1)}`);
-    const t = await post(freshB.url, "/login/start", { user: USER5, ke1: [1] });
-    console.log(`DIAG user5 probe status=${t.status} body=${t.text.slice(0, 60)} n_after=${await nOf(USER5)}`);
+    const { MAX_ATTEMPTS_PER_ACCOUNT } = await import("./core.ts");
+    console.log(`DIAG limit=${MAX_ATTEMPTS_PER_ACCOUNT} n_before user5=${await nOf(USER5)} user1=${await nOf(USER1)}`);
+    for (let i = 0; i < 3; i++) {
+      const t = await post(freshB.url, "/login/start", { user: USER5, ke1: [1] });
+      console.log(`DIAG user5 call${i} status=${t.status} n=${await nOf(USER5)} ra=${t.status === 429 ? "yes" : "no"}`);
+    }
+    const all = await sql(`select count(*)::int as c from hesabati_opaque_attempts`) as unknown as Array<{ c: number }>;
+    console.log(`DIAG total_buckets=${all[0].c}`);
   }
 
   await register(freshB.url, USER5, PWD5); // مستخدم مخصّص لهذا الاختبار (نظيف من الحدّ)
