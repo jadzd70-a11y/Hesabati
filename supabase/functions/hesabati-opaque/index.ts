@@ -65,7 +65,8 @@ export async function buildHandler(opts: {
       return msg ? { ok: true, msg } : { ok: false };
     },
     async loginFinishSeeded(user, ke1, seed, ke3) {
-      const v = await store.getVerifier(user);
+      // `user` هنا هو المعرّف المبحوظ العائد من consumeFlow — لا نُعيد تجزئته.
+      const v = await store.getVerifierByKey(user);
       if (!v) return { ok: false };
       try {
         core.importRecord(user, v.record);

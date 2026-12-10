@@ -12,6 +12,8 @@ export type Flow = { user: string; ke1: string; seed: string };
 
 export interface Store {
   getVerifier(user: string): Promise<Verifier | null>;
+  /** بحث بالمعرّف المبحوظ مباشرةً (يُعاد من `consumeFlow`). */
+  getVerifierByKey(userKey: string): Promise<Verifier | null>;
   putVerifier(user: string, v: Verifier): Promise<void>;
   getWrap(kind: string, userHint: string): Promise<unknown | null>;
   insertFlow(f: Flow & { id: string; exp: number }): Promise<void>;
@@ -44,9 +46,12 @@ export function createStore(sql: Sql, pepper: string): Store {
 
   return {
     async getVerifier(user) {
-      const k = await key(user);
+      return this.getVerifierByKey(await key(user));
+    },
+
+    async getVerifierByKey(userKey) {
       const rows = await sql`
-        select record, alg, ksf from opaque_verifiers where user_key = ${k} limit 1`;
+        select record, alg, ksf from opaque_verifiers where user_key = ${userKey} limit 1`;
       if (rows.length === 0) return null;
       const r = rows[0] as unknown as { record: string; alg: string; ksf: string };
       return { record: r.record, alg: r.alg, ksf: r.ksf };

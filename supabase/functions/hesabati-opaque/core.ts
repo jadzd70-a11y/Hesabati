@@ -13,10 +13,12 @@ export const MAX_ATTEMPTS_PER_IP = 24;
 export const ATTEMPT_WINDOW_MS = 10 * 60_000;
 
 export type Verifier = { record: string; alg: string; ksf: string };
+/// `user` هنا معرّف مبهم يعيده المخزن كما هو (قد يكون بصمة) — النواة لا تفسّره.
 export type Flow = { user: string; ke1: string; seed: string };
 
 export interface Store {
   getVerifier(user: string): Promise<Verifier | null>;
+  getVerifierByKey(userKey: string): Promise<Verifier | null>;
   putVerifier(user: string, v: Verifier): Promise<void>;
   getWrap(kind: string, userHint: string): Promise<unknown | null>;
   insertFlow(f: Flow & { id: string; exp: number }): Promise<void>;
