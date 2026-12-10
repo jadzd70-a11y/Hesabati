@@ -59,3 +59,6 @@ android/key.properties
 android/hesabati-preview.p12
 android/hesabati-release.jks
 
+
+# أسرار محلية — لا تُرفع أبداً
+.secrets/
