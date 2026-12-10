@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import '../crypto/keyring.dart';
+import 'key_wrap.dart';
 import 'password_flow.dart';
 import 'remote_auth.dart';
 
@@ -67,6 +68,69 @@ class OpaqueAccountService {
       recoveryKeyText: enrolled.recoveryKeyText,
       exportKey: fin.exportKey,
     );
+  }
+
+  /// تسجيل يرفع غلاف MK مشفَّراً بمفتاح مشتق من `export_key`.
+  ///
+  /// مفتاح التغليف لا يعرفه الخادم: يُشتق على الجهاز من نتيجة المصافحة.
+  /// الغلاف يُرفع بجلسة صادرة عن التسجيل نفسه — بلا كلمة مرور على السلك.
+  Future<({WrappedKeySet keys, String recoveryKeyText})> createAccountWithWrap({
+    required String user,
+    required String password,
+  }) async {
+    final start = await opaque.registerStart(password);
+    final ke2 = await remote.registerStart(user: user, ke1: start.ke1);
+    if (ke2 == null) throw const OpaqueAuthError('server_rejected_registration');
+
+    final fin = await opaque.registerFinish(state: start.state, password: password, ke2: ke2);
+    final stored = await remote.registerFinishWithSession(user: user, upload: fin.upload);
+    if (!stored.ok) throw const OpaqueAuthError('verifier_not_stored');
+
+    final enrolled = PasswordFlow.enroll(password: password, userId: user);
+
+    // مصافحة كاملة لإنتاج export_key (لا يُرسل ولا يُخزَّن على الخادم).
+    final login = await _loginForExport(user: user, password: password);
+    final blob = MkWrap.wrapFromExport(
+      masterKey: enrolled.masterKey,
+      exportKey: login.exportKey,
+      userId: user,
+    );
+    final uploaded = await remote.putWrap(token: login.token, blob: blob);
+    if (!uploaded) throw const OpaqueAuthError('wrap_not_stored');
+
+    return (keys: enrolled.keys, recoveryKeyText: enrolled.recoveryKeyText);
+  }
+
+  /// استعادة MK على جهاز جديد — بلا أي كلمة مرور مخزَّنة على الخادم:
+  /// دخول OPAQUE ⇒ export_key ⇒ فتح غلاف MK المرفوع.
+  Future<Uint8List> restoreWithWrap({
+    required String user,
+    required String password,
+  }) async {
+    final login = await _loginForExport(user: user, password: password);
+    final blob = await remote.getWrap(token: login.token);
+    if (blob == null) throw const OpaqueAuthError('wrap_missing');
+    return MkWrap.unwrapFromExport(blob: blob, exportKey: login.exportKey, userId: user);
+  }
+
+  /// مصافحة دخول كاملة تعيد رمز الجلسة و`export_key` (يبقى محلياً).
+  Future<({String token, Uint8List exportKey})> _loginForExport({
+    required String user,
+    required String password,
+  }) async {
+    final start = await opaque.loginStart(password);
+    final began = await remote.loginStart(user: user, ke1: start.ke1);
+    if (began == null) throw const OpaqueAuthError('credentials_rejected');
+
+    final fin = await opaque.loginFinish(
+      state: start.state,
+      password: password,
+      ke2: began.ke2,
+    );
+    final done = await remote.loginFinishWithSession(flow: began.flow, ke3: fin.ke3);
+    if (!done.ok) throw const OpaqueAuthError('credentials_rejected');
+    if (done.token == null) throw const OpaqueAuthError('session_not_issued');
+    return (token: done.token!, exportKey: fin.exportKey);
   }
 
   /// 2) دخول: loginStart → FFI → loginFinish. لا فتح حساب قبل موافقة الخادم.

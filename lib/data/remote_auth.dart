@@ -20,10 +20,14 @@ class RemoteAuth {
         'cache-control': 'no-store',
       };
 
-  Future<Map<String, dynamic>> _post(String path, Map<String, Object?> body) async {
+  Future<Map<String, dynamic>> _post(
+    String path,
+    Map<String, Object?> body, {
+    Map<String, String>? extra,
+  }) async {
     final res = await _client.post(
       base.replace(path: '${base.path}$path'),
-      headers: _headers(),
+      headers: {..._headers(), ...?extra},
       body: jsonEncode(body),
     );
     Map<String, dynamic> json;
@@ -56,6 +60,17 @@ class RemoteAuth {
     return r['ok'] == true;
   }
 
+  /// الخطوة 2 مع رمز جلسة: يسمح برفع غلاف MK فوراً قبل أول دخول.
+  Future<({bool ok, String? token})> registerFinishWithSession({
+    required String user,
+    required List<int> upload,
+  }) async {
+    final r = await _post('/register/finish', {'user': user, 'upload': upload});
+    final session = r['session'];
+    final token = session is Map ? session['token'] : null;
+    return (ok: r['ok'] == true, token: token is String ? token : null);
+  }
+
   /// بدء الدخول: يعيد (flow, KE2).
   Future<({String flow, List<int> ke2})?> loginStart({
     required String user,
@@ -72,6 +87,34 @@ class RemoteAuth {
   Future<bool> loginFinish({required String flow, required List<int> ke3}) async {
     final r = await _post('/login/finish', {'flow': flow, 'ke3': ke3});
     return r['ok'] == true;
+  }
+
+  /// إنهاء الدخول مع رمز الجلسة (يُستخدم لقراءة غلاف MK).
+  Future<({bool ok, String? token})> loginFinishWithSession({
+    required String flow,
+    required List<int> ke3,
+  }) async {
+    final r = await _post('/login/finish', {'flow': flow, 'ke3': ke3});
+    final session = r['session'];
+    final token = session is Map ? session['token'] : null;
+    return (ok: r['ok'] == true, token: token is String ? token : null);
+  }
+
+  /// يرفع غلاف MK المشفَّر (بايتات مغلقة على الجهاز — الخادم لا يفتحها).
+  Future<bool> putWrap({required String token, required String blob}) async {
+    final r = await _post(
+      '/wrap/put',
+      {'blob': blob},
+      extra: {'x-session-token': token},
+    );
+    return r['ok'] == true;
+  }
+
+  /// يجلب غلاف MK لهذا الحساب. null إذا لم يوجد أو انتهت الجلسة.
+  Future<String?> getWrap({required String token}) async {
+    final r = await _post('/wrap/get', const {}, extra: {'x-session-token': token});
+    final blob = r['blob'];
+    return blob is String ? blob : null;
   }
 
   /// تصنيف الفشل للواجهة: 429 = محدود، 409 = تدفق مستعمل/منتهي، 401 = رفض.
