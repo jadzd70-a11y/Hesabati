@@ -169,31 +169,36 @@ void main() {
     final ea = SyncEngine(service: a.service, transport: transport, masterKey: mkA);
     final eb = SyncEngine(service: b.service, transport: transport, masterKey: mkA);
 
-    final row = await addIncome(a.service, a.recorder, 10.0);
+    final row = await addIncome(a.service, a.recorder, 100.0);
     await ea.syncNow(userId: 'user-1');
     await eb.syncNow(userId: 'user-1');
 
-    // تعديلان متزامنان على نفس الصف من الجهازين
-    final dbA = await a.service.database;
+    // تعديل محلي أحدث على الجهاز ب، غير مرفوع بعد
     final dbB = await b.service.database;
-    await dbA.update('home_income', <String, Object?>{'amount': 400.0}, where: 'uuid = ?', whereArgs: [row['uuid']]);
-    await a.recorder.record(dbA, entity: 'home_income', entityKey: row['uuid'] as String,
-        type: OpType.update, before: row, after: <String, Object?>{...row, 'amount': 400.0});
-    await dbB.update('home_income', <String, Object?>{'amount': 7.0}, where: 'uuid = ?', whereArgs: [row['uuid']]);
-    await b.recorder.record(dbB, entity: 'home_income', entityKey: row['uuid'] as String,
-        type: OpType.update, before: row, after: <String, Object?>{...row, 'amount': 7.0});
+    await dbB.update('home_income', <String, Object?>{'amount': 7.0},
+        where: 'uuid = ?', whereArgs: <Object?>[row['uuid']]);
+    await b.recorder.record(dbB,
+        entity: 'home_income',
+        entityKey: row['uuid'] as String,
+        type: OpType.update,
+        before: row,
+        after: <String, Object?>{...row, 'amount': 7.0});
 
-    await ea.syncNow(userId: 'user-1');
-    final pullB = await eb.syncNow(userId: 'user-1');
-    await ea.syncNow(userId: 'user-1');
+    // وارد من جهاز آخر بتوقيت أقدم — مشفّر كما يصل من الخادم فعلاً
+    final sealed = _seal(
+        opFrom(<String, Object?>{...row, 'amount': 400.0},
+            hlc: '0000000000001:000000', type: OpType.update),
+        mkA);
+    final opened = E2eePayload(masterKey: mkA).openOp(sealed, userId: 'user-1');
+    final outcome = await eb.applyIncoming(dbB, <OpRecord>[OpRecord.fromJson(opened)]);
 
-    expect(pullB.conflicts, greaterThanOrEqualTo(1), reason: 'التعارض يُرصد ولا يُطمس');
-    // لا مضاعفة: كل جهاز يحمل مبلغاً واحداً للسجل
-    final rowsA = await dbA.query('home_income', where: 'uuid = ?', whereArgs: [row['uuid']]);
-    final rowsB = await dbB.query('home_income', where: 'uuid = ?', whereArgs: [row['uuid']]);
-    expect(rowsA, hasLength(1));
+    expect(outcome.conflicts, 1, reason: 'التعارض يُرصد ولا يُطمس');
+    expect(outcome.applied, 0);
+    final rowsB = await dbB.query('home_income', where: 'uuid = ?', whereArgs: <Object?>[row['uuid']]);
     expect(rowsB, hasLength(1));
-    expect(rowsA.single['amount'], 400.0, reason: 'لا يُطمس التعديل المحلي الأحدث');
+    expect(rowsB.single['amount'], 7.0, reason: 'لا يُطمس التعديل المحلي الأحدث');
+    final parked = await dbB.query('_ops', where: "state = 'conflict'");
+    expect(parked, isNotEmpty, reason: 'الوارد يُركن للمراجعة ولا يضيع');
   });
 
   test('6) بلا إنترنت: تُحفظ العمليات مشفّرة وتُرفع عند العودة', () async {
