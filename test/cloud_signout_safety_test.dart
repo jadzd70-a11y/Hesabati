@@ -113,7 +113,7 @@ void main() {
       'created_at': '2026-12-01T10:00:00Z',
       'updated_at': '2026-12-01T10:00:00Z',
     });
-    const recorder = OpRecorder();
+    final recorder = OpRecorder();
     await recorder.record(
       db,
       entity: 'shop_days',
