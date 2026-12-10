@@ -75,6 +75,10 @@ class LocalOpaqueServer {
 
   /// أغلفة MK كما يخزّنها الخادم: نص مشفّر فقط، لا مفاتيح.
   final Map<String, String> storedWraps = <String, String>{};
+
+  /// «سحابة» العمليات: ما يستقبله الخادم فعلاً من الأجهزة (نص مشفّر).
+  final Map<String, List<Map<String, Object?>>> opsStore =
+      <String, List<Map<String, Object?>>>{};
   int _nextFlow = 1;
 
   static Future<LocalOpaqueServer> start(DynamicLibrary lib) async {
@@ -156,6 +160,31 @@ class LocalOpaqueServer {
         final wrap = storedWraps[body['user'] as String? ?? ''];
         if (wrap == null) return _json(req.response, 404, <String, Object?>{'error': 'none'});
         return _json(req.response, 200, <String, Object?>{'wrap': wrap});
+      case '/sync/push':
+        final user = body['user'] as String? ?? '';
+        final ops = (body['ops'] as List? ?? const <Object?>[]);
+        final bucket = opsStore.putIfAbsent(user, () => <Map<String, Object?>>[]);
+        final known = bucket.map((o) => o['op_id']).toSet();
+        final accepted = <String>[];
+        for (final raw in ops) {
+          final op = (raw as Map).cast<String, Object?>();
+          final id = op['op_id'] as String? ?? '';
+          if (id.isEmpty) continue;
+          if (!known.contains(id)) {
+            bucket.add(op);
+            known.add(id);
+          }
+          accepted.add(id);
+        }
+        return _json(req.response, 200, <String, Object?>{'accepted': accepted});
+      case '/sync/pull':
+        final user = body['user'] as String? ?? '';
+        final since = body['since'] as String?;
+        final bucket = opsStore[user] ?? const <Map<String, Object?>>[];
+        final rows = since == null
+            ? bucket
+            : bucket.where((o) => ((o['hlc'] as String?) ?? '').compareTo(since) > 0).toList();
+        return _json(req.response, 200, <String, Object?>{'ops': rows});
       default:
         return _json(req.response, 404, <String, Object?>{'error': 'not_found'});
     }

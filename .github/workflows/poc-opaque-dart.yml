@@ -204,7 +204,7 @@ jobs:
 
           echo "=== running the Dart FFI test on the emulator ==="
           set +e
-          flutter test integration_test/opaque_ffi_test.dart integration_test/opaque_split_test.dart integration_test/app_auth_flow_test.dart integration_test/mk_recovery_test.dart -d emulator-5554 --reporter expanded
+          flutter test integration_test/opaque_ffi_test.dart integration_test/opaque_split_test.dart integration_test/app_auth_flow_test.dart integration_test/mk_recovery_test.dart integration_test/full_cycle_test.dart -d emulator-5554 --reporter expanded
           rc=$?
           set -e
           echo "flutter_test_exit_code=$rc"
