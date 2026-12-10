@@ -152,8 +152,14 @@ if (!crossLogin.ok) {
     const ke3 = loginFinish(s2.state, PWD1, started.msg);
     console.log(`probe clientKe3=${ke3?.length ?? 0}`);
     if (ke3) {
-      const fin = await isolateA.app.wasm.loginFinishSeeded(USER1, s2.ke1, seed.slice(), ke3);
-      console.log(`probe wasmFinish=${fin.ok} err=${fin.err ?? ""}`);
+      const rawFin = isolateA.app.core.raw({
+        op: "s_login_finish_seeded",
+        user: USER1,
+        blob: s2.ke1,
+        msg: ke3,
+        seed,
+      });
+      console.log(`probe rawFinish=${rawFin.ok} err=${rawFin.errText ?? ""}`);
     }
   }
   for (const [name, app] of [["A", isolateA.app], ["B", isolateB.app]] as const) {
