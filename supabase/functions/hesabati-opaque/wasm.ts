@@ -30,6 +30,9 @@ type Raw = {
   msg?: number[];
   blob?: number[];
   state?: string;
+  /** يعود من c_login_finish فقط: 64 بايت (session_key / export_key). */
+  session?: number[];
+  export?: number[];
   has_user?: boolean;
 };
 
