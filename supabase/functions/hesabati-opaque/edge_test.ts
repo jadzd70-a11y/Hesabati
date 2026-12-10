@@ -133,7 +133,21 @@ const rows = await sql("select record from opaque_verifiers");
 ok("1b) السجل مخزَّن في Postgres", rows.length === 1 && String(rows[0].record).length > 32);
 
 const crossLogin = await login(isolateB.url, USER1, PWD1);
-ok("1c) الدخول من النسخة ب بعد التسجيل في أ", crossLogin.ok, `status=${crossLogin.res.status}`);
+ok("1c) الدخول من النسخة ب بعد التسجيل في أ", crossLogin.ok,
+  `status=${crossLogin.res.status} step=${crossLogin.step}`);
+
+if (!crossLogin.ok) {
+  // تشخيص: أي طبقة رفضت؟ (نسخة أ مقابل نسخة ب)
+  const probeS = loginStart(PWD1);
+  const seed = Array.from(new Uint8Array(32).map((_, i) => i + 1));
+  const onA = await isolateA.app.wasm.loginStartSeeded(USER1, probeS.ke1, seed);
+  const onB = await isolateB.app.wasm.loginStartSeeded(USER1, probeS.ke1, seed);
+  console.log(`probe: sameIsolateOk=${onA.ok} otherIsolateOk=${onB.ok}`);
+  for (const [name, app] of [["A", isolateA.app], ["B", isolateB.app]] as const) {
+    const v = await app.sql`select record from opaque_verifiers limit 1`;
+    console.log(`probe ${name}: verifier rows=${v.length} len=${String(v[0]?.record ?? "").length}`);
+  }
+}
 
 // إعادة تشغيل كاملة: نسخ جديدة تماماً + اتصالات جديدة
 await stopAll();
@@ -146,23 +160,25 @@ const isolateD = await startIsolate();
 const second = await login(isolateD.url, USER1, PWD1);
 ok("3) المفتاح ثابت — دخول متكرر من نسخة رابعة", second.ok);
 
-const wrong = await login(isolateD.url, USER1, "Hesabati2027Z");
+const freshA = await startIsolate();
+const freshB = await startIsolate();
+const wrong = await login(freshB.url, USER1, "Hesabati2027Z");
 ok("4a) كلمة مرور خاطئة تُرفض", !wrong.ok && wrong.res.status === 401);
 
-const reuse = await post(isolateD.url, "/login/finish", { flow: crossLogin.flow, ke3: [1, 2, 3] });
+const reuse = await post(freshB.url, "/login/finish", { flow: crossLogin.flow, ke3: [1, 2, 3] });
 ok("4b) إعادة استخدام التدفق تُرفض (409)", reuse.status === 409, `status=${reuse.status}`);
 
-const unknown = await post(isolateD.url, "/login/start", { user: "ghost@example.test", ke1: [1, 2, 3] });
+const unknown = await post(freshB.url, "/login/start", { user: "ghost@example.test", ke1: [1, 2, 3] });
 ok("5a) مستخدم غير موجود: نفس الاستجابة العامة (401)", unknown.status === 401);
 ok("5b) نص الاستجابة لا يكشف وجود الحساب",
   unknown.text === JSON.stringify({ error: "invalid_request" }) ||
   unknown.text === JSON.stringify({ error: "rate_limited" }));
 
-const reg2 = await register(isolateA.url, USER2, PWD2);
+const reg2 = await register(freshA.url, USER2, PWD2);
 ok("6a) حساب ثانٍ مستقل يُسجَّل", reg2.ok);
-const user2Login = await login(isolateB.url, USER2, PWD2);
+const user2Login = await login(freshB.url, USER2, PWD2);
 ok("6b) الحساب الثاني يدخل بكلمته", user2Login.ok);
-const crossPwd = await login(isolateB.url, USER2, PWD1);
+const crossPwd = await login(freshB.url, USER2, PWD1);
 ok("6c) كلمة مرور حساب آخر لا تعمل (عزل)", !crossPwd.ok);
 
 const count = await sql("select count(*)::int as n from opaque_verifiers");
@@ -171,7 +187,7 @@ ok("6d) سجلان منفصلان في القاعدة", Number(count[0].n) === 2
 // حدود المعدّل
 let saw429 = false;
 for (let i = 0; i < 30 && !saw429; i++) {
-  const r = await post(isolateD.url, "/login/start", { user: USER1, ke1: [1, 2, 3] });
+  const r = await post(freshB.url, "/login/start", { user: USER1, ke1: [1, 2, 3] });
   if (r.status === 429) saw429 = true;
 }
 ok("7) حدّ المعدّل يعمل (429)", saw429);
