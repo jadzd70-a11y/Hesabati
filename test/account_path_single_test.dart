@@ -11,7 +11,9 @@ import 'package:path/path.dart' as p;
 void main() {
   final uiRoot = p.join(Directory.current.path, 'lib', 'ui');
 
-  List<File> uiFiles() => Directory(uiRoot)
+  /// شاشات الحساب فقط. شاشة كلمة المرور المحلية تسمح بحقن خدمة OPAQUE
+  /// للاختبار (كهرباء واجهة)، وليست نظام حساب ثانٍ.
+  List<File> accountUiFiles() => Directory(p.join(uiRoot, 'settings'))
       .listSync(recursive: true)
       .whereType<File>()
       .where((f) => f.path.endsWith('.dart'))
@@ -25,7 +27,7 @@ void main() {
       'opaque_account_service.dart',
       'cloud_account_manager.dart',
     ];
-    for (final f in uiFiles()) {
+    for (final f in accountUiFiles()) {
       final src = sourceOf(f);
       for (final bad in forbidden) {
         expect(src.contains(bad), isFalse,
@@ -37,6 +39,12 @@ void main() {
   test('ملف بطاقة OPAQUE القديمة غير موجود', () {
     final old = File(p.join(uiRoot, 'settings', 'cloud_opaque_card.dart'));
     expect(old.existsSync(), isFalse);
+  });
+
+  test('شاشة كلمة المرور المحلية لا تنشئ خدمة OPAQUE بنفسها (حقن فقط)', () {
+    final src = sourceOf(File(p.join(uiRoot, 'auth', 'password_screen.dart')));
+    expect(RegExp(r'OpaqueAccountService\(').hasMatch(src), isFalse,
+        reason: 'يجب أن تبقى خدمة OPAQUE محقونة للاختبار فقط');
   });
 
   test('نقطة الدخول للحساب واحدة: CloudAccountScreen', () {

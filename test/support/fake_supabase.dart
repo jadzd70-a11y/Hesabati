@@ -113,7 +113,7 @@ class FakeSupabase {
       await _json(request, <String, Object?>{
         'access_token': 'token-abc',
         'refresh_token': 'refresh-abc',
-        'user': <String, Object?>{'id': known, 'email': email},
+        'user': <String, Object?>{'id': known ?? userId, 'email': email},
       });
       return;
     }

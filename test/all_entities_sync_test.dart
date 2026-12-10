@@ -157,7 +157,8 @@ void main() {
 
     final wire = transport.store['owner-1']!;
     final byEntity = <String, Map<String, Object?>>{
-      for (final op in wire) op['entity'] as String: (op['after'] as Map).cast<String, Object?>(),
+      for (final op in wire)
+        op['entity'] as String: (op['payload'] as Map).cast<String, Object?>(),
     };
     for (final entry in rows.entries) {
       final sent = byEntity[entry.key];
