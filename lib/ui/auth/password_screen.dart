@@ -1,7 +1,10 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 
 import '../../core/theme.dart';
 import '../../crypto/keyring.dart';
+import '../../data/opaque_account_service.dart';
 import '../../data/password_flow.dart';
 
 /// شاشة كلمة المرور: إنشاء (مع عرض مفتاح الاسترجاع مرة واحدة) أو فتح.
@@ -15,7 +18,21 @@ class PasswordScreen extends StatefulWidget {
   /// عند الإنشاء الناجح تُمرَّر النتيجة للأب (للحفظ في keyrings محلياً/سحابياً).
   final void Function(WrappedKeySet keys, String recoveryKeyText)? onCreated;
 
-  const PasswordScreen({super.key, required this.userId, this.existing, this.onCreated});
+  /// عند تمريره: التسجيل والدخول يمرّان عبر OPAQUE الحقيقي (Rust/FFI + الخادم)،
+  /// ولا تُفتح MK إلا بعد أن يقبل الخادم KE3.
+  final OpaqueAccountService? service;
+
+  /// يُنادى فقط بعد فتح MK بنجاح (أي بعد مصادقة الخادم) — دليل للاختبارات.
+  final void Function(Uint8List masterKey)? onUnlocked;
+
+  const PasswordScreen({
+    super.key,
+    required this.userId,
+    this.existing,
+    this.onCreated,
+    this.service,
+    this.onUnlocked,
+  });
 
   @override
   State<PasswordScreen> createState() => _PasswordScreenState();
@@ -51,6 +68,10 @@ class _PasswordScreenState extends State<PasswordScreen> {
     }
     setState(() => _busy = true);
     try {
+      if (widget.service != null) {
+        await _submitRemote(password);
+        return;
+      }
       if (_isCreate) {
         final created = PasswordFlow.enroll(password: password, userId: widget.userId);
         widget.onCreated?.call(created.keys, created.recoveryKeyText);
@@ -73,6 +94,41 @@ class _PasswordScreenState extends State<PasswordScreen> {
       }
     } catch (_) {
       if (mounted) setState(() => _error = 'تعذّر إتمام العملية');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// المسار الحقيقي: OPAQUE أولاً، ثم MK. لا فتح قبل موافقة الخادم.
+  Future<void> _submitRemote(String password) async {
+    final service = widget.service!;
+    try {
+      if (_isCreate) {
+        final created = await service.createAccount(user: widget.userId, password: password);
+        widget.onCreated?.call(created.keys, created.recoveryKeyText);
+        if (!mounted) return;
+        await _showRecoveryKey(created.recoveryKeyText);
+        if (!mounted) return;
+        Navigator.of(context).pop(true);
+      } else {
+        final mk = await service.signIn(
+          user: widget.userId,
+          password: password,
+          keys: widget.existing!,
+        );
+        widget.onUnlocked?.call(mk);
+        if (!mounted) return;
+        Navigator.of(context).pop(true);
+      }
+    } on OpaqueAuthError catch (e) {
+      if (!mounted) return;
+      setState(() => _error = switch (e.code) {
+            'wrong_password' || 'credentials_rejected' || 'mk_unwrap_failed' =>
+              'كلمة المرور غير صحيحة',
+            'rate_limited' => 'محاولات كثيرة — انتظر قليلاً',
+            'flow_used' => 'انتهت صلاحية المحاولة — أعد الدخول',
+            _ => 'تعذّر إتمام العملية',
+          });
     } finally {
       if (mounted) setState(() => _busy = false);
     }
