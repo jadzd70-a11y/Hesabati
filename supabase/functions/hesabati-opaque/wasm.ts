@@ -116,7 +116,8 @@ export class OpaqueCore {
   }
 
   loginFinish(userKey: string, ke1: number[], seed: number[], ke3: number[]): boolean {
-    const r = this.call({ op: OP_LOGIN_FINISH, user: userKey, msg: ke3, seed });
+    // ABI: `blob` = KE1 (لإعادة بناء الحالة حتمياً)، `msg` = KE3.
+    const r = this.call({ op: OP_LOGIN_FINISH, user: userKey, blob: ke1, msg: ke3, seed });
     return r.ok === true;
   }
 }

@@ -62,10 +62,10 @@ async function stopAll() {
 let ipCounter = 0;
 const nextIp = () => `10.0.0.${++ipCounter}`;
 
-async function post(url: string, path: string, body: unknown) {
+async function post(url: string, path: string, body: unknown, ip?: string) {
   const res = await fetch(`${url}${path}`, {
     method: "POST",
-    headers: { "content-type": "application/json", "x-forwarded-for": nextIp() },
+    headers: { "content-type": "application/json", "x-forwarded-for": ip ?? nextIp() },
     body: JSON.stringify(body),
   });
   const text = await res.text();
@@ -187,7 +187,8 @@ ok("6d) سجلان منفصلان في القاعدة", Number(count[0].n) === 2
 // حدود المعدّل
 let saw429 = false;
 for (let i = 0; i < 30 && !saw429; i++) {
-  const r = await post(freshB.url, "/login/start", { user: USER1, ke1: [1, 2, 3] });
+  // نفس IP ونفس الحساب: الحدّ يجب أن يعمل
+  const r = await post(freshB.url, "/login/start", { user: USER1, ke1: [1, 2, 3] }, "203.0.113.9");
   if (r.status === 429) saw429 = true;
 }
 ok("7) حدّ المعدّل يعمل (429)", saw429);
