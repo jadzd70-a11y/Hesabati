@@ -14,6 +14,7 @@ import '../../services/app_update_service.dart';
 import '../../services/backup_export_service.dart';
 import '../backup/backup_options_sheet.dart';
 import 'cloud_account_screen.dart';
+import 'cloud_opaque_card.dart';
 import '../update/update_dialog.dart';
 import '../widgets.dart';
 import 'opening_balances_screen.dart';
@@ -610,6 +611,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         onTap: _busy ? null : _openBackupChoices,
                       ),
                       const Divider(height: 1, indent: 16, endIndent: 16),
+                      const CloudOpaqueCard(),
                       _settingsMenuTile(
                         context,
                         icon: Icons.cloud_sync_rounded,

@@ -70,11 +70,59 @@ class OpaqueAccountService {
     );
   }
 
+  /// الخطوة 1 من التسجيل السحابي: يُنشئ الحساب ويعيد الحزمة المحلية + جلسة،
+  /// **بلا رفع أي شيء**. الفصل مقصود: لو فشل الرفع لاحقاً تبقى الحزمة المحلية.
+  Future<
+      ({
+        WrappedKeySet keys,
+        String recoveryKeyText,
+        String token,
+        Uint8List exportKey,
+      })> registerAccount({
+    required String user,
+    required String password,
+  }) async {
+    final start = await opaque.registerStart(password);
+    final ke2 = await remote.registerStart(user: user, ke1: start.ke1);
+    if (ke2 == null) throw const OpaqueAuthError('server_rejected_registration');
+
+    final fin = await opaque.registerFinish(state: start.state, password: password, ke2: ke2);
+    final stored = await remote.registerFinishWithSession(user: user, upload: fin.upload);
+    if (!stored.ok) throw const OpaqueAuthError('verifier_not_stored');
+
+    final enrolled = PasswordFlow.enroll(password: password, userId: user);
+    final login = await loginForWrap(user: user, password: password);
+    return (
+      keys: enrolled.keys,
+      recoveryKeyText: enrolled.recoveryKeyText,
+      token: login.token,
+      exportKey: login.exportKey,
+    );
+  }
+
+  /// الخطوة 2: يحفظ غلاف MK على الخادم بجلسة صالحة. آمن للتكرار (upsert).
+  Future<bool> uploadWrap({
+    required String user,
+    required String token,
+    required Uint8List exportKey,
+    required Uint8List masterKey,
+  }) async {
+    final blob = MkWrap.wrapFromExport(
+      masterKey: masterKey,
+      exportKey: exportKey,
+      userId: user,
+    );
+    final ok = await remote.putWrap(token: token, blob: blob);
+    if (!ok) return false;
+    // تحقق فعلي من إمكانية الجلب.
+    return await remote.getWrap(token: token) == blob;
+  }
+
   /// تسجيل يرفع غلاف MK مشفَّراً بمفتاح مشتق من `export_key`.
   ///
   /// مفتاح التغليف لا يعرفه الخادم: يُشتق على الجهاز من نتيجة المصافحة.
   /// الغلاف يُرفع بجلسة صادرة عن التسجيل نفسه — بلا كلمة مرور على السلك.
-  Future<({WrappedKeySet keys, String recoveryKeyText})> createAccountWithWrap({
+  Future<({WrappedKeySet keys, String recoveryKeyText, String token})> createAccountWithWrap({
     required String user,
     required String password,
   }) async {
@@ -89,7 +137,7 @@ class OpaqueAccountService {
     final enrolled = PasswordFlow.enroll(password: password, userId: user);
 
     // مصافحة كاملة لإنتاج export_key (لا يُرسل ولا يُخزَّن على الخادم).
-    final login = await _loginForExport(user: user, password: password);
+    final login = await loginForWrap(user: user, password: password);
     final blob = MkWrap.wrapFromExport(
       masterKey: enrolled.masterKey,
       exportKey: login.exportKey,
@@ -98,7 +146,11 @@ class OpaqueAccountService {
     final uploaded = await remote.putWrap(token: login.token, blob: blob);
     if (!uploaded) throw const OpaqueAuthError('wrap_not_stored');
 
-    return (keys: enrolled.keys, recoveryKeyText: enrolled.recoveryKeyText);
+    return (
+      keys: enrolled.keys,
+      recoveryKeyText: enrolled.recoveryKeyText,
+      token: login.token,
+    );
   }
 
   /// استعادة MK على جهاز جديد — بلا أي كلمة مرور مخزَّنة على الخادم:
@@ -107,14 +159,14 @@ class OpaqueAccountService {
     required String user,
     required String password,
   }) async {
-    final login = await _loginForExport(user: user, password: password);
+    final login = await loginForWrap(user: user, password: password);
     final blob = await remote.getWrap(token: login.token);
     if (blob == null) throw const OpaqueAuthError('wrap_missing');
     return MkWrap.unwrapFromExport(blob: blob, exportKey: login.exportKey, userId: user);
   }
 
   /// مصافحة دخول كاملة تعيد رمز الجلسة و`export_key` (يبقى محلياً).
-  Future<({String token, Uint8List exportKey})> _loginForExport({
+  Future<({String token, Uint8List exportKey})> loginForWrap({
     required String user,
     required String password,
   }) async {
