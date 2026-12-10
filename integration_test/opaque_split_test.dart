@@ -277,8 +277,11 @@ void main() {
     final outLen = reserve(cap: 8);
     final st = reserve(cap: 8);
 
-    expect(cLoginStart(empty.p, 0, out.p, out.cap, outLen.asLen, st.asU32), isNot(ok),
-        reason: 'كلمة مرور فارغة');
+    // OPAQUE لا يفرض سياسة كلمة مرور: السلسلة الفارغة مدخل بروتوكولي صالح.
+    // السياسة (10 محارف + حرف + رقم) تُفرض في `PasswordFlow.validatePassword`
+    // قبل الوصول إلى البروتوكول — وهذا مكانها الصحيح.
+    expect(cLoginStart(empty.p, 0, out.p, out.cap, outLen.asLen, st.asU32), ok,
+        reason: 'البروتوكول يقبل المدخل؛ السياسة طبقة أعلى');
     expect(cRegStart(pwd.p, pwd.cap - 1, out.p, 1, outLen.asLen, st.asU32), isNot(ok),
         reason: 'مخزن صغير جداً');
     final sst = reserve(cap: 8);
