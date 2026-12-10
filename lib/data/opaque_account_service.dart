@@ -74,6 +74,15 @@ class OpaqueAccountService {
     required String user,
     required String password,
     required WrappedKeySet keys,
+  }) async =>
+      (await signInWithExport(user: user, password: password, keys: keys)).mk;
+
+  /// نفس الدخول، لكنه يعيد أيضاً `export_key` — لاشتقاق مفتاح تغليف MK
+  /// (`MkWrap.deriveKey`) بعد المصادقة فقط. الخادم لا يراه أبداً.
+  Future<({Uint8List mk, Uint8List exportKey})> signInWithExport({
+    required String user,
+    required String password,
+    required WrappedKeySet keys,
   }) async {
     final start = await opaque.loginStart(password);
     final began = await remote.loginStart(user: user, ke1: start.ke1);
@@ -91,6 +100,6 @@ class OpaqueAccountService {
     // كلمة المرور التي تحمي MK.
     final mk = PasswordFlow.tryOpen(keys: keys, password: password, userId: user);
     if (mk == null) throw const OpaqueAuthError('mk_unwrap_failed');
-    return mk;
+    return (mk: mk, exportKey: fin.exportKey);
   }
 }

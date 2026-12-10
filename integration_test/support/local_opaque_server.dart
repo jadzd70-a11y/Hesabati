@@ -72,6 +72,9 @@ class LocalOpaqueServer {
   static const int _cap = 4096;
 
   final Map<String, int> _flows = <String, int>{};
+
+  /// أغلفة MK كما يخزّنها الخادم: نص مشفّر فقط، لا مفاتيح.
+  final Map<String, String> storedWraps = <String, String>{};
   int _nextFlow = 1;
 
   static Future<LocalOpaqueServer> start(DynamicLibrary lib) async {
@@ -141,6 +144,18 @@ class LocalOpaqueServer {
         final rc = _loginFinish(stateId, ke3);
         if (rc != 0) return _json(req.response, 401, <String, Object?>{'ok': false});
         return _json(req.response, 200, <String, Object?>{'ok': true});
+      case '/wrap/put':
+        final user = body['user'] as String? ?? '';
+        final wrap = body['wrap'] as String? ?? '';
+        if (user.isEmpty || wrap.isEmpty) {
+          return _json(req.response, 400, <String, Object?>{'error': 'bad'});
+        }
+        storedWraps[user] = wrap;
+        return _json(req.response, 200, <String, Object?>{'ok': true});
+      case '/wrap/get':
+        final wrap = storedWraps[body['user'] as String? ?? ''];
+        if (wrap == null) return _json(req.response, 404, <String, Object?>{'error': 'none'});
+        return _json(req.response, 200, <String, Object?>{'wrap': wrap});
       default:
         return _json(req.response, 404, <String, Object?>{'error': 'not_found'});
     }
