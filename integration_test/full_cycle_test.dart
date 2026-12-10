@@ -158,7 +158,7 @@ void main() {
       'created_at': DateTime.now().toIso8601String(),
     };
     final transfer = <String, Object?>{
-      'uuid': uuidV4(), 'kind': 'shop_to_home', 'date': '2026-12-01', 'amount': 60.0,
+      'uuid': uuidV4(), 'kind': 'home_to_bank', 'date': '2026-12-01', 'amount': 60.0,
       'note': 'تحويل للمنزل', 'created_at': DateTime.now().toIso8601String(),
     };
     await addRow(deviceA, 'home_income', income, key: income['uuid'] as String);
@@ -167,6 +167,8 @@ void main() {
 
     final report = await deviceA.engine.syncNow(userId: kUser);
     expect(report.ok, isTrue);
+    // ملاحظة مقصودة: `shop_to_home` مرآة مشتقة لا تُزامَن كمصدر مستقل،
+    // لذلك نستخدم تحويلاً مالياً حقيقياً (`home_to_bank`).
     expect(report.pushed, 3);
 
     // ما وصل الخادم فعلاً: بلا أي مبلغ أو ملاحظة بنص واضح
