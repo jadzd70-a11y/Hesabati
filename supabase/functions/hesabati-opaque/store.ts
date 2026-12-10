@@ -1,0 +1,102 @@
+// مخزن دائم لدالة OPAQUE — Postgres عبر Supabase.
+// لا يخزّن أي هوية بنص واضح: كل معرّف مستخدم يُخزَّن كبصمة HMAC-SHA256 مع سرّ.
+// ولا يخزّن أي مفتاح عميل (MK/KEK) — فقط سجل OPAQUE (مُثبِّت خادمي) وتدفقات.
+
+// deno-lint-ignore-file no-explicit-any
+import postgres from "npm:postgres@3.4.5";
+
+export type Sql = ReturnType<typeof postgres>;
+
+export type Verifier = { record: string; alg: string; ksf: string };
+export type Flow = { user: string; ke1: string; seed: string };
+
+export interface Store {
+  getVerifier(user: string): Promise<Verifier | null>;
+  putVerifier(user: string, v: Verifier): Promise<void>;
+  getWrap(kind: string, userHint: string): Promise<unknown | null>;
+  insertFlow(f: Flow & { id: string; exp: number }): Promise<void>;
+  consumeFlow(id: string, now: number): Promise<Flow | null>;
+  bumpAttempt(bucket: string, now: number): Promise<number>;
+}
+
+const enc = new TextEncoder();
+
+/** بصمة ثابتة غير قابلة للعكس — تمنع ظهور معرّفات المستخدمين في القاعدة. */
+export async function fingerprint(secret: string, value: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    enc.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const sig = await crypto.subtle.sign("HMAC", key, enc.encode(value));
+  return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export function createSql(databaseUrl: string): Sql {
+  return postgres(databaseUrl, { max: 4, prepare: false, idle_timeout: 20 });
+}
+
+export function createStore(sql: Sql, pepper: string): Store {
+  const key = async (user: string) => fingerprint(pepper, `user|${user}`);
+  const bucket = async (raw: string) => fingerprint(pepper, `bucket|${raw}`);
+
+  return {
+    async getVerifier(user) {
+      const k = await key(user);
+      const rows = await sql`
+        select record, alg, ksf from opaque_verifiers where user_key = ${k} limit 1`;
+      if (rows.length === 0) return null;
+      const r = rows[0] as unknown as { record: string; alg: string; ksf: string };
+      return { record: r.record, alg: r.alg, ksf: r.ksf };
+    },
+
+    async putVerifier(user, v) {
+      const k = await key(user);
+      await sql`
+        insert into opaque_verifiers (user_key, record, alg, ksf, updated_at)
+        values (${k}, ${v.record}, ${v.alg}, ${v.ksf}, now())
+        on conflict (user_key) do update
+          set record = excluded.record, alg = excluded.alg, ksf = excluded.ksf, updated_at = now()`;
+    },
+
+    // لا نستخدم أغلفة MK على الخادم إطلاقاً — الغلاف عميل-جانب بالكامل.
+    getWrap() {
+      return Promise.resolve(null);
+    },
+
+    async insertFlow(f) {
+      const k = await key(f.user);
+      await sql`
+        insert into opaque_flows (id, user_key, ke1, seed, exp)
+        values (${f.id}, ${k}, ${f.ke1}, ${f.seed}, to_timestamp(${f.exp}::double precision / 1000))`;
+    },
+
+    async consumeFlow(id, now) {
+      // استهلاك ذرّي: صف واحد فقط يُحدَّث، ولا يُعاد استخدام التدفق أبداً.
+      const rows = await sql`
+        update opaque_flows set used_at = now()
+        where id = ${id} and used_at is null
+          and exp > to_timestamp(${now}::double precision / 1000)
+        returning user_key, ke1, seed`;
+      if (rows.length === 0) return null;
+      const r = rows[0] as unknown as { user_key: string; ke1: string; seed: string };
+      return { user: r.user_key, ke1: r.ke1, seed: r.seed };
+    },
+
+    async bumpAttempt(raw, now) {
+      const b = await bucket(raw);
+      const rows = await sql`
+        insert into opaque_attempts (bucket, n, window_start)
+        values (${b}, 1, to_timestamp(${now}::double precision / 1000))
+        on conflict (bucket) do update set
+          n = case when opaque_attempts.window_start < to_timestamp(${now}::double precision / 1000) - interval '10 minutes'
+                   then 1 else opaque_attempts.n + 1 end,
+          window_start = case when opaque_attempts.window_start < to_timestamp(${now}::double precision / 1000) - interval '10 minutes'
+                   then to_timestamp(${now}::double precision / 1000) else opaque_attempts.window_start end
+        returning n`;
+      return (rows[0] as unknown as { n: number }).n;
+    },
+  };
+}

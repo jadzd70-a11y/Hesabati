@@ -26,7 +26,8 @@ export interface Store {
 
 export interface Wasm {
   regStart(user: string, ke1: number[]): Promise<{ ok: boolean; msg?: number[]; err?: string }>;
-  regFinish(user: string, upload: number[]): Promise<{ ok: boolean; err?: string }>;
+  /** يعيد السجل الذي يولّده الخادم ليُخزَّن — لا نثق بأي سجل قادم من العميل. */
+  regFinish(user: string, upload: number[]): Promise<{ ok: boolean; err?: string; record?: number[] }>;
   loginStartSeeded(user: string, ke1: number[], seed: number[]): Promise<{ ok: boolean; msg?: number[] }>;
   loginFinishSeeded(user: string, ke1: number[], seed: number[], ke3: number[]): Promise<{ ok: boolean }>;
 }
@@ -41,6 +42,12 @@ export type Deps = {
 };
 
 const GENERIC = { error: "invalid_request" };
+
+const bytesToB64 = (b: number[]) => {
+  let s = "";
+  for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i] & 0xff);
+  return btoa(s);
+};
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
     status,
@@ -96,8 +103,10 @@ export function createHandler(deps: Deps) {
         const upload = (body.upload as number[]) ?? [];
         const r = await deps.wasm.regFinish(user, upload);
         if (!r.ok) return json(GENERIC, 400);
+        // السجل من النواة (wasm) حصراً؛ لا يُقبل أي سجل من العميل.
+        if (!r.record || r.record.length === 0) return json(GENERIC, 500);
         await deps.store.putVerifier(user, {
-          record: String(body.record ?? ""),
+          record: bytesToB64(r.record),
           alg: "opaque-ristretto255-tripledh-sha256",
           ksf: "argon2id-64m-3-1",
         });

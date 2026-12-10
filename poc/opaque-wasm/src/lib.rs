@@ -608,6 +608,43 @@ fn dispatch(req: Req) -> Resp {
                 Err(e) => Resp::fail(e),
             }
         }
+        // ---------------- stateless edge mode (durable setup + records) ----------------
+        // The Edge Function has no durable memory, so the server setup is derived
+        // deterministically from a single 32-byte secret held only in the host's
+        // secret environment. Every isolate therefore shares one stable identity.
+        "s_setup_from_secret" => {
+            let st = st();
+            if req.blob.len() < 32 {
+                return Resp::fail("setup secret too short");
+            }
+            let mut seeded = seeded_rng(&req.blob);
+            st.setup = Some(ServerSetup::<Suite>::new(&mut seeded));
+            Resp::ok()
+        }
+        // Hydrates a registration record from durable storage (Postgres) so that
+        // a login handled by *any* isolate sees it.
+        "s_record_import" => {
+            let st = st();
+            if req.user.is_empty() || req.blob.is_empty() {
+                return Resp::fail("user and record required");
+            }
+            if st.records.len() > 64 {
+                st.records.clear();
+            }
+            st.records.insert(req.user.clone(), req.blob.clone());
+            Resp::ok()
+        }
+        // Exports the freshly created record so it can be persisted.
+        "s_record_export" => {
+            let st = st();
+            match st.records.get(&req.user) {
+            Some(r) => Resp {
+                blob: Some(r.clone()),
+                ..Resp::ok()
+            },
+            None => Resp::fail("unknown user"),
+            }
+        }
         "s_has_user" => Resp {
             has_user: Some(st().records.contains_key(&req.user)),
             ..Resp::ok()

@@ -1,0 +1,103 @@
+name: OPAQUE edge integration (isolated Postgres + real wasm)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'supabase/functions/hesabati-opaque/**'
+      - 'poc/opaque-wasm/**'
+      - '.github/workflows/opaque-edge-integration.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: opaque-edge-integration
+  cancel-in-progress: true
+
+jobs:
+  edge:
+    name: Edge runtime · Postgres · HTTP
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: hesabati
+          POSTGRES_PASSWORD: hesabati_test_pw
+          POSTGRES_DB: hesabati_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.85'
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: 'poc/opaque-wasm -> target'
+
+      - name: Build the wasm core
+        working-directory: poc/opaque-wasm
+        run: |
+          set -o pipefail
+          cargo build --release --target wasm32-unknown-unknown 2>&1 | tee /tmp/wasm.log | tail -n 20
+          cp target/wasm32-unknown-unknown/release/opaque_wasm.wasm \
+             ../../supabase/functions/hesabati-opaque/opaque_core.wasm
+          ls -l ../../supabase/functions/hesabati-opaque/opaque_core.wasm
+
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: '2.x'
+
+      - name: Apply the isolated schema
+        env:
+          PGPASSWORD: hesabati_test_pw
+        run: |
+          psql -h 127.0.0.1 -U hesabati -d hesabati_test \
+            -f supabase/functions/hesabati-opaque/schema.sql
+          psql -h 127.0.0.1 -U hesabati -d hesabati_test -c '\dt'
+
+      - name: Core unit tests (no network, no DB)
+        run: |
+          set +e
+          deno test -A supabase/functions/hesabati-opaque/core_test.ts > /tmp/core.log 2>&1
+          rc=$?
+          tail -n 40 /tmp/core.log
+          exit $rc
+
+      - name: Edge integration over real HTTP
+        env:
+          DATABASE_URL: postgres://hesabati:hesabati_test_pw@127.0.0.1:5432/hesabati_test
+        run: |
+          set +e
+          deno test -A supabase/functions/hesabati-opaque/edge_test.ts > /tmp/edge.log 2>&1
+          rc=$?
+          cat /tmp/edge.log
+          echo "edge_rc=$rc"
+          exit $rc
+
+      - name: Publish output as a commit comment
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            echo "### OPAQUE edge integration"
+            echo '```'
+            echo "--- wasm build ---"; tail -n 15 /tmp/wasm.log 2>/dev/null || true
+            echo "--- core ---"; tail -n 20 /tmp/core.log 2>/dev/null || true
+            echo "--- edge ---"; tail -n 120 /tmp/edge.log 2>/dev/null || true
+            echo '```'
+          } > /tmp/comment.md
+          gh api "repos/${{ github.repository }}/commits/${{ github.sha }}/comments" \
+            -f body="$(cat /tmp/comment.md)" > /dev/null || true
