@@ -25,6 +25,8 @@ type Exports = {
 type Raw = {
   ok?: boolean;
   err?: string;
+  /** نص الخطأ الأصلي — للتشخيص المحلي فقط، ولا يمرّ إلى HTTP. */
+  errText?: string;
   msg?: number[];
   blob?: number[];
   state?: string;
@@ -73,7 +75,7 @@ export class OpaqueCore {
     const parsed = JSON.parse(text) as Raw;
     if (parsed.ok !== true && parsed.err) {
       // لا نُسرّب نص الخطأ الأصلي إلى الخارج؛ نعيد خطأً عاماً.
-      return { ok: false, err: "core_error" };
+      return { ok: false, err: "core_error", errText: parsed.err };
     }
     return parsed;
   }

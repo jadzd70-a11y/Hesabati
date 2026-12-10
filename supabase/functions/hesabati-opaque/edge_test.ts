@@ -143,6 +143,19 @@ if (!crossLogin.ok) {
   const onA = await isolateA.app.wasm.loginStartSeeded(USER1, probeS.ke1, seed);
   const onB = await isolateB.app.wasm.loginStartSeeded(USER1, probeS.ke1, seed);
   console.log(`probe: sameIsolateOk=${onA.ok} otherIsolateOk=${onB.ok}`);
+
+  // تشخيص كامل داخل نسخة واحدة: هل المشكلة في الحتمية أم في المخزن؟
+  const s2 = loginStart(PWD1);
+  const started = await isolateA.app.wasm.loginStartSeeded(USER1, s2.ke1, seed.slice());
+  console.log(`probe wasmStart=${started.ok} ke2len=${started.msg?.length ?? 0}`);
+  if (started.ok && started.msg) {
+    const ke3 = loginFinish(s2.state, PWD1, started.msg);
+    console.log(`probe clientKe3=${ke3?.length ?? 0}`);
+    if (ke3) {
+      const fin = await isolateA.app.wasm.loginFinishSeeded(USER1, s2.ke1, seed.slice(), ke3);
+      console.log(`probe wasmFinish=${fin.ok} err=${fin.err ?? ""}`);
+    }
+  }
   for (const [name, app] of [["A", isolateA.app], ["B", isolateB.app]] as const) {
     const v = await app.sql`select record from opaque_verifiers limit 1`;
     console.log(`probe ${name}: verifier rows=${v.length} len=${String(v[0]?.record ?? "").length}`);
