@@ -308,6 +308,15 @@ ok("8b) السجل الخادمي غير مُسرَّب", !sample.includes(Strin
 
 // ── 11) جلسات ما بعد OPAQUE + حدود لا تُتجاوَز بتدوير الترويسة ─────────────
 {
+  // تشخيص مؤقت: هل الحدّ يشترك بين الحسابات؟
+  {
+    const probeUser = `probe.${crypto.randomUUID()}@hesabati.invalid`;
+    const pr = await post(freshB.url, "/login/start", { user: probeUser, ke1: [1] });
+    const rows = await sql(`select bucket, n from hesabati_opaque_attempts order by n desc limit 3`) as unknown as Array<{ bucket: string; n: number }>;
+    console.log(`DIAG probe status=${pr.status} body=${pr.text.slice(0, 60)}`);
+    console.log(`DIAG attempts ${rows.map((r) => `${String(r.bucket).slice(0, 8)}=${r.n}`).join(" ")}`);
+  }
+
   await register(freshB.url, USER5, PWD5); // مستخدم مخصّص لهذا الاختبار (نظيف من الحدّ)
   const a = await login(freshB.url, USER5, PWD5);
   const b = await login(freshB.url, USER5, PWD5); // جهاز ثانٍ
