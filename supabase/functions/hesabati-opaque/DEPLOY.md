@@ -70,6 +70,32 @@ sha256sum ../../supabase/functions/hesabati-opaque/opaque_core.wasm
 > وحدة مختلفة بصمت. لا تُرقِّ `opaque-ke` أبداً بعد أول تسجيل — الترقية تغيّر
 > اشتقاق `ServerSetup` وتبطل كل الحسابات.
 
+## 4.5) سرّ التشخيص المؤقت (`/selftest`)
+
+`GET /selftest` **لا يعمل إلا** إذا ضُبط `OPAQUE_DIAGNOSTIC_TOKEN` (≥ 32 حرفاً) في
+أسرار الدالة، وأُرسلت ترويسة `x-diag-token` مطابقة تماماً. بدون السرّ يُعاد
+**404** كأن المسار غير موجود، فلا يكشف شيئاً.
+
+```bash
+# قبل النشر: توليد وضبط
+DIAG=$(openssl rand -hex 32)
+supabase secrets set OPAQUE_DIAGNOSTIC_TOKEN="$DIAG" --project-ref ivdkenslvyvlzkggvpjq
+
+# بعد النشر: الفحص (لا تطبع السرّ في أي ملف أو سجل)
+FN=https://ivdkenslvyvlzkggvpjq.supabase.co/functions/v1/hesabati-opaque
+curl -s -H "x-diag-token: $DIAG" "$FN/selftest" | python3 -m json.tool
+
+# بعد انتهاء التشخيص: تعطيله نهائياً
+supabase secrets unset OPAQUE_DIAGNOSTIC_TOKEN --project-ref ivdkenslvyvlzkggvpjq
+unset DIAG
+```
+
+بعد `unset` تُعاد الدالة للنشر تلقائياً ويعود `/selftest` إلى **404**.
+**لا يتأثر** `/health` ولا `/register/*` ولا `/login/*` إطلاقاً.
+
+> السرّ لا يُسجَّل ولا يُعاد في الاستجابة (لا في النجاح ولا في الفشل)، والمقارنة
+> ثابتة الزمن. أعد تدويره في أي وقت: `secrets set` جديد ثم تحديث متغيّرك المحلي.
+
 ## 5) النشر
 
 ```bash

@@ -50,7 +50,7 @@ jobs:
         working-directory: poc/opaque-wasm
         run: |
           set -o pipefail
-          cargo build --release --target wasm32-unknown-unknown 2>&1 | tee /tmp/wasm.log | tail -n 20
+          cargo build --release --locked --target wasm32-unknown-unknown 2>&1 | tee /tmp/wasm.log | tail -n 20
           cp target/wasm32-unknown-unknown/release/opaque_wasm.wasm \
              ../../supabase/functions/hesabati-opaque/opaque_core.wasm
           ls -l ../../supabase/functions/hesabati-opaque/opaque_core.wasm
@@ -75,6 +75,15 @@ jobs:
           deno test -A supabase/functions/hesabati-opaque/core_test.ts > /tmp/core.log 2>&1
           rc=$?
           tail -n 40 /tmp/core.log
+          exit $rc
+
+      - name: WASM load · digest · diagnostics gate (no DB, no network)
+        run: |
+          set +e
+          deno test -A supabase/functions/hesabati-opaque/wasm_test.ts > /tmp/wasmtest.log 2>&1
+          rc=$?
+          cat /tmp/wasmtest.log
+          echo "wasmtest_rc=$rc"
           exit $rc
 
       - name: Edge integration over real HTTP
@@ -110,6 +119,7 @@ jobs:
             echo "--- wasm build ---"; tail -n 15 /tmp/wasm.log 2>/dev/null || true
             echo "--- wasm sha256 ---"; cat /tmp/wasm.sha 2>/dev/null || true
             echo "--- core ---"; tail -n 20 /tmp/core.log 2>/dev/null || true
+            echo "--- wasm load/digest/diag ---"; tail -n 20 /tmp/wasmtest.log 2>/dev/null || true
             echo "--- edge ---"; tail -n 120 /tmp/edge.log 2>/dev/null || true
             echo '```'
           } > /tmp/comment.md

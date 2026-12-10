@@ -40,8 +40,20 @@ export class OpaqueCore {
   private constructor(private readonly x: Exports) {}
 
   /** نسخة مستقلة تماماً — تُحاكي «نسخة Edge أخرى» في الاختبارات. */
-  static async load(wasmPath: string | URL): Promise<OpaqueCore> {
-    const bytes = await Deno.readFile(wasmPath);
+  static async load(wasmPath: string | URL, expectedSha256?: string): Promise<OpaqueCore> {
+    let bytes: Uint8Array;
+    try {
+      bytes = await Deno.readFile(wasmPath);
+    } catch {
+      throw new Error("wasm_missing"); // الملف غير موجود في الحزمة المرفوعة
+    }
+    if (expectedSha256) {
+      const d = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+      const hex = Array.from(d, (b) => b.toString(16).padStart(2, "0")).join("");
+      if (hex !== expectedSha256.toLowerCase()) {
+        throw new Error(`wasm_digest_mismatch:${hex.slice(0, 12)}`);
+      }
+    }
     const module = await WebAssembly.compile(bytes);
     let exportsRef: Exports | null = null;
     const instance = await WebAssembly.instantiate(module, {

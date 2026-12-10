@@ -28,14 +28,45 @@ function required(name: string): string {
   return v;
 }
 
+/** بصمة WASM المختبَرة — أي بايت مختلف يمنع تشغيل الدالة كلياً. */
+export const EXPECTED_WASM_SHA256 =
+  "9b41ff26cb13c18449875d63a95c4a7ef611ee21f6e1f6defae25965d877a78d";
+
+/** ترويسة سرّ التشخيص — لا تُسجَّل ولا تُعاد في أي استجابة. */
+export const DIAG_HEADER = "x-diag-token";
+const DIAG_MIN_LEN = 32;
+
+/** مقارنة ثابتة الزمن: لا تكشف طول المطابقة عبر فروق التوقيت. */
+export function sameSecret(a: string, b: string): boolean {
+  const ea = new TextEncoder().encode(a);
+  const eb = new TextEncoder().encode(b);
+  let diff = ea.length ^ eb.length;
+  const n = Math.max(ea.length, eb.length);
+  for (let i = 0; i < n; i++) diff |= (ea[i] ?? 0) ^ (eb[i] ?? 0);
+  return diff === 0;
+}
+
+/**
+ * بوابة /selftest:
+ *  - غير مُهيّأ (أو قصير) ⇒ false دائم ⇒ المسار يُعاد 404 كأنه غير موجود.
+ *  - مُهيّأ ⇒ يجب تطابق تام مع الترويسة.
+ */
+export function diagAllowed(configured: string | undefined, provided: string | null): boolean {
+  if (!configured || configured.length < DIAG_MIN_LEN) return false;
+  if (!provided) return false;
+  return sameSecret(configured, provided);
+}
+
 /** يبني معالجاً كاملاً — يُستخدم في الإنتاج وفي الاختبار بنفس الكود. */
 export async function buildHandler(opts: {
   wasmPath: string | URL;
   databaseUrl: string;
   setupSecret: Uint8Array;
   pepper: string;
+  expectedWasmSha256?: string;
+  diagnosticToken?: string;
 }) {
-  const core = await OpaqueCore.load(opts.wasmPath);
+  const core = await OpaqueCore.load(opts.wasmPath, opts.expectedWasmSha256);
   core.setup(opts.setupSecret);
 
   const sql = createSql(opts.databaseUrl);
@@ -89,6 +120,77 @@ export async function buildHandler(opts: {
     bucketFor: (raw) => fingerprint(opts.pepper, `bucket|${raw}`),
   };
 
+  // ── فحص ذاتي محمي ────────────────────────────────────────────────────────
+  // يُنفّذ دورة كاملة (تسجيل + دخول + اشتقاق export_key) داخل ذاكرة هذه النسخة
+  // فقط: بلا قاعدة بيانات، بلا حساب، بلا كتابة. النتيجة تُخزَّن بعد أول نداء.
+  let selftestCache: Record<string, unknown> | null = null;
+
+  async function runSelftest(): Promise<Record<string, unknown>> {
+    if (selftestCache) return selftestCache;
+    const t0 = Date.now();
+    const pwd = "selftest-vector-not-a-secret"; // ليس سرّاً ولا كلمة مرور مستخدم
+    const id = `selftest:${crypto.randomUUID()}`;
+    const seed = Array.from(crypto.getRandomValues(new Uint8Array(32)));
+    const steps: Record<string, unknown> = {};
+
+    const c1 = core.raw({ op: "c_reg_start", pwd });
+    steps.c_reg_start = { ok: c1.ok === true, bytes: c1.msg?.length ?? 0 };
+    if (c1.ok !== true || !c1.msg || !c1.state) throw new Error("step:c_reg_start");
+
+    const s1 = core.regStart(id, c1.msg);
+    steps.s_reg_start = { ok: s1 !== null, bytes: s1?.length ?? 0 };
+    if (!s1) throw new Error("step:s_reg_start");
+
+    const c2 = core.raw({ op: "c_reg_finish", state: c1.state, pwd, msg: s1 });
+    steps.c_reg_finish = { ok: c2.ok === true, bytes: c2.msg?.length ?? 0 };
+    if (c2.ok !== true || !c2.msg) throw new Error("step:c_reg_finish");
+
+    if (!core.regFinish(id, c2.msg)) throw new Error("step:s_reg_finish");
+    steps.s_reg_finish = { ok: true };
+
+    const rec = core.exportRecord(id);
+    if (!rec) throw new Error("step:s_record_export");
+    const recLen = atob(rec).length;
+    steps.s_record_export = { ok: true, bytes: recLen };
+
+    core.importRecord(id, rec);
+    steps.s_record_import = { ok: true };
+
+    // دورة دخول كاملة: تثبت أن export_key يُشتق فعلاً (64 بايت).
+    const lc1 = core.raw({ op: "c_login_start", pwd });
+    if (lc1.ok !== true || !lc1.msg || !lc1.state) throw new Error("step:c_login_start");
+    steps.c_login_start = { ok: true, bytes: lc1.msg.length };
+
+    const lmsg = core.loginStart(id, lc1.msg, seed);
+    steps.s_login_start = { ok: lmsg !== null, bytes: lmsg?.length ?? 0 };
+    if (!lmsg) throw new Error("step:s_login_start");
+
+    const lc2 = core.raw({ op: "c_login_finish", state: lc1.state, pwd, msg: lmsg });
+    const exportBytes = lc2.export?.length ?? 0;
+    steps.c_login_finish = { ok: lc2.ok === true, bytes: lc2.msg?.length ?? 0, export_bytes: exportBytes };
+    if (lc2.ok !== true || !lc2.msg) throw new Error("step:c_login_finish");
+    if (exportBytes !== 64) throw new Error("step:export_key_size");
+
+    const finished = core.loginFinish(id, lc1.msg, seed, lc2.msg);
+    steps.s_login_finish = { ok: finished };
+    if (!finished) throw new Error("step:s_login_finish");
+
+    // تمييز صريح: مدخل غير صالح يُرفض ولا يمرّ صامتاً.
+    const bad = core.raw({ op: "s_reg_finish", user: `bad:${crypto.randomUUID()}`, msg: [1, 2, 3] });
+    steps.invalid_input_rejected = { ok: bad.ok === false };
+
+    selftestCache = {
+      ok: true,
+      wasm: "ok",
+      sha256: opts.expectedWasmSha256 ?? null,
+      record_bytes: recLen,
+      export_bytes: exportBytes,
+      steps,
+      ms: Date.now() - t0,
+    };
+    return selftestCache;
+  }
+
   const handler = createHandler(deps);
 
   return {
@@ -98,6 +200,28 @@ export async function buildHandler(opts: {
     core,
     async fetch(req: Request): Promise<Response> {
       if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORP });
+
+      const p = new URL(req.url).pathname.replace(/^.*\/hesabati-opaque/, "");
+      if (req.method === "GET" && p === "/selftest") {
+        const jsonOut = (body: unknown, status: number) =>
+          new Response(JSON.stringify(body), {
+            status,
+            headers: { ...CORP, "content-type": "application/json" },
+          });
+        // غير مُهيّأ ⇒ كأن المسار غير موجود (لا يكشف أنه موجود).
+        if (!opts.diagnosticToken || opts.diagnosticToken.length < DIAG_MIN_LEN) {
+          return jsonOut({ error: "invalid_request" }, 404);
+        }
+        if (!diagAllowed(opts.diagnosticToken, req.headers.get(DIAG_HEADER))) {
+          return jsonOut({ error: "invalid_request" }, 401);
+        }
+        try {
+          return jsonOut(await runSelftest(), 200);
+        } catch (e) {
+          return jsonOut({ ok: false, wasm: "error", step: (e as Error).message }, 500);
+        }
+      }
+
       let res: Response;
       try {
         res = await handler(req);
@@ -124,6 +248,8 @@ if (import.meta.main) {
     databaseUrl: required("DATABASE_URL"),
     setupSecret,
     pepper: required("OPAQUE_BUCKET_PEPPER"),
+    expectedWasmSha256: (Deno.env.get("OPAQUE_WASM_SHA256") ?? EXPECTED_WASM_SHA256).toLowerCase(),
+    diagnosticToken: Deno.env.get("OPAQUE_DIAGNOSTIC_TOKEN") ?? undefined,
   });
   Deno.serve((req) => app.fetch(req));
 }

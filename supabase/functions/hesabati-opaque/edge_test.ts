@@ -10,7 +10,7 @@
 //
 // التشغيل: deno test -A supabase/functions/hesabati-opaque/edge_test.ts
 
-import { buildHandler } from "./index.ts";
+import { buildHandler, EXPECTED_WASM_SHA256 } from "./index.ts";
 import { OpaqueCore } from "./wasm.ts";
 
 const DB = Deno.env.get("DATABASE_URL");
@@ -36,12 +36,14 @@ const servers: Deno.HttpServer[] = [];
 let apps: App[] = [];
 
 /** نسخة Edge جديدة: نسخة wasm جديدة + اتصالات قاعدة جديدة + منفذ جديد. */
-async function startIsolate(): Promise<{ app: App; url: string }> {
+async function startIsolate(opts: { diag?: string } = {}): Promise<{ app: App; url: string }> {
   const app = await buildHandler({
     wasmPath: WASM,
     databaseUrl: DB!,
     setupSecret: SETUP_SECRET,
     pepper: PEPPER,
+    expectedWasmSha256: EXPECTED_WASM_SHA256, // يفشل الإقلاع لو كانت البايتات غير المختبَرة
+    diagnosticToken: opts.diag,
   });
   const server = Deno.serve({ port: 0, onListen: () => {} }, (req) => app.fetch(req));
   servers.push(server);
@@ -246,6 +248,48 @@ const sample = JSON.stringify([
 const secretB64 = btoa(String.fromCharCode(...SETUP_SECRET));
 ok("8a) السرّ غير موجود في أي استجابة", !sample.includes(secretB64));
 ok("8b) السجل الخادمي غير مُسرَّب", !sample.includes(String(rows[0].record).slice(0, 24)));
+
+// ── 9) فحص WASM الحقيقي وبوابة التشخيص ────────────────────────────────────
+{
+  const DIAG = "edge-test-diag-token-0123456789abcdef";
+  const withDiag = await startIsolate({ diag: DIAG });
+  const noDiag = await startIsolate(); // بلا OPAQUE_DIAGNOSTIC_TOKEN
+
+  const noHeader = await fetch(`${withDiag.url}/selftest`);
+  ok("9a) /selftest بلا سرّ ⇒ 401", noHeader.status === 401, `status=${noHeader.status}`);
+
+  const wrongTok = await fetch(`${withDiag.url}/selftest`, { headers: { "x-diag-token": DIAG + "x" } });
+  ok("9b) /selftest بسرّ خاطئ ⇒ 401", wrongTok.status === 401, `status=${wrongTok.status}`);
+
+  const unset = await fetch(`${noDiag.url}/selftest`, { headers: { "x-diag-token": DIAG } });
+  ok("9c) غير مُهيّأ ⇒ 404 كأن المسار غير موجود", unset.status === 404, `status=${unset.status}`);
+
+  const good = await fetch(`${withDiag.url}/selftest`, { headers: { "x-diag-token": DIAG } });
+  const body = await good.json() as Record<string, any>;
+  const steps = (body.steps ?? {}) as Record<string, { ok?: boolean }>;
+  const need = [
+    "c_reg_start", "s_reg_start", "c_reg_finish", "s_reg_finish",
+    "s_record_export", "s_record_import",
+    "c_login_start", "s_login_start", "c_login_finish", "s_login_finish",
+    "invalid_input_rejected",
+  ];
+  const allOps = need.every((k) => steps[k]?.ok === true);
+  ok("9d) /selftest ⇒ 200 وكل عمليات WASM نُفِّذت", good.status === 200 && body.ok === true && allOps,
+    `status=${good.status} failed_step=${body.step ?? "-"}`);
+  ok("9e) export_key مشتق = 64 بايت", body.export_bytes === 64, `bytes=${body.export_bytes}`);
+  ok("9f) السجل الخادمي 192 بايت", body.record_bytes === 192, `bytes=${body.record_bytes}`);
+  ok("9g) الاستجابة لا تحوي سرّ التشخيص", !JSON.stringify(body).includes(DIAG));
+  ok("9h) البصمة المُعلنة تطابق المختبَرة", body.sha256 === EXPECTED_WASM_SHA256);
+
+  // تعطيل/غياب السرّ لا يمسّ /health ولا مسار الدخول
+  const hDiag = await fetch(`${withDiag.url}/health`);
+  const hPlain = await fetch(`${noDiag.url}/health`);
+  ok("9i) /health يعمل في الحالتين", hDiag.status === 200 && hPlain.status === 200,
+    `${hDiag.status}/${hPlain.status}`);
+
+  const loginStill = await login(noDiag.url, USER2, PWD2);
+  ok("9j) الدخول يعمل بلا سرّ تشخيص", loginStill.ok, `status=${loginStill.res.status}`);
+}
 
 await stopAll();
 console.log(`\n${fail === 0 ? "ALL PASSED" : "FAILURES"}: ${pass} passed, ${fail} failed`);
