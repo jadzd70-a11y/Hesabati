@@ -135,6 +135,11 @@ const isolateB = await startIsolate();
 
 const USER1 = "ahmed@example.test";
 const USER2 = "sara@example.test";
+const USER3 = "mk.user@example.test";
+const USER4 = "mk.other@example.test";
+const USER5 = "sess.user@example.test";
+const PWD3 = "Hesabati2027mk";
+const PWD5 = "Hesabati2027sess";
 const PWD1 = "Hesabati2027x";
 const PWD2 = "Hesabati2027q";
 
@@ -263,9 +268,7 @@ ok("8b) السجل الخادمي غير مُسرَّب", !sample.includes(Strin
 {
   const devA = await OpaqueCore.load(WASM);
   const devB = await OpaqueCore.load(WASM); // تثبيت ثانٍ مستقل تماماً
-  const USER3 = "mk.user@example.test";
-  const OTHER = "mk.other@example.test";
-  const PWD3 = "Hesabati2027mk";
+  const OTHER = USER4;
   const mk = Array.from({ length: 32 }, (_, i) => (i * 13 + 7) & 0xff);
 
   const c1 = devA.raw({ op: "c_reg_start", pwd: PWD3 });
@@ -305,11 +308,13 @@ ok("8b) السجل الخادمي غير مُسرَّب", !sample.includes(Strin
 
 // ── 11) جلسات ما بعد OPAQUE + حدود لا تُتجاوَز بتدوير الترويسة ─────────────
 {
-  const a = await login(freshB.url, USER2, PWD2);
-  const b = await login(freshB.url, USER2, PWD2); // جهاز ثانٍ
+  await register(freshB.url, USER5, PWD5); // مستخدم مخصّص لهذا الاختبار (نظيف من الحدّ)
+  const a = await login(freshB.url, USER5, PWD5);
+  const b = await login(freshB.url, USER5, PWD5); // جهاز ثانٍ
   const t1 = String((a.res.json as any)?.session?.token ?? "");
   const t2 = String((b.res.json as any)?.session?.token ?? "");
-  ok("11a) الدخول يصدر رمز جلسة (256-bit)", t1.length >= 32 && t2.length >= 32, `len=${t1.length}/${t2.length}`);
+  ok("11a) الدخول يصدر رمز جلسة (256-bit)", t1.length >= 32 && t2.length >= 32,
+    `len=${t1.length}/${t2.length} st=${a.res.status}/${b.res.status}`);
   ok("11b) رمزان مختلفان لأجهزة متعددة", t1 !== t2 && t1.length > 0);
 
   const c1 = await post(freshB.url, "/session/check", { token: t1 });
@@ -387,7 +392,7 @@ ok("8b) السجل الخادمي غير مُسرَّب", !sample.includes(Strin
   ok("9i) /health يعمل في الحالتين", hDiag.status === 200 && hPlain.status === 200,
     `${hDiag.status}/${hPlain.status}`);
 
-  const loginStill = await login(noDiag.url, USER2, PWD2);
+  const loginStill = await login(noDiag.url, USER3, PWD3);
   ok("9j) الدخول يعمل بلا سرّ تشخيص", loginStill.ok, `status=${loginStill.res.status}`);
 }
 
