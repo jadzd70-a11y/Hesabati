@@ -58,10 +58,7 @@ abstract class CloudStore {
 /// التخزين الحقيقي على الجهاز (Keychain/Keystore عبر النظام).
 class SecureCloudStore implements CloudStore {
   SecureCloudStore([FlutterSecureStorage? storage])
-      : _s = storage ??
-            const FlutterSecureStorage(
-              aOptions: AndroidOptions(encryptedSharedPreferences: true),
-            );
+      : _s = storage ?? const FlutterSecureStorage();
 
   final FlutterSecureStorage _s;
 
