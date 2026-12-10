@@ -144,3 +144,25 @@ class CloudStateCodec {
         'pending': s.pendingOps,
       });
 }
+
+/// سطر حالة المزامنة كما تعرضه البطاقة — دالة نقية، ومُختبرة.
+///
+/// القاعدة الصارمة: كلمة «متزامن» لا تُعرض إطلاقاً خارج `cloudReady`،
+/// ولا تُعرض إذا لم تُقرأ قائمة الانتظار فعلياً.
+class CloudStatusLine {
+  const CloudStatusLine._();
+
+  static const String unknown =
+      'الحالة: غير معروفة (لم تُقرأ قائمة الانتظار)';
+  static const String synced = 'الحالة: متزامن';
+
+  static String pending(int count) => 'الحالة: $count عملية بانتظار الإرسال';
+
+  /// يعيد `null` عندما لا يجوز عرض أي ادّعاء عن المزامنة.
+  static String? of({required CloudState state, required int? pendingOps}) {
+    if (state != CloudState.cloudReady) return null;
+    if (pendingOps == null) return unknown;
+    if (pendingOps == 0) return synced;
+    return pending(pendingOps);
+  }
+}

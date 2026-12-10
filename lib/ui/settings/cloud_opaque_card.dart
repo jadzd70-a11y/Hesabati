@@ -162,20 +162,24 @@ class _CloudOpaqueCardState extends State<CloudOpaqueCard> {
                     : 'آخر مزامنة ناجحة: ${s.lastSyncAt!.toLocal().toString().substring(0, 16)}',
                 style: const TextStyle(fontSize: 12.5),
               ),
-              Text(
-                widget.pendingOps == null
-                    ? 'الحالة: غير معروفة (لم تُقرأ قائمة الانتظار)'
-                    : (s.pendingOps == 0
-                        ? 'الحالة: متزامن'
-                        : 'الحالة: ${s.pendingOps} عملية بانتظار الإرسال'),
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
-                  color: widget.pendingOps == null
-                      ? Colors.grey
-                      : (s.pendingOps == 0 ? Colors.green : Colors.orange),
-                ),
-              ),
+              Builder(builder: (_) {
+                final line = CloudStatusLine.of(
+                  state: s.state,
+                  pendingOps: widget.pendingOps == null ? null : s.pendingOps,
+                );
+                if (line == null) return const SizedBox.shrink();
+                final unknown = widget.pendingOps == null;
+                return Text(
+                  line,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: unknown
+                        ? Colors.grey
+                        : (s.pendingOps == 0 ? Colors.green : Colors.orange),
+                  ),
+                );
+              }),
             ] else if (s.state == CloudState.cloudSetupPending) ...[
               const Text(
                 'الحساب السحابي موجود لكن غلاف المفتاح لم يُحفظ. '
