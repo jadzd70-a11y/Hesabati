@@ -123,6 +123,7 @@ export async function buildHandler(opts: {
     bucketFor: (raw) => fingerprint(opts.pepper, `bucket|${raw}`),
     trustedIpHeader: opts.trustedIpHeader,
     sessionTtlMs: opts.sessionTtlMs,
+    identity: opaqueId,
   };
 
   // ── فحص ذاتي محمي ────────────────────────────────────────────────────────

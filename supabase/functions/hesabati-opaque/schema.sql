@@ -26,6 +26,18 @@ create table if not exists hesabati_opaque_flows (
 );
 create index if not exists hesabati_opaque_flows_exp_idx on hesabati_opaque_flows (exp);
 
+-- أغلفة MK المشفَّرة: الخادم يخزّن بايتات مغلقة فقط، ولا يملك مفتاح فتحها.
+-- المفتاح المشتق من export_key يبقى على الجهاز حصراً.
+create table if not exists hesabati_opaque_wraps (
+  user_key   text primary key,
+  blob       text not null,
+  alg        text not null default 'opaque-export-hkdf-sha256/v1',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+alter table hesabati_opaque_wraps enable row level security;
+revoke all on hesabati_opaque_wraps from anon, authenticated;
+
 -- جلسات ما بعد OPAQUE: بصمة الرمز (SHA-256) فقط. لا MK، لا export_key،
 -- لا بيانات مالية. يمكن إلغاء أي جلسة وحدها دون المساس بالحساب.
 create table if not exists hesabati_opaque_sessions (

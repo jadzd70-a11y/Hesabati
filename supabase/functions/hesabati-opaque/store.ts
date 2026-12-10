@@ -23,6 +23,8 @@ export interface Store {
   getSession?(hash: string): Promise<{ userKey: string; exp: number; revokedAt: number | null } | null>;
   touchSession?(hash: string, now: number): Promise<void>;
   revokeSession?(hash: string, now: number): Promise<void>;
+  putWrapBlob?(userKey: string, blob: string): Promise<void>;
+  getWrapBlob?(userKey: string): Promise<string | null>;
 }
 
 const enc = new TextEncoder();
@@ -137,6 +139,20 @@ export function createStore(sql: Sql, pepper: string): Store {
 
     async touchSession(hash: string) {
       await sql`update hesabati_opaque_sessions set last_seen = now() where token_hash = ${hash}`;
+    },
+
+    // ── أغلفة MK: تُخزَّن كما هي (مغلقة). الخادم لا يستطيع فتحها ────────────
+    async putWrapBlob(userKey: string, blob: string) {
+      await sql`
+        insert into hesabati_opaque_wraps (user_key, blob, created_at, updated_at)
+        values (${userKey}, ${blob}, now(), now())
+        on conflict (user_key) do update set blob = excluded.blob, updated_at = now()`;
+    },
+
+    async getWrapBlob(userKey: string) {
+      const rows = await sql`select blob from hesabati_opaque_wraps where user_key = ${userKey} limit 1`;
+      if (rows.length === 0) return null;
+      return String((rows[0] as unknown as { blob: string }).blob);
     },
 
     async revokeSession(hash: string) {

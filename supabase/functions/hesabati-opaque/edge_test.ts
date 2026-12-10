@@ -119,6 +119,23 @@ async function sql(query: string) {
   try { return await s.unsafe(query); } finally { await s.end({ timeout: 5 }); }
 }
 
+async function postAuthed(
+  url: string,
+  path: string,
+  body: unknown,
+  headers: Record<string, string>,
+) {
+  const res = await fetch(`${url}${path}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", ...headers },
+    body: JSON.stringify(body),
+  });
+  const text = await res.text();
+  let json: Record<string, unknown> = {};
+  try { json = JSON.parse(text) as Record<string, unknown>; } catch { /* raw */ }
+  return { status: res.status, json, text };
+}
+
 function sameBytes(a?: number[], b?: number[]): boolean {
   if (!a || !b) return false;
   return a.length === b.length && a.every((x, i) => x === b[i]);
@@ -138,8 +155,10 @@ const USER2 = "sara@example.test";
 const USER3 = "mk.user@example.test";
 const USER4 = "mk.other@example.test";
 const USER5 = "sess.user@example.test";
+const USER6 = "wrap.user@example.test";
 const PWD3 = "Hesabati2027mk";
 const PWD5 = "Hesabati2027sess";
+const PWD6 = "Hesabati2027wrap";
 const PWD1 = "Hesabati2027x";
 const PWD2 = "Hesabati2027q";
 
@@ -352,6 +371,42 @@ ok("8b) السجل الخادمي غير مُسرَّب", !sample.includes(Strin
     if (r.status === 429) seen429 = true;
   }
   ok("11i) تدوير x-forwarded-for لا يتجاوز حدّ الحساب", seen429);
+}
+
+// ── 12) أغلفة MK عبر الجلسة: الخادم يخزّن بايتات مغلقة فقط ────────────────
+{
+  const reg = await register(freshB.url, USER6, PWD6);
+  const token = String((reg.res.json as any)?.session?.token ?? "");
+  ok("12a) التسجيل يصدر جلسة (للسماح برفع الغلاف قبل أول دخول)", token.length >= 32, `len=${token.length}`);
+
+  const blob = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(76))));
+
+  const noAuth = await postAuthed(freshB.url, "/wrap/put", { blob }, {});
+  ok("12b) رفع غلاف بلا جلسة ⇒ 401", noAuth.status === 401, `status=${noAuth.status}`);
+
+  const tiny = await postAuthed(freshB.url, "/wrap/put", { blob: "AAAA" }, { "x-session-token": token });
+  ok("12c) غلاف أصغر من الحدّ ⇒ 400", tiny.status === 400, `status=${tiny.status}`);
+
+  const put = await postAuthed(freshB.url, "/wrap/put", { blob }, { "x-session-token": token });
+  ok("12d) رفع الغلاف بجلسة صالحة ⇒ 200", put.status === 200, `status=${put.status}`);
+
+  const got = await postAuthed(freshB.url, "/wrap/get", {}, { "x-session-token": token });
+  ok("12e) إرجاع الغلاف كما هو حرفياً", got.status === 200 && (got.json as any).blob === blob);
+
+  // مستخدم آخر بجلسة صالحة لا يرى غلاف غيره
+  const other = await login(freshB.url, USER5, PWD5);
+  const otherTok = String((other.res.json as any)?.session?.token ?? "");
+  const foreign = await postAuthed(freshB.url, "/wrap/get", {}, { "x-session-token": otherTok });
+  ok("12f) جلسة مستخدم آخر ⇒ 404 (لا يرى غيره)", foreign.status === 404, `status=${foreign.status}`);
+
+  const rows = await sql(`select blob, alg from hesabati_opaque_wraps`) as unknown as Array<{ blob: string; alg: string }>;
+  ok("12g) المخزَّن بايتات مغلقة مطابقة، وبدون أي نص صريح",
+    rows.length === 1 && rows[0].blob === blob && rows[0].alg.startsWith("opaque-export"), `rows=${rows.length}`);
+
+  const cols = await sql(`select column_name from information_schema.columns where table_name = 'hesabati_opaque_wraps'`) as unknown as Array<{ column_name: string }>;
+  ok("12h) جدول الأغلفة بلا أي مفتاح",
+    !cols.some((c) => ["mk", "master_key", "export_key", "password"].includes(c.column_name.toLowerCase())),
+    cols.map((c) => c.column_name).join(","));
 }
 
 // ── 9) فحص WASM الحقيقي وبوابة التشخيص ────────────────────────────────────

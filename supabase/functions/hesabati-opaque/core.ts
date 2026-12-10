@@ -60,6 +60,8 @@ export type Deps = {
   newSeed?: () => number[];
   /** اسم ترويسة IP يضخّها وكيل موثوق. غير مضبوط ⇒ لا حدّ IP (لا ثقة بالعميل). */
   trustedIpHeader?: string;
+  /** يحوّل اسم المستخدم إلى معرّف OPAQUE المبحوظ (نفس ما يُخزَّن في القاعدة). */
+  identity?: (user: string) => Promise<string>;
   sessionTtlMs?: number;
 };
 
@@ -111,6 +113,19 @@ async function guard(
   return null;
 }
 
+/** يقرأ رمز الجلسة من الترويسة ويعيد user_key الصالح، أو null. */
+async function sessionUser(deps: Deps, req: Request): Promise<string | null> {
+  if (!deps.store.getSession) return null;
+  const token = (req.headers.get("x-session-token") ?? "").trim();
+  if (token.length < 32) return null;
+  const hash = await sessionHash(token);
+  const s = await deps.store.getSession(hash);
+  const now = deps.now ? deps.now() : Date.now();
+  if (!s || s.revokedAt !== null || s.exp <= now) return null;
+  await deps.store.touchSession?.(hash, now);
+  return s.userKey;
+}
+
 export function createHandler(deps: Deps) {
   return async function handle(req: Request): Promise<Response> {
     const url = new URL(req.url);
@@ -142,6 +157,24 @@ export function createHandler(deps: Deps) {
       }
       await deps.store.revokeSession?.(hash, deps.now ? deps.now() : Date.now());
       return json({ ok: true }); // إلغاء متكرر آمن، ولا يكشف وجود الرمز
+    }
+
+    // ── أغلفة MK: قراءة/كتابة محمية بجلسة صالحة. البايتات مغلقة على العميل ──
+    if (path === "/wrap/put" || path === "/wrap/get") {
+      const userKey = await sessionUser(deps, req);
+      if (!userKey) return json(GENERIC, 401);
+      if (path === "/wrap/get") {
+        const blob = deps.store.getWrapBlob ? await deps.store.getWrapBlob(userKey) : null;
+        if (!blob) return json(GENERIC, 404);
+        return json({ blob });
+      }
+      const blob = String(body.blob ?? "").trim();
+      if (blob.length < 44 || blob.length > 2048 || !/^[A-Za-z0-9+/=]+$/.test(blob)) {
+        return json(GENERIC, 400);
+      }
+      if (!deps.store.putWrapBlob) return json({ ok: false }, 501);
+      await deps.store.putWrapBlob(userKey, blob);
+      return json({ ok: true });
     }
 
     const user = String(body.user ?? "").trim().toLowerCase();
@@ -177,7 +210,16 @@ export function createHandler(deps: Deps) {
           alg: "opaque-ristretto255-tripledh-sha256",
           ksf: "argon2id-64m-3-1",
         });
-        return json({ ok: true });
+        // جلسة فورية كي يستطيع الجهاز رفع غلاف MK قبل أول دخول.
+        if (!deps.store.createSession || !deps.identity) return json({ ok: true });
+        const token = newSessionToken();
+        const exp = now + (deps.sessionTtlMs ?? SESSION_TTL_MS);
+        await deps.store.createSession({
+          hash: await sessionHash(token),
+          userKey: await deps.identity(user),
+          exp,
+        });
+        return json({ ok: true, session: { token, exp } });
       }
 
       if (path === "/login/start") {
