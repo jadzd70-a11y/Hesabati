@@ -106,14 +106,14 @@ export function createStore(sql: Sql, pepper: string): Store {
     },
 
     // ── الجلسات: تُخزَّن بصمة الرمز فقط، ولا مفتاح ولا بيانات مالية ──────────
-    async createSession(s) {
+    async createSession(s: { hash: string; userKey: string; exp: number }) {
       await sql`
         insert into hesabati_opaque_sessions (token_hash, user_key, exp, created_at, last_seen)
         values (${s.hash}, ${s.userKey}, to_timestamp(${s.exp}::double precision / 1000), now(), now())
         on conflict (token_hash) do nothing`;
     },
 
-    async getSession(hash) {
+    async getSession(hash: string) {
       const rows = await sql`
         select user_key,
                (extract(epoch from exp) * 1000)::bigint as exp_ms,
@@ -131,11 +131,11 @@ export function createStore(sql: Sql, pepper: string): Store {
       };
     },
 
-    async touchSession(hash) {
+    async touchSession(hash: string) {
       await sql`update hesabati_opaque_sessions set last_seen = now() where token_hash = ${hash}`;
     },
 
-    async revokeSession(hash) {
+    async revokeSession(hash: string) {
       await sql`
         update hesabati_opaque_sessions
         set revoked_at = coalesce(revoked_at, now())

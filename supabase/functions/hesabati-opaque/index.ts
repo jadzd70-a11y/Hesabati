@@ -30,7 +30,7 @@ function required(name: string): string {
 
 /** بصمة WASM المختبَرة — أي بايت مختلف يمنع تشغيل الدالة كلياً. */
 export const EXPECTED_WASM_SHA256 =
-  "9b41ff26cb13c18449875d63a95c4a7ef611ee21f6e1f6defae25965d877a78d";
+  "40f7332cda71e4315a371b636767ed23792bc277027ced0a691d828dc28c4165";
 
 /** ترويسة سرّ التشخيص — لا تُسجَّل ولا تُعاد في أي استجابة. */
 export const DIAG_HEADER = "x-diag-token";
