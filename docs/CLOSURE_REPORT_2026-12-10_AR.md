@@ -21,7 +21,7 @@
 | التوقيع | مفتاح Preview الدائم (تحقّق آلي من بصمة الشهادة داخل CI) |
 | البنية | `arm64-v8a` |
 | تشغيل البناء | [48659010055](https://github.com/jadzd70-a11y/Hesabati/actions/runs/48659010055) — **success** (17/17 خطوة) |
-| التحميل المباشر | `https://raw.githubusercontent.com/jadzd70-a11y/Hesabati/arena/a2fb9b3b-hesabati/apk/hesabati-preview-v1.1.2%2B8-arm64.apk` |
+| التحميل المباشر | `https://github.com/jadzd70-a11y/Hesabati/raw/arena/a2fb9b3b-hesabati/apk/hesabati-preview-v1.1.2+8-arm64.apk` |
 
 **ملاحظة:** البصمة أعلاه تخصّ إعادة البناء الأخيرة (نفس الحجم، بايتات مختلفة عن بناء سابق لأن ZIP يحمل توقيتات).
 استخدم البصمة المذكورة هنا، أو الملف `.sha256` المنشور بجانب الـ APK.
