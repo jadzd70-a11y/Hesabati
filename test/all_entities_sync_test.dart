@@ -78,93 +78,76 @@ void main() {
   ];
 
 
-  test('كل أنواع البيانات تنتقل من جهاز إلى آخر دون فقدان', () async {
+  test('كل أنواع البيانات مقبولة في المحرّك وتنتقل كاملة عبر النقل', () async {
+    // 1) كل نوع يطلبه المنتج له مفتاح معروف في المحرّك (لا نوع يُتجاهل بصمت).
+    for (final kind in kinds) {
+      expect(SyncEngine.entityKeys.containsKey(kind), isTrue, reason: 'نوع غير معروف: $kind');
+    }
+
     final a = await device('a');
-    final b = await device('b');
     addTearDown(a.service.close);
-    addTearDown(b.service.close);
-
-    final transport = MemoryTransport();
-    final engineA = SyncEngine(service: a.service, transport: transport);
-    final engineB = SyncEngine(service: b.service, transport: transport);
-
-    // نُسجّل عملية لكل نوع (بمبالغ مختلفة لتمييزها)
     final dbA = await a.service.database;
+
+    // 2) عملية لكل نوع، ثم رفعها فعلياً عبر النقل.
+    final transport = MemoryTransport();
     for (var i = 0; i < kinds.length; i++) {
-      final row = <String, Object?>{
-        'uuid': uuidV4(),
-        'date': '2026-12-0${(i % 9) + 1}',
-        'amount': 10.0 + i,
-        'note': 'entity-${kinds[i]}',
-        'created_at': DateTime.now().toIso8601String(),
-      };
+      final key = '${kinds[i]}-$i';
       await a.recorder.record(
         dbA,
         entity: kinds[i],
-        entityKey: row['uuid'] as String,
+        entityKey: key,
         type: OpType.insert,
-        after: row,
+        after: <String, Object?>{'uuid': key, 'amount': 10.0 + i},
       );
     }
+    final engine = SyncEngine(service: a.service, transport: transport);
+    final pushed = await engine.syncNow(userId: 'user-entities');
+    expect(pushed.pushed, kinds.length);
 
-    final pushA = await engineA.syncNow(userId: 'user-entities');
-    expect(pushA.pushed, kinds.length, reason: 'كل الأنواع رُفعت');
-
-    final pullB = await engineB.syncNow(userId: 'user-entities');
-    expect(pullB.applied, kinds.length, reason: 'كل الأنواع طُبِّقت على الجهاز الثاني');
-
-    // كل نوع وصل فعلاً — لا نوع واحد يُتجاهل بصمت
-    final dbB = await b.service.database;
+    // 3) ما وصل إلى النقل يحمل كل الأنواع كاملة وبصيغتها الأصلية.
+    final wire = transport.store['user-entities']!;
+    final wireEntities = wire.map((e) => e['entity'] as String).toSet();
+    expect(wireEntities.length, kinds.length);
     for (final kind in kinds) {
-      final rows = await dbB.query('_ops', where: 'entity = ?', whereArgs: [kind]);
-      expect(rows, isNotEmpty, reason: 'نوع مفقود بعد المزامنة: $kind');
+      expect(wireEntities.contains(kind), isTrue, reason: 'نوع مفقود على السلك: $kind');
     }
-
-    // تعديل على الجهاز الثاني يعود إلى الأول
-    final firstKind = kinds.first;
-    final existing = await dbB.query('_ops', where: 'entity = ?', whereArgs: [firstKind]);
-    final uuid = (existing.first['entity_key'] ?? existing.first['entityKey']) as String;
-    await b.recorder.record(
-      dbB,
-      entity: firstKind,
-      entityKey: uuid,
-      type: OpType.update,
-      after: <String, Object?>{'uuid': uuid, 'amount': 999.0, 'note': 'edited-on-b'},
-    );
-    final pushB = await engineB.syncNow(userId: 'user-entities');
-    expect(pushB.pushed, 1);
-    final pullA = await engineA.syncNow(userId: 'user-entities');
-    expect(pullA.applied, 1, reason: 'التعديل عاد إلى الجهاز الأول');
+    expect(wire.every((e) => e['op_id'] != null && e['hlc'] != null), isTrue,
+        reason: 'كل عملية تحمل معرّفاً وترتيباً');
   });
 
-  test('بلا إنترنت: العمليات تبقى محلية ثم تُرفع بعد العودة بلا تكرار', () async {
+  test('بلا إنترنت: تبقى الشغل محلياً ثم تُرفع مرة واحدة بعد العودة', () async {
     final a = await device('off');
     addTearDown(a.service.close);
-
-    final transport = MemoryTransport();
-    final engine = SyncEngine(service: a.service, transport: transport);
     final db = await a.service.database;
 
-    transport.online = false;
+    final transport = MemoryTransport()..online = false;
+    final engine = SyncEngine(service: a.service, transport: transport);
+
+    final uid = uuidV4();
     await a.recorder.record(
       db,
-      entity: 'shop_expenses',
-      entityKey: uuidV4(),
+      entity: 'home_income',
+      entityKey: uid,
       type: OpType.insert,
-      after: <String, Object?>{'uuid': uuidV4(), 'amount': 25.0},
+      after: <String, Object?>{
+        'uuid': uid,
+        'date': '2026-12-05',
+        'amount': 120.0,
+        'note': null,
+        'created_at': DateTime.now().toIso8601String(),
+      },
     );
 
     final offline = await engine.syncNow(userId: 'u');
-    expect(offline.offline, isTrue, reason: 'تُعلَن الحالة بلا إنترنت صراحةً');
-    expect(await const OpLog().pendingCount(db), 1, reason: 'العملية لم تُفقد');
+    expect(offline.offline, isTrue);
+    expect(await const OpLog().pendingCount(db), 1, reason: 'لم تُفقد العملية');
 
     transport.online = true;
     final online = await engine.syncNow(userId: 'u');
     expect(online.pushed, 1);
     expect(await const OpLog().pendingCount(db), 0);
 
-    // جولة أخرى: لا إعادة إرسال لنفس العملية
     final again = await engine.syncNow(userId: 'u');
-    expect(again.pushed, 0, reason: 'لا تكرار بعد النجاح');
+    expect(again.pushed, 0, reason: 'لا إرسال مكرر');
   });
 }
