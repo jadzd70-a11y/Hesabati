@@ -35,7 +35,8 @@ class FakeStore {
 
 const fakeWasm = {
   async regStart() { return { ok: true, msg: [1, 2, 3] }; },
-  async regFinish() { return { ok: true }; },
+  // النواة تعيد السجل الخادمي — وهو المصدر الوحيد الموثوق.
+  async regFinish() { return { ok: true, record: [72, 83, 66] }; },
   async loginStartSeeded() { return { ok: true, msg: [9, 9, 9] }; },
   async loginFinishSeeded(_u: string, _k: number[], _s: number[], ke3: number[]) {
     return { ok: ke3.length === 2 };
@@ -74,6 +75,8 @@ Deno.test("registration stores a verifier and returns no keys", async () => {
   const h = createHandler(deps(store));
   await post(h, "/register/finish", { user: "a@x", upload: [1], record: "rec" });
   ok("verifier persisted", store.verifiers.has("a@x"));
+  ok("verifier carries the core record, not a client string",
+    store.verifiers.get("a@x")!.record === btoa("HSB"));
   const body = await (await post(h, "/register/start", { user: "a@x", ke1: [1] })).json();
   ok("register/start returns only a message", Object.keys(body).every((k) => k === "msg"));
 });
