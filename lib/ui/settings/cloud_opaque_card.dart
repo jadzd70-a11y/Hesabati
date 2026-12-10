@@ -163,13 +163,17 @@ class _CloudOpaqueCardState extends State<CloudOpaqueCard> {
                 style: const TextStyle(fontSize: 12.5),
               ),
               Text(
-                s.pendingOps == 0
-                    ? 'الحالة: متزامن'
-                    : 'الحالة: ${s.pendingOps} عملية بانتظار الإرسال',
+                widget.pendingOps == null
+                    ? 'الحالة: غير معروفة (لم تُقرأ قائمة الانتظار)'
+                    : (s.pendingOps == 0
+                        ? 'الحالة: متزامن'
+                        : 'الحالة: ${s.pendingOps} عملية بانتظار الإرسال'),
                 style: TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w600,
-                  color: s.pendingOps == 0 ? Colors.green : Colors.orange,
+                  color: widget.pendingOps == null
+                      ? Colors.grey
+                      : (s.pendingOps == 0 ? Colors.green : Colors.orange),
                 ),
               ),
             ] else if (s.state == CloudState.cloudSetupPending) ...[
