@@ -103,7 +103,7 @@ void main() {
     expect(server.ops.first['op_id'], isA<String>());
     expect(await const OpLog().pendingCount(db), 0);
     expect(cloud.status.value.phase, SyncPhase.done,
-        reason: 'الخدمة لم تُعلن نجاح المزامنة بعد الرفع');
+        reason: 'الحالة: ${cloud.status.value.phase} / ${cloud.status.value.message}');
   });
 
   test('بلا حساب سحابي: boot لا يرمي ولا يمسّ البيانات', () async {

@@ -110,18 +110,8 @@ class CloudSyncService {
       await boot();
       return;
     }
-    var result = await coordinator.syncNow();
-    // إن كانت هناك جولة جارية بالفعل، انتظر انتهاءها بدل إعلان حالة وسيطة.
-    final deadline = DateTime.now().add(const Duration(seconds: 10));
-    while (!_disposed &&
-        (result.phase == SyncPhase.syncing || result.pending > 0) &&
-        DateTime.now().isBefore(deadline)) {
-      await Future<void>.delayed(const Duration(milliseconds: 120));
-      if (coordinator.status.value.phase != SyncPhase.syncing) {
-        result = coordinator.status.value;
-        if (result.pending == 0) break;
-      }
-    }
+    // `syncNow` في المنسّق تُعيد الجولة الجارية نفسها، فانتظارها انتظار حقيقي.
+    final result = await coordinator.syncNow();
     if (!_disposed) status.value = result;
   }
 

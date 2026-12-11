@@ -73,6 +73,7 @@ class SyncCoordinator {
   Timer? _timer;
   bool _running = false;
   bool _disposed = false;
+  Future<SyncStatus>? _inflight;
 
   /// بعد الإغلاق لا يُكتب في الحالة المرصودة إطلاقاً (طلب متأخر كان يرمي).
   void _set(SyncStatus next) {
@@ -114,8 +115,22 @@ class SyncCoordinator {
   }
 
   /// جولة واحدة. لا ترمي أبداً: كل فشل يتحول إلى حالة معروضة.
-  Future<SyncStatus> syncNow() async {
-    if (_running || _disposed) return status.value;
+  ///
+  /// الطلبات المتزامنة تعيد **نفس** الجولة الجارية بدل إعلان حالة وسيطة؛
+  /// هذا ما كان يجعل «مزامنة الآن» تعود فوراً بينما الرفع لم ينتهِ بعد.
+  Future<SyncStatus> syncNow() {
+    final inFlight = _inflight;
+    if (inFlight != null) return inFlight;
+    if (_disposed) return Future<SyncStatus>.value(status.value);
+    late final Future<SyncStatus> run;
+    run = _runOnce().whenComplete(() {
+      if (identical(_inflight, run)) _inflight = null;
+    });
+    _inflight = run;
+    return run;
+  }
+
+  Future<SyncStatus> _runOnce() async {
     _running = true;
     final db = await service.database;
     final pendingBefore = await log.pendingCount(db);
