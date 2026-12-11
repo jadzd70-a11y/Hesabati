@@ -137,6 +137,10 @@ class AccountService {
     return '$pin|${base64Url.encode(pepper).replaceAll('=', '')}';
   }
 
+  /// هل انتهت صلاحية رمز الجلسة؟ (بلا تحقق توقيع — القرار النهائي للخادم)
+  static bool isSessionExpired(AccountSession session) =>
+      _isExpired(session.accessToken);
+
   /// تاريخ انتهاء توكن JWT (بلا تحقق توقيع — القرار للخادم).
   static bool _isExpired(String jwt, {Duration skew = const Duration(seconds: 60)}) {
     final parts = jwt.split('.');

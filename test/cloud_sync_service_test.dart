@@ -106,6 +106,28 @@ void main() {
         reason: 'الحالة: ${cloud.status.value.phase} / ${cloud.status.value.message}');
   });
 
+  test('الرمز المنتهي يُجدَّد قبل الجولة فتبقى المزامنة تعمل بعد ساعة', () async {
+    final account = AccountService(rest: rest(), db: device);
+    await account.register(
+      email: email,
+      password: password,
+      deviceName: 'هاتف',
+      iterations: 200,
+    );
+
+    final cloud = CloudSyncService.forTest(service: device, rest: rest());
+    addTearDown(cloud.dispose);
+    await cloud.boot();
+    expect(cloud.isLinked, isTrue);
+
+    // رمز الاختبار ليس JWT ⇒ يُعتبر منتهياً دائماً، فكل جولة تجدّده فعلياً.
+    expect(AccountService.isSessionExpired(cloud.session!), isTrue);
+    await cloud.syncNow();
+    expect(cloud.isLinked, isTrue, reason: 'فشل تجديد الجلسة قبل المزامنة');
+    expect(cloud.status.value.phase, isNot(SyncPhase.error),
+        reason: '${cloud.status.value.message}');
+  });
+
   test('بلا حساب سحابي: boot لا يرمي ولا يمسّ البيانات', () async {
     final db = await device.database;
     await db.insert('shop_days', <String, Object?>{

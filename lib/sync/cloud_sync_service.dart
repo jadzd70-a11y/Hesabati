@@ -105,6 +105,19 @@ class CloudSyncService {
   }
 
   Future<void> syncNow() async {
+    // رمز الوصول يعيش ساعة: نجدّده قبل الجولة بدل أن تفشل بـ401 بصمت.
+    final current = _session;
+    if (current != null && AccountService.isSessionExpired(current)) {
+      try {
+        final renewed = await account.resumeLocal();
+        if (renewed != null) {
+          _session = renewed;
+          _start(renewed);
+        }
+      } catch (_) {
+        // بلا شبكة: تبقى الجولة الحالية، ويُعاد المحاولة في الدورة التالية.
+      }
+    }
     final coordinator = _coordinator;
     if (coordinator == null) {
       await boot();
