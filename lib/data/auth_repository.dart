@@ -5,7 +5,9 @@ import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
+import 'package:sqflite_sqlcipher/sqflite.dart' as sqlcipher;
 
+import 'encrypted_open.dart';
 import 'ownership_proof.dart';
 import 'local_diagnostics.dart';
 import 'security_policy.dart';
@@ -74,8 +76,15 @@ class AuthRepository {
   /// قابل للتجاوز في الاختبارات فقط؛ التطبيق يستعمل المفتاح المضمَّن.
   final List<int> _claimPublicKey;
 
-  AuthRepository(this.dir, {DateTime Function()? clock, List<int>? claimPublicKey})
-      : _now = clock ?? DateTime.now,
+  /// مفتاح تشفير قواعد الجهاز (من Keystore). `null` ⇒ صريحة (اختبارات/سطح مكتب).
+  final String? dbPassword;
+
+  AuthRepository(
+    this.dir, {
+    DateTime Function()? clock,
+    List<int>? claimPublicKey,
+    this.dbPassword,
+  })  : _now = clock ?? DateTime.now,
         _claimPublicKey = claimPublicKey ?? OwnershipProof.defaultPublicKey();
 
   static const int _iterations = 100000;
@@ -94,14 +103,30 @@ class AuthRepository {
 
   Future<Database> _open() async {
     await Directory(dir).create(recursive: true);
-    final db = await openDatabase(
-      accountsPath,
-      version: 1,
-      onCreate: (db, version) => _ensureSchema(db),
-      onOpen: (db) => _ensureSchema(db),
+    // قاعدة الحسابات تحمل الاسم والهاتف وبصمة الـPIN وربط السحابة ⇒ تُشفَّر
+    // بنفس سياسة دفتر الحسابات، وبنسخة استرداد إن فشل الترحيل.
+    final outcome = await EncryptedOpen.open(
+      path: accountsPath,
+      password: dbPassword,
+      openPlainLive: () => openDatabase(
+        accountsPath,
+        version: 1,
+        onCreate: (db, version) => _ensureSchema(db),
+        onOpen: (db) => _ensureSchema(db),
+      ),
+      openCipherLive: (password) => sqlcipher.openDatabase(
+        accountsPath,
+        password: password,
+        version: 1,
+        onCreate: (db, version) => _ensureSchema(db),
+        onOpen: (db) => _ensureSchema(db),
+      ),
+      rawOpen: (path, password) => password == null
+          ? openDatabase(path)
+          : sqlcipher.openDatabase(path, password: password),
     );
-    _db = db;
-    return db;
+    _db = outcome.db;
+    return outcome.db;
   }
 
   Future<void> _ensureSchema(Database db) async {

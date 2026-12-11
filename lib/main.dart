@@ -23,7 +23,7 @@ Future<void> main() async {
   } catch (_) {
     DatabaseService.encryptionPassword = null;
   }
-  final auth = AuthRepository(dir);
+  final auth = AuthRepository(dir, dbPassword: DatabaseService.encryptionPassword);
   final savedLang = await auth.getLang();
   AppLanguage.instance.setLang(savedLang == 'fr' ? AppLang.fr : AppLang.ar);
   AppThemeMode.instance.setFromString(await auth.getThemeMode());

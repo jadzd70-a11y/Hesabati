@@ -6,6 +6,7 @@ import 'package:sqflite/sqflite.dart';
 import 'package:sqflite_sqlcipher/sqflite.dart' as sqlcipher;
 
 import 'db_migrator.dart';
+import 'encrypted_open.dart';
 import 'schema_v1.dart';
 import 'schema_v2.dart';
 
@@ -94,26 +95,6 @@ class DatabaseService {
     return sqlcipher.openDatabase(path, password: password);
   }
 
-  /// يتأكد أن الملف مشفّر: يرحّل الصريح مرة واحدة، ولا يعطّل التطبيق عند الفشل.
-  Future<String?> _ensureEncrypted(String key) async {
-    final file = File(dbPath);
-    if (!await file.exists() || await file.length() == 0) return key; // جديدة
-    if (!await isPlainSqliteFile(dbPath)) return key; // مشفّرة أصلاً
-    final result = await DbMigrator(open: _openRaw).encryptInPlace(
-      dbPath,
-      key: key,
-      keepRecoveryCopy: true,
-    );
-    if (result.migrated) {
-      encryptionDegradedReason = null;
-      return key;
-    }
-    // فشل الترحيل: الأصل سليم في مكانه، فنفتحه صريحاً بدل منع المستخدم من بياناته.
-    encryptionDegradedReason =
-        result.error ?? 'تعذّر تشفير القاعدة — استمر العمل على النسخة الأصلية';
-    return null;
-  }
-
   /// تنفيذ متسلسل يمنع تداخل فتح القاعدة مع الإغلاق أو الاستبدال أو التصدير
   Future<T> _synchronized<T>(Future<T> Function() action) {
     final prev = _serial;
@@ -158,11 +139,6 @@ class DatabaseService {
     final dir = Directory(p.dirname(dbPath));
     await dir.create(recursive: true);
 
-    var key = encryptionPassword;
-    if (key != null) {
-      key = await _ensureEncrypted(key);
-    }
-
     final onConfigure = (Database db) async {
       await db.rawQuery('PRAGMA foreign_keys = ON');
     };
@@ -194,65 +170,16 @@ class DatabaseService {
           onOpen: onOpen,
         );
 
-    Database db;
-    if (key == null) {
-      db = await openPlain();
-    } else {
-      try {
-        db = await openCipher(key);
-      } catch (e) {
-        // لا نترك التطبيق بلا بيانات أبداً: نبحث عن مخرج آمن بالترتيب التالي.
-        final fallback = await _openAfterEncryptionFailure(e: e, openPlain: openPlain);
-        if (fallback == null) rethrow;
-        db = fallback;
-      }
-    }
-    _db = db;
-    return db;
-  }
-
-  /// مخرج طوارئ عند فشل فتح القاعدة المشفّرة:
-  ///  1) الملف صريح فعلاً ⇒ نفتحه صريحاً (بيانات المستخدم أولاً).
-  ///  2) يوجد أصل صريح محفوظ للاسترداد (`*.plain.bak.*`) ⇒ نعيده ونفتحه.
-  ///  3) وإلا ⇒ نرمي الخطأ كما هو (لا نخمّن ولا نحذف).
-  Future<Database?> _openAfterEncryptionFailure({
-    required Object e,
-    required Future<Database> Function() openPlain,
-  }) async {
-    if (await isPlainSqliteFile(dbPath)) {
-      encryptionDegradedReason = 'تعذّر فتح القاعدة المشفّرة ($e) — فُتحت النسخة الأصلية';
-      return openPlain();
-    }
-
-    final dir = Directory(p.dirname(dbPath));
-    final backups = <File>[];
-    if (await dir.exists()) {
-      await for (final entity in dir.list()) {
-        if (entity is File && entity.path.startsWith('$dbPath.plain.bak.')) {
-          backups.add(entity);
-        }
-      }
-    }
-    backups.sort((a, b) => b.path.compareTo(a.path));
-    for (final backup in backups) {
-      try {
-        final stamp = DateTime.now().microsecondsSinceEpoch;
-        await _closeUnlocked();
-        await _deleteSidecars(dbPath);
-        final broken = File('$dbPath.unopenable.$stamp');
-        final live = File(dbPath);
-        if (await live.exists()) await live.rename(broken.path);
-        await backup.rename(dbPath);
-        final db = await openPlain();
-        encryptionDegradedReason =
-            'تعذّر فتح القاعدة المشفّرة ($e) — استُعيدت النسخة الأصلية المحفوظة '
-            '(${p.basename(backup.path)})، والنسخة غير القابلة للفتح محفوظة بجوارها.';
-        return db;
-      } catch (_) {
-        // نجرّب النسخة التالية إن وُجدت.
-      }
-    }
-    return null;
+    final outcome = await EncryptedOpen.open(
+      path: dbPath,
+      password: encryptionPassword,
+      openPlainLive: openPlain,
+      openCipherLive: openCipher,
+      rawOpen: _openRaw,
+    );
+    encryptionDegradedReason = outcome.degradedReason;
+    _db = outcome.db;
+    return outcome.db;
   }
 
   Future<void> _closeUnlocked() async {

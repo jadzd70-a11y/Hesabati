@@ -109,10 +109,39 @@ class LocalDiagnostics {
     return b.toString();
   }
 
+  /// هل الملف قاعدة SQLite صريحة؟ (المشفّرة لا تحمل الترويسة)
+  static Future<bool> _isPlainSqlite(String path) async {
+    try {
+      final f = File(path);
+      if (!await f.exists() || await f.length() < 16) return false;
+      final handle = await f.open();
+      try {
+        final head = await handle.read(16);
+        const magic = <int>[
+          0x53, 0x51, 0x4C, 0x69, 0x74, 0x65, 0x20, 0x66, 0x6F, 0x72, 0x6D, 0x61, 0x74, 0x20, 0x33, 0x00,
+        ];
+        if (head.length < magic.length) return false;
+        for (var i = 0; i < magic.length; i++) {
+          if (head[i] != magic[i]) return false;
+        }
+        return true;
+      } finally {
+        await handle.close();
+      }
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// يعدّ الجداول والسجلات داخل ملف قاعدة، بلا أي قيمة مالية.
   static Future<String> _describeDb(String path) async {
     Database? db;
     try {
+      // قاعدة مشفّرة (SQLCipher) لا تُفتح هنا إطلاقاً: التشخيص لا يملك المفتاح،
+      // ومحاولة الفتح الصريح كانت ستعطي خطأ مضلّلاً.
+      if (!await _isPlainSqlite(path)) {
+        return '$path\n   قاعدة مشفّرة (SQLCipher) — لا تُقرأ في التشخيص بلا مفتاح.';
+      }
       db = await openDatabase(path, readOnly: true, singleInstance: false);
       final tables = await db.rawQuery(
         "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",
