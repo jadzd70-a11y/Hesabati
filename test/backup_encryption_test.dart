@@ -39,7 +39,7 @@ void main() {
     );
 
     expect(BackupCrypto.looksEncrypted(blob), isTrue);
-    expect(utf8.decode(blob).contains('hesabati'), isFalse,
+    expect(utf8.decode(blob, allowMalformed: true).contains('hesabati'), isFalse,
         reason: 'النص الأصلي يجب ألا يظهر في الملف');
 
     final opened = BackupCrypto.open(blob: blob, password: 'correct horse battery');
