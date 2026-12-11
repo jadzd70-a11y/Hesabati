@@ -36,6 +36,7 @@ dependencies:
   # Use with the CupertinoIcons class for iOS style icons.
   cupertino_icons: ^1.0.8
   sqflite: ^2.4.6
+  sqflite_sqlcipher: ^3.0.0
   crypto: ^3.0.6
   google_sign_in: ^6.2.1
   path: ^1.9.1
