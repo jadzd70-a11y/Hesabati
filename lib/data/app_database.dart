@@ -70,6 +70,24 @@ class DatabaseService {
   /// هل تعذّر التشفير رغم توفّر المفتاح؟ (يُعرض للمستخدم، ويُفتح الأصل بدل التعطيل)
   static String? encryptionDegradedReason;
 
+  /// وصف مقروء لحالة التشفير على هذا الجهاز (للإعدادات).
+  Future<String> encryptionStatusLabel() async {
+    final reason = encryptionDegradedReason;
+    if (reason != null) return 'تعذّر التشفير — $reason';
+    if (encryptionPassword == null) {
+      return 'قاعدة البيانات غير مشفّرة على هذا الجهاز '
+          '(لا Keystore متاحاً، أو لم يُفعّل التشفير)';
+    }
+    final file = File(dbPath);
+    if (!await file.exists() || await file.length() == 0) {
+      return 'قاعدة جديدة — ستُنشأ مشفّرة (SQLCipher) عند أول استخدام';
+    }
+    final plain = await isPlainSqliteFile(dbPath);
+    return plain
+        ? 'تحذير: الملف ما زال صريحاً على القرص'
+        : 'قاعدة البيانات مشفّرة (SQLCipher) والمفتاح محفوظ في Keystore';
+  }
+
   /// فتح خام بلا مخطط — يستخدمه المُهاجِر فقط (مصدر صريح / هدف مشفّر).
   static Future<Database> _openRaw(String path, String? password) {
     if (password == null) return openDatabase(path);
@@ -155,31 +173,86 @@ class DatabaseService {
     // أو استرجاع)، فنتأكد من اكتمال المخطط عند كل فتح. كل خطوة عديمة الأثر إن وُجدت.
     final onOpen = (Database db) => _ensureAll(db, backfillUuids: false);
 
-    final Database db;
+    Future<Database> openPlain() => openDatabase(
+          dbPath,
+          version: schemaVersion,
+          onConfigure: onConfigure,
+          onCreate: onCreate,
+          onUpgrade: onUpgrade,
+          onDowngrade: onDowngrade,
+          onOpen: onOpen,
+        );
+
+    Future<Database> openCipher(String password) => sqlcipher.openDatabase(
+          dbPath,
+          password: password,
+          version: schemaVersion,
+          onConfigure: onConfigure,
+          onCreate: onCreate,
+          onUpgrade: onUpgrade,
+          onDowngrade: onDowngrade,
+          onOpen: onOpen,
+        );
+
+    Database db;
     if (key == null) {
-      db = await openDatabase(
-        dbPath,
-        version: schemaVersion,
-        onConfigure: onConfigure,
-        onCreate: onCreate,
-        onUpgrade: onUpgrade,
-        onDowngrade: onDowngrade,
-        onOpen: onOpen,
-      );
+      db = await openPlain();
     } else {
-      db = await sqlcipher.openDatabase(
-        dbPath,
-        password: key,
-        version: schemaVersion,
-        onConfigure: onConfigure,
-        onCreate: onCreate,
-        onUpgrade: onUpgrade,
-        onDowngrade: onDowngrade,
-        onOpen: onOpen,
-      );
+      try {
+        db = await openCipher(key);
+      } catch (e) {
+        // لا نترك التطبيق بلا بيانات أبداً: نبحث عن مخرج آمن بالترتيب التالي.
+        final fallback = await _openAfterEncryptionFailure(e: e, openPlain: openPlain);
+        if (fallback == null) rethrow;
+        db = fallback;
+      }
     }
     _db = db;
     return db;
+  }
+
+  /// مخرج طوارئ عند فشل فتح القاعدة المشفّرة:
+  ///  1) الملف صريح فعلاً ⇒ نفتحه صريحاً (بيانات المستخدم أولاً).
+  ///  2) يوجد أصل صريح محفوظ للاسترداد (`*.plain.bak.*`) ⇒ نعيده ونفتحه.
+  ///  3) وإلا ⇒ نرمي الخطأ كما هو (لا نخمّن ولا نحذف).
+  Future<Database?> _openAfterEncryptionFailure({
+    required Object e,
+    required Future<Database> Function() openPlain,
+  }) async {
+    if (await isPlainSqliteFile(dbPath)) {
+      encryptionDegradedReason = 'تعذّر فتح القاعدة المشفّرة ($e) — فُتحت النسخة الأصلية';
+      return openPlain();
+    }
+
+    final dir = Directory(p.dirname(dbPath));
+    final backups = <File>[];
+    if (await dir.exists()) {
+      await for (final entity in dir.list()) {
+        if (entity is File && entity.path.startsWith('$dbPath.plain.bak.')) {
+          backups.add(entity);
+        }
+      }
+    }
+    backups.sort((a, b) => b.path.compareTo(a.path));
+    for (final backup in backups) {
+      try {
+        final stamp = DateTime.now().microsecondsSinceEpoch;
+        await _closeUnlocked();
+        await _deleteSidecars(dbPath);
+        final broken = File('$dbPath.unopenable.$stamp');
+        final live = File(dbPath);
+        if (await live.exists()) await live.rename(broken.path);
+        await backup.rename(dbPath);
+        final db = await openPlain();
+        encryptionDegradedReason =
+            'تعذّر فتح القاعدة المشفّرة ($e) — استُعيدت النسخة الأصلية المحفوظة '
+            '(${p.basename(backup.path)})، والنسخة غير القابلة للفتح محفوظة بجوارها.';
+        return db;
+      } catch (_) {
+        // نجرّب النسخة التالية إن وُجدت.
+      }
+    }
+    return null;
   }
 
   Future<void> _closeUnlocked() async {

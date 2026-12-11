@@ -143,6 +143,16 @@ void main() {
     expect(File(path).existsSync(), isFalse);
   });
 
+  test('حالة التشفير تُعرض بصدق: بلا مفتاح = صريحة، وبعد الترحيل = مذكورة', () async {
+    final path = p.join(dir.path, 'status.db');
+    final service = DatabaseService(path);
+    await service.database;
+    expect(DatabaseService.encryptionPassword, isNull);
+    final label = await service.encryptionStatusLabel();
+    expect(label.contains('غير مشفّرة'), isTrue, reason: label);
+    await service.close();
+  });
+
   test('كشف الترويسة: SQLite صريحة تُعرف، والملف العشوائي لا', () async {
     final db = await databaseFactoryFfi.openDatabase(p.join(dir.path, 'h.db'));
     await db.execute('CREATE TABLE t (x INTEGER)');

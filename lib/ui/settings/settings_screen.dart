@@ -716,6 +716,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       const Divider(height: 1, indent: 16, endIndent: 16),
                       _settingsMenuTile(
                         context,
+                        icon: Icons.enhanced_encryption_rounded,
+                        title: 'حالة تشفير قاعدة البيانات',
+                        onTap: () async {
+                          final label = await widget.service.encryptionStatusLabel();
+                          if (!context.mounted) return;
+                          await showDialog<void>(
+                            context: context,
+                            builder: (ctx) => AlertDialog(
+                              title: const Text('تشفير قاعدة البيانات'),
+                              content: Text(label, style: const TextStyle(height: 1.5)),
+                              actions: <Widget>[
+                                TextButton(
+                                  onPressed: () => Navigator.of(ctx).pop(),
+                                  child: Text(S.close),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                      const Divider(height: 1, indent: 16, endIndent: 16),
+                      _settingsMenuTile(
+                        context,
                         icon: Icons.history_rounded,
                         title: 'سجل التعديلات والتعارضات',
                         onTap: () => Navigator.of(context).push<void>(
