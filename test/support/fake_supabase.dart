@@ -114,6 +114,26 @@ class FakeSupabase {
 
     if (path == '/auth/v1/token') {
       final data = body.isEmpty ? <String, Object?>{} : jsonDecode(body) as Map;
+
+      // تجديد الرمز: لا بريد في الطلب — نُعيد آخر جلسة معروفة (مثل GoTrue).
+      if (data['refresh_token'] != null) {
+        final owner = lastSessionEmail ?? usersByEmail.keys.firstOrNull;
+        if (owner == null) {
+          await _json(request, <String, Object?>{'error': 'invalid_grant'}, status: 400);
+          return;
+        }
+        lastSessionEmail = owner;
+        await _json(request, <String, Object?>{
+          'access_token': 'token-abc',
+          'refresh_token': 'refresh-abc',
+          'user': <String, Object?>{
+            'id': usersByEmail[owner] ?? userId,
+            'email': owner,
+          },
+        });
+        return;
+      }
+
       final email = ((data['email'] as String?) ?? 'user@example.com').toLowerCase();
       final known = usersByEmail[email];
       final stored = passwordsByEmail[email];
