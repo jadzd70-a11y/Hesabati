@@ -6,7 +6,6 @@ import 'package:hesabati/crypto/keyring.dart';
 import 'package:hesabati/data/app_database.dart';
 import 'package:hesabati/sync/account_service.dart';
 import 'package:hesabati/sync/http_transport.dart';
-import 'package:hesabati/sync/op_log.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -133,7 +132,7 @@ void main() {
 
   test('قطع الاتصال يمسح الجلسة فقط ويُبقي البيانات والعمليات المعلّقة', () async {
     final account = service();
-    final registered = await account.register(
+    await account.register(
       email: email,
       password: oldPassword,
       deviceName: 'هاتف',

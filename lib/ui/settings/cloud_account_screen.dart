@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -307,8 +308,11 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
         if (shared != null) {
           await shared.detach();
         } else {
-          await _coordinator?.stop();
-          _coordinator?.dispose();
+          final own = _coordinator;
+          if (own != null) {
+            own.stop();
+            own.dispose();
+          }
           _coordinator = null;
           await _account!.signOut();
         }

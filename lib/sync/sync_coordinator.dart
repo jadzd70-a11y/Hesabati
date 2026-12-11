@@ -71,7 +71,6 @@ class SyncCoordinator {
       ValueNotifier<SyncStatus>(const SyncStatus.initial());
 
   Timer? _timer;
-  bool _running = false;
   bool _disposed = false;
   Future<SyncStatus>? _inflight;
 
@@ -131,7 +130,6 @@ class SyncCoordinator {
   }
 
   Future<SyncStatus> _runOnce() async {
-    _running = true;
     final db = await service.database;
     final pendingBefore = await log.pendingCount(db);
 
@@ -181,8 +179,6 @@ class SyncCoordinator {
         message: e.toString(),
       ));
       return status.value;
-    } finally {
-      _running = false;
     }
   }
 }
