@@ -117,7 +117,8 @@ class FakeSupabase {
 
       // تجديد الرمز: لا بريد في الطلب — نُعيد آخر جلسة معروفة (مثل GoTrue).
       if (data['refresh_token'] != null) {
-        final owner = lastSessionEmail ?? usersByEmail.keys.firstOrNull;
+        final owner = lastSessionEmail ??
+            (usersByEmail.isEmpty ? null : usersByEmail.keys.first);
         if (owner == null) {
           await _json(request, <String, Object?>{'error': 'invalid_grant'}, status: 400);
           return;
