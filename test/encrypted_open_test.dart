@@ -141,14 +141,15 @@ void main() {
 
   test('فشل فتح المشفّرة مع وجود نسخة استرداد: رجوع آمن بلا فقدان', () async {
     await seed(live, amount: 15.0);
-    // ترحيل أول (ينشئ نسخة استرداد)، ثم فتح يفشل intentionally.
-    await EncryptedOpen.open(
+    // ترحيل أول (ينشئ نسخة استرداد)، ثم فتح يفشل عمداً.
+    final first = await EncryptedOpen.open(
       path: live,
       password: 'device-key',
       openPlainLive: () => databaseFactoryFfi.openDatabase(live),
       openCipherLive: (_) => databaseFactoryFfi.openDatabase(live),
       rawOpen: raw(),
     );
+    await first.db.close();
     // نكسّر «القاعدة المشفّرة» كأن المفتاح تغيّر.
     await File(live).writeAsBytes(List<int>.generate(512, (i) => (i * 7) % 253));
 
