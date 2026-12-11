@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hesabati/data/app_database.dart';
 import 'package:hesabati/sync/account_service.dart';
 import 'package:hesabati/sync/http_transport.dart';
+import 'package:hesabati/sync/op_log.dart';
 import 'package:hesabati/sync/op_recorder.dart';
 import 'package:hesabati/sync/sync_coordinator.dart';
 import 'package:path/path.dart' as p;
