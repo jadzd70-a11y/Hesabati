@@ -248,24 +248,47 @@ class SyncEngine {
         }
         final data = Map<String, Object?>.from(payload)..remove('id');
         data[keyColumn] = op.entityKey;
-        if (existing.isEmpty) {
-          await txn.insert(op.entity, data, conflictAlgorithm: ConflictAlgorithm.replace);
-        } else {
-          await txn.update(
-            op.entity,
-            data,
-            where: '$keyColumn = ?',
-            whereArgs: <Object?>[op.entityKey],
+        // صف واحد لا يطابق المخطط (مثلاً عمود إلزامي غائب في حمولة قديمة)
+        // يجب ألا يُسقط الجولة كلها: يُركن للمراجعة وتبقى بقية العمليات.
+        try {
+          if (existing.isEmpty) {
+            await txn.insert(op.entity, data,
+                conflictAlgorithm: ConflictAlgorithm.replace);
+          } else {
+            await txn.update(
+              op.entity,
+              data,
+              where: '$keyColumn = ?',
+              whereArgs: <Object?>[op.entityKey],
+            );
+          }
+        } catch (e) {
+          await _parkConflict(
+            txn,
+            op,
+            reason: 'تعذّر تطبيق التغيير الوارد: $e',
           );
+          conflicts++;
+          continue;
         }
       }
 
       if (op.type == OpType.delete) {
-        await txn.delete(
-          op.entity,
-          where: '$keyColumn = ?',
-          whereArgs: <Object?>[op.entityKey],
-        );
+        try {
+          await txn.delete(
+            op.entity,
+            where: '$keyColumn = ?',
+            whereArgs: <Object?>[op.entityKey],
+          );
+        } catch (e) {
+          await _parkConflict(
+            txn,
+            op,
+            reason: 'تعذّر تطبيق الحذف الوارد: $e',
+          );
+          conflicts++;
+          continue;
+        }
       }
 
       await log.markReceived(txn, op);
@@ -299,12 +322,16 @@ class SyncEngine {
     return false;
   }
 
-  Future<void> _parkConflict(DatabaseExecutor txn, OpRecord op) async {
+  Future<void> _parkConflict(
+    DatabaseExecutor txn,
+    OpRecord op, {
+    String reason = 'تغيير محلي أحدث على نفس الصف — يحتاج مراجعة',
+  }) async {
     await txn.insert(
       '_ops',
       <String, Object?>{
         ...op.toRow(state: OpState.conflict),
-        'last_error': 'تغيير محلي أحدث على نفس الصف — يحتاج مراجعة',
+        'last_error': reason,
       },
       conflictAlgorithm: ConflictAlgorithm.ignore,
     );
