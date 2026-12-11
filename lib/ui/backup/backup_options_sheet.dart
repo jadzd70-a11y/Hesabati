@@ -19,6 +19,7 @@ Future<BackupExportOutcome?> showBackupOptionsSheet(
   BuildContext context, {
   required DatabaseService databaseService,
   BackupExportService? exportService,
+  String? encryptionPassword,
 }) async {
   final night = nightOf(context);
   final selected = await showModalBottomSheet<_SelectedBackupAction>(
@@ -190,16 +191,16 @@ Future<BackupExportOutcome?> showBackupOptionsSheet(
     final BackupExportOutcome outcome;
     switch (selected) {
       case _SelectedBackupAction.saveDb:
-        outcome = await svc.saveBackupToPhone(BackupFileFormat.sqlite);
+        outcome = await svc.saveBackupToPhone(BackupFileFormat.sqlite, encryptionPassword: encryptionPassword);
         break;
       case _SelectedBackupAction.shareDb:
-        outcome = await svc.shareBackup(BackupFileFormat.sqlite);
+        outcome = await svc.shareBackup(BackupFileFormat.sqlite, encryptionPassword: encryptionPassword);
         break;
       case _SelectedBackupAction.saveJson:
-        outcome = await svc.saveBackupToPhone(BackupFileFormat.json);
+        outcome = await svc.saveBackupToPhone(BackupFileFormat.json, encryptionPassword: encryptionPassword);
         break;
       case _SelectedBackupAction.shareJson:
-        outcome = await svc.shareBackup(BackupFileFormat.json);
+        outcome = await svc.shareBackup(BackupFileFormat.json, encryptionPassword: encryptionPassword);
         break;
     }
 

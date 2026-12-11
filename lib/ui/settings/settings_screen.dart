@@ -9,6 +9,7 @@ import '../../core/i18n.dart';
 import '../../core/theme.dart';
 import '../../data/app_database.dart';
 import '../../data/auth_repository.dart';
+import '../../data/backup_crypto.dart';
 import '../../data/backup_repository.dart';
 import '../../services/app_update_service.dart';
 import '../../sync/cloud_sync_service.dart';
@@ -66,10 +67,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (_busy) return;
     setState(() => _busy = true);
     try {
+      final password = await _askBackupPassword();
+      if (password == null) return; // ألغى المستخدم
+      if (!mounted) return;
       await showBackupOptionsSheet(
         context,
         databaseService: widget.service,
         exportService: widget.backupExportService,
+        encryptionPassword: password.isEmpty ? null : password,
       );
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -140,14 +145,99 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  /// كلمة مرور اختيارية للنسخة الاحتياطية: فارغة = نسخة عادية كما اليوم.
+  Future<String?> _askBackupPassword() async {
+    final controller = TextEditingController();
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('تشفير النسخة الاحتياطية'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            const Text(
+              'اتركه فارغاً لنسخة عادية. أو أدخل كلمة مرور لتشفير الملف '
+              '(ChaCha20-Poly1305): لن يُقرأ إلا بها، وبفقدانها لا يمكن فكّه.',
+              style: TextStyle(fontSize: 13),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: controller,
+              obscureText: true,
+              decoration: const InputDecoration(
+                labelText: 'كلمة مرور النسخة (اختياري)',
+              ),
+            ),
+          ],
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(null),
+            child: Text(S.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(controller.text),
+            child: Text(S.confirm),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    return result;
+  }
+
+  /// يطلب كلمة مرور ملف مشفّر قبل الاسترجاع.
+  Future<String?> _askDecryptPassword() async {
+    final controller = TextEditingController();
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('نسخة مشفّرة'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            const Text('أدخل كلمة المرور التي شفّرت بها هذه النسخة.'),
+            const SizedBox(height: 12),
+            TextField(
+              controller: controller,
+              obscureText: true,
+              autofocus: true,
+              decoration: const InputDecoration(labelText: 'كلمة المرور'),
+            ),
+          ],
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(null),
+            child: Text(S.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(controller.text),
+            child: Text(S.confirm),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    return result;
+  }
+
   Future<void> _restoreFromPickedFile() async {
     try {
       final files = await FilePicker.pickFiles(type: FileType.any);
       if (files.isEmpty) return;
       final pickedPath = files.first.path;
       if (pickedPath == null) return;
+      String? password;
+      if (await BackupCrypto.isEncryptedFile(pickedPath)) {
+        if (!mounted) return;
+        password = await _askDecryptPassword();
+        if (password == null || password.isEmpty) return;
+      }
       setState(() => _busy = true);
-      await _backup.restoreFromFile(pickedPath);
+      await _backup.restoreFromFile(pickedPath, password: password);
       widget.onDataChanged?.call();
       if (mounted) {
         await showHesabatiSuccessDialog(context, subtitle: S.restoreDone);
