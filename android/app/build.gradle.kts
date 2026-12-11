@@ -37,6 +37,14 @@ android {
         targetSdk = 36
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        // نسخة المعاينة تُبنى 64-بت فقط (arm64-v8a): نقصّ المكتبات الأصلية
+        // التي تجلبها الملحقات لكل المعماريات (مثل libsqlcipher) كي يبقى
+        // اسم الحزمة صادقاً وحجمها أصغر. البناء الرسمي لا يُمسّ.
+        if (isIsolatedPreviewBuild) {
+            ndk {
+                abiFilters += listOf("arm64-v8a")
+            }
+        }
         manifestPlaceholders["appLabel"] =
             if (isIsolatedPreviewBuild) "حساباتي (معاينة)" else "حساباتي — Hesabati"
     }
