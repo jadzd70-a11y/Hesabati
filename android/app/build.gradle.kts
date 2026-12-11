@@ -24,6 +24,19 @@ android {
     namespace = "ma.hesabati.hesabati"
     compileSdk = 36
 
+    // نسخة المعاينة 64-بت فقط. `ndk.abiFilters` لا يكفي مع المكتبات الأصلية
+    // المجهّزة مسبقاً التي تجلبها الملحقات (libsqlcipher لكل معمارية)، فنستثنيها
+    // عند التغليف كي يبقى اسم الحزمة (arm64) صادقاً وحجمها أصغر.
+    packaging {
+        if (isIsolatedPreviewBuild) {
+            jniLibs.excludes += setOf(
+                "lib/armeabi-v7a/**",
+                "lib/x86/**",
+                "lib/x86_64/**",
+            )
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
