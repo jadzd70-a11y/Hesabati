@@ -365,26 +365,6 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
         });
       });
 
-  Future<void> _rotate() => _guard('تدوير المفاتيح', () async {
-        final issued = _freshRecoveryKey ?? '';
-        if (issued.isEmpty) {
-          setState(() => _error =
-              'التدوير يحتاج مفتاح استرجاع صادراً في هذه الجلسة (${RecoveryPath.disabledReason})');
-          return;
-        }
-        final session = await _account!.rotateKeys(
-          session: _session!,
-          password: _password.text,
-          recoveryKeyText: issued,
-          deviceName: _deviceName,
-        );
-        setState(() {
-          _session = session;
-          _info = 'تم التدوير إلى الإصدار ${session.keyVersion}. البيانات القديمة ما زالت مقروءة.';
-        });
-        _startSync(session);
-      });
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
