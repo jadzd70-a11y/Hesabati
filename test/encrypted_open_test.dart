@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hesabati/data/app_database.dart';
 import 'package:hesabati/data/db_migrator.dart';
 import 'package:hesabati/data/encrypted_open.dart';
 import 'package:path/path.dart' as p;
