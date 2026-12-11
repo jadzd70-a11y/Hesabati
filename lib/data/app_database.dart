@@ -3,7 +3,9 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
+import 'package:sqflite_sqlcipher/sqflite.dart' as sqlcipher;
 
+import 'db_migrator.dart';
 import 'schema_v1.dart';
 import 'schema_v2.dart';
 
@@ -61,6 +63,39 @@ class DatabaseService {
 
   DatabaseService(this.dbPath);
 
+  /// مفتاح تشفير القاعدة على هذا الجهاز (يُضبط مرة عند بدء التطبيق من Keystore).
+  /// `null` ⇒ قاعدة عادية (اختبارات/سطح مكتب/جهاز بلا Keystore).
+  static String? encryptionPassword;
+
+  /// هل تعذّر التشفير رغم توفّر المفتاح؟ (يُعرض للمستخدم، ويُفتح الأصل بدل التعطيل)
+  static String? encryptionDegradedReason;
+
+  /// فتح خام بلا مخطط — يستخدمه المُهاجِر فقط (مصدر صريح / هدف مشفّر).
+  static Future<Database> _openRaw(String path, String? password) {
+    if (password == null) return openDatabase(path);
+    return sqlcipher.openDatabase(path, password: password);
+  }
+
+  /// يتأكد أن الملف مشفّر: يرحّل الصريح مرة واحدة، ولا يعطّل التطبيق عند الفشل.
+  Future<String?> _ensureEncrypted(String key) async {
+    final file = File(dbPath);
+    if (!await file.exists() || await file.length() == 0) return key; // جديدة
+    if (!await isPlainSqliteFile(dbPath)) return key; // مشفّرة أصلاً
+    final result = await DbMigrator(open: _openRaw).encryptInPlace(
+      dbPath,
+      key: key,
+      keepRecoveryCopy: true,
+    );
+    if (result.migrated) {
+      encryptionDegradedReason = null;
+      return key;
+    }
+    // فشل الترحيل: الأصل سليم في مكانه، فنفتحه صريحاً بدل منع المستخدم من بياناته.
+    encryptionDegradedReason =
+        result.error ?? 'تعذّر تشفير القاعدة — استمر العمل على النسخة الأصلية';
+    return null;
+  }
+
   /// تنفيذ متسلسل يمنع تداخل فتح القاعدة مع الإغلاق أو الاستبدال أو التصدير
   Future<T> _synchronized<T>(Future<T> Function() action) {
     final prev = _serial;
@@ -104,19 +139,45 @@ class DatabaseService {
     }
     final dir = Directory(p.dirname(dbPath));
     await dir.create(recursive: true);
-    final db = await openDatabase(
-      dbPath,
-      version: schemaVersion,
-      onConfigure: (db) async {
-        await db.rawQuery('PRAGMA foreign_keys = ON');
-      },
-      onCreate: (db, version) => _ensureAll(db),
-      onUpgrade: (db, oldVersion, newVersion) => _ensureAll(db),
-      onDowngrade: (db, oldVersion, newVersion) => _ensureSchema(db),
-      // onOpen أيضاً: ملف مستورد قد يحمل user_version=2 بلا جداول v2 (نسخة قديمة
-      // أو استرجاع)، فنتأكد من اكتمال المخطط عند كل فتح. كل خطوة عديمة الأثر إن وُجدت.
-      onOpen: (db) => _ensureAll(db, backfillUuids: false),
-    );
+
+    var key = encryptionPassword;
+    if (key != null) {
+      key = await _ensureEncrypted(key);
+    }
+
+    final onConfigure = (Database db) async {
+      await db.rawQuery('PRAGMA foreign_keys = ON');
+    };
+    final onCreate = (Database db, int version) => _ensureAll(db);
+    final onUpgrade = (Database db, int oldVersion, int newVersion) => _ensureAll(db);
+    final onDowngrade = (Database db, int oldVersion, int newVersion) => _ensureSchema(db);
+    // onOpen أيضاً: ملف مستورد قد يحمل user_version=2 بلا جداول v2 (نسخة قديمة
+    // أو استرجاع)، فنتأكد من اكتمال المخطط عند كل فتح. كل خطوة عديمة الأثر إن وُجدت.
+    final onOpen = (Database db) => _ensureAll(db, backfillUuids: false);
+
+    final Database db;
+    if (key == null) {
+      db = await openDatabase(
+        dbPath,
+        version: schemaVersion,
+        onConfigure: onConfigure,
+        onCreate: onCreate,
+        onUpgrade: onUpgrade,
+        onDowngrade: onDowngrade,
+        onOpen: onOpen,
+      );
+    } else {
+      db = await sqlcipher.openDatabase(
+        dbPath,
+        password: key,
+        version: schemaVersion,
+        onConfigure: onConfigure,
+        onCreate: onCreate,
+        onUpgrade: onUpgrade,
+        onDowngrade: onDowngrade,
+        onOpen: onOpen,
+      );
+    }
     _db = db;
     return db;
   }
@@ -360,6 +421,23 @@ class DatabaseService {
 
           await _deleteSidecars(dbPath);
           await _moveReplace(incomingTmp, dbPath);
+
+          // 2.5) القاعدة المستوردة صريحة دائماً (نسخ المستخدم)؛ إن كان التشفير
+          // مفعّلاً نشرّفها الآن قبل الفتح، ونحذف الأصل الصريح (توجد نسخة أمان
+          // أُخذت قبل الاسترجاع، فلا حاجة لنسخة صريحة إضافية).
+          final key = encryptionPassword;
+          if (key != null) {
+            final enc = await DbMigrator(open: _openRaw).encryptInPlace(
+              dbPath,
+              key: key,
+              keepRecoveryCopy: false,
+            );
+            if (!enc.migrated) {
+              throw HesabatiException(
+                'تعذّر تشفير النسخة المسترجعة: ${enc.error ?? 'سبب غير معروف'}',
+              );
+            }
+          }
 
           // 3) فتح القاعدة المستبدلة لتطبيق أي جداول إضافية ناقصة (مثل home_goods للنسخ القديمة) والتأكد من سلامتها
           try {

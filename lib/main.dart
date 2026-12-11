@@ -5,6 +5,7 @@ import 'core/formatters.dart';
 import 'core/i18n.dart';
 import 'core/theme.dart';
 import 'data/app_database.dart';
+import 'data/db_key_store.dart';
 import 'data/auth_repository.dart';
 import 'sync/cloud_sync_service.dart';
 import 'ui/auth/login_screen.dart';
@@ -14,6 +15,14 @@ import 'ui/widgets.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final dir = await DatabaseService.appDatabasesDirectory();
+  // تشفير القاعدة على الجهاز: المفتاح مغلّف بـKeystore، ولا يُخزَّن صريحاً.
+  // أي فشل هنا لا يمنع التشغيل: يعمل التطبيق بقاعدة عادية ويُسجَّل السبب.
+  try {
+    DatabaseService.encryptionPassword =
+        await DbKeyStore(directory: dir).obtain();
+  } catch (_) {
+    DatabaseService.encryptionPassword = null;
+  }
   final auth = AuthRepository(dir);
   final savedLang = await auth.getLang();
   AppLanguage.instance.setLang(savedLang == 'fr' ? AppLang.fr : AppLang.ar);
