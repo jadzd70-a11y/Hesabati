@@ -38,6 +38,7 @@ class CloudSyncService {
   AccountSession? _session;
   AccountService? _account;
   bool _booting = false;
+  bool _disposed = false;
 
   /// حالة المزامنة الحيّة — تقرأها شاشة الحساب ويمكن لأي شاشة أخرى قراءتها.
   final ValueNotifier<SyncStatus> status =
@@ -64,7 +65,7 @@ class CloudSyncService {
       }
       if (_session != null) {
         _start(_session!);
-      } else {
+      } else if (!_disposed) {
         final pending = await _pending();
         status.value = SyncStatus(
           phase: SyncPhase.idle,
@@ -73,6 +74,7 @@ class CloudSyncService {
         );
       }
     } catch (e) {
+      if (_disposed) return;
       // لا شبكة أو جلسة ملغاة: تبقى الحالة «محلي فقط» مع رسالة تُعرض للمستخدم.
       status.value = SyncStatus(
         phase: SyncPhase.offline,
@@ -97,7 +99,9 @@ class CloudSyncService {
     _session = null;
     await account.signOut();
     final pending = await _pending();
-    status.value = SyncStatus(phase: SyncPhase.idle, pending: pending);
+    if (!_disposed) {
+      status.value = SyncStatus(phase: SyncPhase.idle, pending: pending);
+    }
   }
 
   Future<void> syncNow() async {
@@ -106,11 +110,23 @@ class CloudSyncService {
       await boot();
       return;
     }
-    final result = await coordinator.syncNow();
-    status.value = result;
+    var result = await coordinator.syncNow();
+    // إن كانت هناك جولة جارية بالفعل، انتظر انتهاءها بدل إعلان حالة وسيطة.
+    final deadline = DateTime.now().add(const Duration(seconds: 10));
+    while (!_disposed &&
+        (result.phase == SyncPhase.syncing || result.pending > 0) &&
+        DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      if (coordinator.status.value.phase != SyncPhase.syncing) {
+        result = coordinator.status.value;
+        if (result.pending == 0) break;
+      }
+    }
+    if (!_disposed) status.value = result;
   }
 
   void _start(AccountSession session) {
+    if (_disposed) return;
     _coordinator?.dispose();
     final coordinator = SyncCoordinator(
       service: service,
@@ -124,6 +140,7 @@ class CloudSyncService {
   }
 
   void _mirror() {
+    if (_disposed) return;
     final coordinator = _coordinator;
     if (coordinator != null) {
       status.value = coordinator.status.value;
@@ -140,6 +157,7 @@ class CloudSyncService {
   }
 
   void dispose() {
+    _disposed = true;
     _coordinator?.status.removeListener(_mirror);
     _coordinator?.dispose();
     _coordinator = null;

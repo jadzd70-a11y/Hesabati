@@ -72,9 +72,17 @@ class SyncCoordinator {
 
   Timer? _timer;
   bool _running = false;
+  bool _disposed = false;
+
+  /// بعد الإغلاق لا يُكتب في الحالة المرصودة إطلاقاً (طلب متأخر كان يرمي).
+  void _set(SyncStatus next) {
+    if (_disposed) return;
+    status.value = next;
+  }
 
   /// يبدأ محاولات دورية. كل محاولة قصيرة ولا تعطّل الواجهة.
   void start({Duration interval = const Duration(seconds: 45)}) {
+    if (_disposed) return;
     stop();
     _timer = Timer.periodic(interval, (_) => syncNow());
     syncNow();
@@ -86,6 +94,7 @@ class SyncCoordinator {
   }
 
   void dispose() {
+    _disposed = true;
     stop();
     status.dispose();
   }
@@ -93,6 +102,9 @@ class SyncCoordinator {
   Future<SyncStatus> refreshPending() async {
     final db = await service.database;
     final pending = await log.pendingCount(db);
+    if (_disposed) {
+      return SyncStatus(phase: SyncPhase.idle, pending: pending);
+    }
     return SyncStatus(
       phase: status.value.phase,
       pending: pending,
@@ -103,16 +115,16 @@ class SyncCoordinator {
 
   /// جولة واحدة. لا ترمي أبداً: كل فشل يتحول إلى حالة معروضة.
   Future<SyncStatus> syncNow() async {
-    if (_running) return status.value;
+    if (_running || _disposed) return status.value;
     _running = true;
     final db = await service.database;
     final pendingBefore = await log.pendingCount(db);
 
-    status.value = SyncStatus(
+    _set(SyncStatus(
       phase: SyncPhase.syncing,
       pending: pendingBefore,
       lastSyncAt: status.value.lastSyncAt,
-    );
+    ));
 
     try {
       final transport = SupabaseSyncTransport(
@@ -131,28 +143,28 @@ class SyncCoordinator {
 
       final pendingAfter = await log.pendingCount(db);
       if (!report.ok) {
-        status.value = SyncStatus(
+        _set(SyncStatus(
           phase: report.offline ? SyncPhase.offline : SyncPhase.error,
           pending: pendingAfter,
           lastSyncAt: status.value.lastSyncAt,
           message: report.error,
-        );
+        ));
       } else {
-        status.value = SyncStatus(
+        _set(SyncStatus(
           phase: SyncPhase.done,
           pending: pendingAfter,
           lastSyncAt: DateTime.now(),
-        );
+        ));
         await log.putState(db, OpLog.lastSyncKey, DateTime.now().toIso8601String());
       }
       return status.value;
     } catch (e) {
-      status.value = SyncStatus(
+      _set(SyncStatus(
         phase: SyncPhase.offline,
         pending: pendingBefore,
         lastSyncAt: status.value.lastSyncAt,
         message: e.toString(),
-      );
+      ));
       return status.value;
     } finally {
       _running = false;
