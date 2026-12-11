@@ -118,10 +118,13 @@ class CloudSyncService {
         // بلا شبكة: تبقى الجولة الحالية، ويُعاد المحاولة في الدورة التالية.
       }
     }
-    final coordinator = _coordinator;
+    var coordinator = _coordinator;
     if (coordinator == null) {
+      // لم تُستأنف الجلسة بعد: نستأنفها ثم **ننتظر الجولة** التي بدأها الربط،
+      // بدل أن يعود «مزامنة الآن» قبل أن يُرفع شيء.
       await boot();
-      return;
+      coordinator = _coordinator;
+      if (coordinator == null) return;
     }
     // `syncNow` في المنسّق تُعيد الجولة الجارية نفسها، فانتظارها انتظار حقيقي.
     final result = await coordinator.syncNow();
