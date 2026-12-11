@@ -7,7 +7,6 @@ library;
 import 'package:sqflite/sqflite.dart' show DatabaseExecutor;
 
 import '../sync/op_log.dart';
-import 'app_database.dart';
 
 /// سطر واحد في سجل التعديلات.
 class ActivityEntry {

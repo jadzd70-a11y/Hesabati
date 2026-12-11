@@ -32,7 +32,6 @@ class _CloudPhoneAccountScreenState extends State<CloudPhoneAccountScreen> {
   String? _error;
   String? _recoveryKey;
   AccountSession? _session;
-  bool _keySaved = false;
 
   @override
   void dispose() {

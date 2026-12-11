@@ -373,6 +373,9 @@ void main() {
     await tester.ensureVisible(find.text(S.backupDataItem));
     await tester.pump(const Duration(milliseconds: 100));
     await tester.tap(find.text(S.backupDataItem));
+    // خطوة اختيارية جديدة: كلمة مرور التشفير (تُترك فارغة = نسخة عادية).
+    await _pumpUntil(tester, () => find.text('تشفير النسخة الاحتياطية').evaluate().isNotEmpty);
+    await tester.tap(find.text(S.confirm));
     await _pumpUntil(tester, () => find.text(S.saveDbToPhoneBtn).evaluate().isNotEmpty);
 
     expect(find.text(S.saveDbToPhoneBtn), findsOneWidget);
@@ -397,6 +400,8 @@ void main() {
     await tester.ensureVisible(find.text(S.backupDataItem));
     await tester.pump(const Duration(milliseconds: 100));
     await tester.tap(find.text(S.backupDataItem));
+    await _pumpUntil(tester, () => find.text('تشفير النسخة الاحتياطية').evaluate().isNotEmpty);
+    await tester.tap(find.text(S.confirm));
     await _pumpUntil(tester, () => find.text(S.saveDbToPhoneBtn).evaluate().isNotEmpty);
 
     await tester.ensureVisible(find.text(S.saveDbToPhoneBtn));
@@ -414,6 +419,8 @@ void main() {
     await tester.ensureVisible(find.text(S.backupDataItem));
     await tester.pump(const Duration(milliseconds: 100));
     await tester.tap(find.text(S.backupDataItem));
+    await _pumpUntil(tester, () => find.text('تشفير النسخة الاحتياطية').evaluate().isNotEmpty);
+    await tester.tap(find.text(S.confirm));
     await _pumpUntil(tester, () => find.text(S.shareDbBtn).evaluate().isNotEmpty);
 
     await tester.ensureVisible(find.text(S.shareDbBtn));
