@@ -121,7 +121,16 @@ void main() {
 
     final newDb = await newDevice.database;
     final rows = await newDb.query('home_income');
-    expect(rows.length, 1, reason: 'البيانات لم تصل إلى الهاتف الجديد');
+    final opsRows = await newDb.query('_ops');
+    final st = newCoordinator.status.value;
+    expect(
+      rows.length,
+      1,
+      reason: 'البيانات لم تصل إلى الهاتف الجديد — '
+          'phase=${st.phase} msg=${st.message} '
+          'ops=${opsRows.map((r) => '${r['op_id']}:${r['state']}').toList()} '
+          'server=${server.ops.length}',
+    );
     expect((rows.first['amount'] as num).toDouble(), 1234.5);
     expect(rows.first['note'], 'دخل قبل ضياع الهاتف');
 
