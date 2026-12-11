@@ -56,13 +56,25 @@ void main() {
     expect(settings.contains('إنشاء حساب'), isFalse);
   });
 
-  test('شاشة الحساب تعرض بوابة الاسترجاع ولا تعرض زر استرجاع فعّال', () {
-    final screen = sourceOf(File(p.join(uiRoot, 'settings', 'cloud_account_screen.dart')));
+  test('الاسترجاع مسار واحد موصول: بوابة + شاشة + خدمة', () {
+    final screen =
+        sourceOf(File(p.join(uiRoot, 'settings', 'cloud_account_screen.dart')));
+    // الحالة تُعرض من البوابة، لا نصوص مبثوثة.
     expect(screen.contains('RecoveryPath'), isTrue,
         reason: 'يجب أن تعتمد الواجهة بوابة الاسترجاع');
-    expect(screen.contains('_recover('), isFalse,
-        reason: 'زر الاسترجاع القديم يجب أن يزول من الواجهة');
-    // زر إصدار المفتاح مربوط بالبوابة (لا يعمل قبل إثبات المسار).
-    expect(screen.contains('RecoveryPath.isAvailable'), isTrue);
+    // الاسترجاع موصول فعلاً بالخدمة عبر شاشة مخصّصة.
+    expect(screen.contains('CloudRecoveryScreen('), isTrue);
+    expect(screen.contains('_recover('), isTrue);
+
+    final recovery =
+        sourceOf(File(p.join(uiRoot, 'settings', 'cloud_recovery_screen.dart')));
+    expect(recovery.contains('recoverWithPhone('), isTrue,
+        reason: 'شاشة الاسترجاع يجب أن تنادي الخدمة نفسها، لا نسخة ثانية');
+    expect(recovery.contains('keyring.dart'), isTrue,
+        reason: 'التحقق من صيغة المفتاح قبل أي محاولة');
+
+    final phone =
+        sourceOf(File(p.join(uiRoot, 'settings', 'cloud_phone_account_screen.dart')));
+    expect(phone.contains('registerWithPhone('), isTrue);
   });
 }
