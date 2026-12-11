@@ -128,6 +128,54 @@ void main() {
         reason: '${cloud.status.value.message}');
   });
 
+  test('بلا إنترنت: العمليات تُحفظ محلياً، وتُرفع وحدها عند عودة الشبكة', () async {
+    final account = AccountService(rest: rest(), db: device);
+    await account.register(
+      email: email,
+      password: password,
+      deviceName: 'هاتف',
+      iterations: 200,
+    );
+
+    final db = await device.database;
+    final cloud = CloudSyncService.forTest(service: device, rest: rest());
+    addTearDown(cloud.dispose);
+
+    // انقطاع الشبكة: كل جولة تفشل بهدوء والعمليات تبقى على الجهاز.
+    server.offline = true;
+    await db.insert('home_income', <String, Object?>{
+      'date': '2026-12-11',
+      'amount': 12.0,
+      'note': 'أُضيفت بلا شبكة',
+      'created_at': '2026-12-11T09:00:00Z',
+    });
+    await OpRecorder().record(
+      db,
+      entity: 'home_income',
+      entityKey: 'offline-income-1',
+      type: OpType.insert,
+      after: <String, Object?>{
+        'uuid': 'offline-income-1',
+        'date': '2026-12-11',
+        'amount': 12.0,
+        'note': 'أُضيفت بلا شبكة',
+        'created_at': '2026-12-11T09:00:00Z',
+      },
+    );
+
+    await cloud.boot();
+    await cloud.syncNow();
+    expect(await const OpLog().pendingCount(db), 1,
+        reason: 'العملية يجب أن تبقى معلّقة بلا إنترنت');
+    expect(cloud.status.value.phase, isNot(SyncPhase.done));
+
+    // عودة الشبكة: نفس الخدمة ترفع وحدها، بلا أي إدخال من المستخدم.
+    server.offline = false;
+    await cloud.syncNow();
+    expect(await const OpLog().pendingCount(db), 0,
+        reason: 'لم تُرفع بعد عودة الشبكة — ${cloud.status.value.message}');
+  });
+
   test('بلا حساب سحابي: boot لا يرمي ولا يمسّ البيانات', () async {
     final db = await device.database;
     await db.insert('shop_days', <String, Object?>{
