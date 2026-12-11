@@ -198,6 +198,127 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
     coordinator.start();
   }
 
+  /// تغيير كلمة مرور الحساب السحابي — المفتاح الرئيسي يبقى كما هو.
+  Future<void> _changePassword() => _guard('تغيير كلمة المرور', () async {
+        final session = _session;
+        if (session == null) return;
+        final current = _password.text;
+        if (current.isEmpty) {
+          setState(() => _error = 'أدخل كلمة المرور الحالية في الحقل أعلاه أولاً.');
+          return;
+        }
+        final next = await _askNewPassword();
+        if (next == null) return;
+        final updated = await _account!.changePassword(
+          session: session,
+          currentPassword: current,
+          newPassword: next,
+          deviceName: _deviceName,
+        );
+        setState(() {
+          _session = updated;
+          _password.text = next;
+          _info = 'تغيّرت كلمة المرور. بياناتك ومفاتيحك لم تتغيّر، والقديمة لم تعد تعمل.';
+        });
+      });
+
+  Future<String?> _askNewPassword() async {
+    final controller = TextEditingController();
+    final confirm = TextEditingController();
+    String? error;
+    final result = await showDialog<String>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('كلمة مرور جديدة'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              TextField(
+                controller: controller,
+                obscureText: true,
+                decoration: const InputDecoration(labelText: 'كلمة المرور الجديدة'),
+              ),
+              TextField(
+                controller: confirm,
+                obscureText: true,
+                decoration: const InputDecoration(labelText: 'تأكيد الكلمة'),
+              ),
+              if (error != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(error!, style: const TextStyle(color: Colors.red)),
+                ),
+            ],
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final value = controller.text;
+                if (value.length < 8) {
+                  setDialogState(() => error = '8 محارف على الأقل');
+                  return;
+                }
+                if (value != confirm.text) {
+                  setDialogState(() => error = 'الكلمتان غير متطابقتين');
+                  return;
+                }
+                Navigator.of(context).pop(value);
+              },
+              child: const Text('تغيير'),
+            ),
+          ],
+        ),
+      ),
+    );
+    controller.dispose();
+    confirm.dispose();
+    return result;
+  }
+
+  /// قطع الاتصال بالسحابة على هذا الجهاز — بلا حذف أي بيانات محلية.
+  Future<void> _disconnect() => _guard('قطع الاتصال', () async {
+        final ok = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('قطع الاتصال بالسحابة؟'),
+            content: const Text(
+              'سيتوقف هذا الجهاز عن المزامنة ويُمسح رمز الجلسة من الجهاز. '
+              'كل أرقامك وسجلاتك تبقى كما هي، ويمكنك إعادة الربط بكلمة المرور في أي وقت.',
+            ),
+            actions: <Widget>[
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(false),
+                child: const Text('إلغاء'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(context).pop(true),
+                child: const Text('قطع الاتصال'),
+              ),
+            ],
+          ),
+        );
+        if (ok != true) return;
+        final shared = widget.cloud;
+        if (shared != null) {
+          await shared.detach();
+        } else {
+          await _coordinator?.stop();
+          _coordinator?.dispose();
+          _coordinator = null;
+          await _account!.signOut();
+        }
+        setState(() {
+          _session = null;
+          _devices = const <Map<String, Object?>>[];
+          _info = 'تم قطع الاتصال. بياناتك على هذا الجهاز سليمة كما هي.';
+        });
+      });
+
   Future<void> _loadDevices() => _guard('تحديث الأجهزة', () async {
         final session = _session!;
         final list = await _account!.devices(SupabaseSession(
@@ -456,11 +577,17 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: OutlinedButton(
-                      onPressed: _busyLabel == null ? _rotate : null,
-                      child: const Text('تدوير المفاتيح'),
+                      onPressed: _busyLabel == null ? _changePassword : null,
+                      child: const Text('تغيير كلمة المرور'),
                     ),
                   ),
                 ],
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: _busyLabel == null ? _disconnect : null,
+                icon: const Icon(Icons.link_off_rounded, size: 18),
+                label: const Text('قطع الاتصال بالسحابة (بياناتك تبقى)'),
               ),
             ],
           ),
