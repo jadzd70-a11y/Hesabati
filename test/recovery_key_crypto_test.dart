@@ -117,9 +117,12 @@ void main() {
   });
 
   test('بوابة الواجهة: الاسترجاع غير معروض كمتاح قبل إثباته', () {
-    expect(RecoveryPath.isAvailable, isFalse);
+    // المسار مُثبت على الخادم الحقيقي وموصول بالواجهة ⇒ متاح.
+    expect(RecoveryPath.isAvailable, isTrue);
+    expect(RecoveryPath.provenOnRealServer, isTrue);
     expect(RecoveryPath.disabledReason, isNotEmpty);
-    expect(RecoveryPath.disabledReason.contains('غير متاح'), isTrue);
+    // الشرح يجب أن يبقى صادقاً: لا وعد باسترجاع حساب بريد بلا بريد.
+    expect(RecoveryPath.disabledReason.contains('البريد'), isTrue);
     expect(RecoveryPath.buttonHint, RecoveryPath.disabledReason);
   });
 }

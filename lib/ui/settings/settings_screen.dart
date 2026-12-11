@@ -14,6 +14,7 @@ import '../../services/app_update_service.dart';
 import '../../sync/cloud_sync_service.dart';
 import '../../services/backup_export_service.dart';
 import '../backup/backup_options_sheet.dart';
+import 'activity_screen.dart';
 import 'cloud_account_screen.dart';
 import '../update/update_dialog.dart';
 import '../widgets.dart';
@@ -621,6 +622,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         icon: Icons.cloud_sync_rounded,
                         title: 'الحساب والمزامنة',
                         onTap: _busy ? null : _openCloudAccount,
+                      ),
+                      const Divider(height: 1, indent: 16, endIndent: 16),
+                      _settingsMenuTile(
+                        context,
+                        icon: Icons.history_rounded,
+                        title: 'سجل التعديلات والتعارضات',
+                        onTap: () => Navigator.of(context).push<void>(
+                          MaterialPageRoute<void>(
+                            builder: (_) => ActivityScreen(service: widget.service),
+                          ),
+                        ),
                       ),
                       const Divider(height: 1, indent: 16, endIndent: 16),
                       _settingsMenuTile(

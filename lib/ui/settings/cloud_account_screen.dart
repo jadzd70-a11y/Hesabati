@@ -13,6 +13,9 @@ import '../../sync/oauth_link.dart';
 import '../../sync/http_transport.dart';
 import '../../sync/cloud_sync_service.dart';
 import '../../sync/sync_coordinator.dart';
+import 'activity_screen.dart';
+import 'cloud_phone_account_screen.dart';
+import 'cloud_recovery_screen.dart';
 
 /// شاشة الحساب السحابي: تسجيل، دخول، استرجاع، أجهزة، تدوير مفاتيح، مزامنة.
 ///
@@ -51,6 +54,7 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
   String? _error;
   String? _info;
   String? _freshRecoveryKey;
+  String? _storedPhone;
   List<Map<String, Object?>> _devices = const <Map<String, Object?>>[];
 
   String get _deviceName {
@@ -182,7 +186,57 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
         _startSync(session);
       });
 
+  /// إنشاء حساب برقم الهاتف — المسار الذي يضمن استرجاعاً حقيقياً لاحقاً.
+  Future<void> _registerWithPhone() => _guard('إنشاء حساب بالهاتف', () async {
+        final session = await Navigator.of(context).push<AccountSession>(
+          MaterialPageRoute<AccountSession>(
+            builder: (_) => CloudPhoneAccountScreen(
+              account: _account!,
+              deviceName: _deviceName,
+            ),
+          ),
+        );
+        if (session == null) return;
+        setState(() => _session = session);
+        _startSync(session);
+      });
+
+  /// استرجاع الحساب على هذا الجهاز برقم الهاتف + مفتاح الاسترجاع.
+  Future<void> _recover() => _guard('استرجاع الحساب', () async {
+        final session = await Navigator.of(context).push<AccountSession>(
+          MaterialPageRoute<AccountSession>(
+            builder: (_) => CloudRecoveryScreen(
+              account: _account!,
+              deviceName: _deviceName,
+            ),
+          ),
+        );
+        if (session == null) return;
+        setState(() {
+          _session = session;
+          _info = 'تم استرجاع الحساب على هذا الجهاز. ستبدأ المزامنة الآن.';
+        });
+        _startSync(session);
+      });
+
+  Future<void> _openActivity() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => ActivityScreen(service: widget.service),
+      ),
+    );
+  }
+
+  Future<void> _loadStoredPhone() async {
+    final account = _account;
+    if (account == null) return;
+    final phone = await account.storedPhone();
+    if (!mounted) return;
+    setState(() => _storedPhone = phone);
+  }
+
   void _startSync(AccountSession session) {
+    _loadStoredPhone();
     final shared = widget.cloud;
     if (shared != null) {
       // مزامنة مشتركة تبقى بعد مغادرة الشاشة.
@@ -354,21 +408,6 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
       });
 
   /// إصدار مفتاح استرجاع جديد — معطّل حتى يُثبت مسار الاسترجاع.
-  Future<void> _issueRecoveryKey() => _guard('إصدار مفتاح استرجاع', () async {
-        if (!RecoveryPath.isAvailable) {
-          setState(() => _error = RecoveryPath.disabledReason);
-          return;
-        }
-        final text = await _account!.issueNewRecoveryKey(
-          session: _session!,
-          password: _password.text,
-        );
-        setState(() {
-          _freshRecoveryKey = text;
-          _info = 'أُصدر مفتاح استرجاع جديد. المفتاح القديم لم يعد يعمل.';
-        });
-      });
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -451,6 +490,18 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
                   child: const Text('تسجيل الدخول'),
                 ),
                 const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  onPressed: _busyLabel == null ? _registerWithPhone : null,
+                  icon: const Icon(Icons.phone_iphone, size: 18),
+                  label: const Text('إنشاء حساب برقم الهاتف (استرجاع مضمون)'),
+                ),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: _busyLabel == null ? _recover : null,
+                  icon: const Icon(Icons.key_outlined, size: 18),
+                  label: const Text('استرجاع حساب على هذا الجهاز'),
+                ),
+                const SizedBox(height: 12),
                 _recoveryGate(theme),
               ],
             ),
@@ -458,45 +509,53 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
         ),
       ];
 
-  /// عرض صريح لحالة الاسترجاع: معطّل برسالة، لا ادّعاء توفّر.
-  Widget _recoveryGate(ThemeData theme) => Container(
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Row(
-              children: <Widget>[
-                const Icon(Icons.lock_clock_outlined, size: 18),
-                const SizedBox(width: 6),
-                Text('الاسترجاع بمفتاح الاسترجاع',
-                    style: theme.textTheme.titleSmall),
-                const Spacer(),
-                Chip(
-                  label: Text(RecoveryPath.isAvailable ? 'متاح' : 'غير متاح'),
-                  visualDensity: VisualDensity.compact,
+  /// حالة الاسترجاع الحقيقية لهذا الحساب — لا وعد عام ولا تعطيل مبهم.
+  Widget _recoveryGate(ThemeData theme) {
+    final phone = _storedPhone;
+    final hasPhone = phone != null && phone.isNotEmpty;
+    final masked = hasPhone && phone.length >= 4
+        ? '••••${phone.substring(phone.length - 4)}'
+        : '';
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              const Icon(Icons.lock_clock_outlined, size: 18),
+              const SizedBox(width: 6),
+              Text('الاسترجاع', style: theme.textTheme.titleSmall),
+              const Spacer(),
+              Chip(
+                label: Text(
+                  hasPhone
+                      ? 'متاح بالهاتف'
+                      : RecoveryPath.isAvailable
+                          ? 'بالبريد فقط'
+                          : 'غير متاح',
                 ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Text(
-              'هذا الجهاز وكلمة المرور يعملان الآن. '
-              '${RecoveryPath.disabledReason}',
-              style: theme.textTheme.bodySmall,
-            ),
-            const SizedBox(height: 6),
-            FilledButton.tonal(
-              onPressed: (_busyLabel == null && RecoveryPath.isAvailable)
-                  ? () => _issueRecoveryKey()
-                  : null,
-              child: const Text('إصدار مفتاح استرجاع جديد'),
-            ),
-          ],
-        ),
-      );
+                visualDensity: VisualDensity.compact,
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            hasPhone
+                ? 'حسابك مرتبط بالرقم $masked. لو ضاع هذا الهاتف أو نسيت الرمز، '
+                    'استعده من «تحميل/تثبيت جديد» ← «استرجاع حساب على هذا الجهاز» '
+                    'برقم الهاتف ومفتاح الاسترجاع الذي حفظته.'
+                : RecoveryPath.disabledReason,
+            style: theme.textTheme.bodySmall,
+          ),
+        ],
+      ),
+    );
+  }
 
   List<Widget> _accountPanel(ThemeData theme) {
     final session = _session!;
@@ -569,6 +628,12 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
               ),
               const SizedBox(height: 8),
               OutlinedButton.icon(
+                onPressed: _openActivity,
+                icon: const Icon(Icons.history, size: 18),
+                label: const Text('سجل التعديلات والتعارضات'),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
                 onPressed: _busyLabel == null ? _disconnect : null,
                 icon: const Icon(Icons.link_off_rounded, size: 18),
                 label: const Text('قطع الاتصال بالسحابة (بياناتك تبقى)'),
@@ -634,8 +699,9 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
               ),
               const SizedBox(height: 8),
               const Text(
-                'هذا المفتاح وحده يستطيع استرجاع بياناتك إن فقدت كلمة المرور أو الهاتف. '
-                'لا يُرسل إلى الخادم ولا يمكن لأي طرف استخراجه. اكتبه على ورق واحفظه بعيداً.',
+                'هذا مفتاح استرجاع المفاتيح: يفتح بياناتك المشفّرة، ولا يُرسل إلى أي خادم. '
+                'لكنه في حساب البريد لا يكفي وحده للدخول — الدخول يحتاج بريدك وكلمة مرورك. '
+                'إن أردت استرجاعاً بلا بريد، أنشئ حساباً برقم الهاتف من الشاشة نفسها.',
               ),
               const SizedBox(height: 8),
               OutlinedButton.icon(

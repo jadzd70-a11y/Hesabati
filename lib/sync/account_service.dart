@@ -137,6 +137,14 @@ class AccountService {
     return '$pin|${base64Url.encode(pepper).replaceAll('=', '')}';
   }
 
+  /// رقم الهاتف المحفوظ لهذا الحساب على هذا الجهاز (`null` لحساب البريد).
+  /// يُستخدم لعرض حالة الاسترجاع الحقيقية بدل الوعد العام.
+  Future<String?> storedPhone() async {
+    final database = await db.database;
+    final value = await log.getState(database, kPhone);
+    return (value == null || value.isEmpty) ? null : value;
+  }
+
   /// هل انتهت صلاحية رمز الجلسة؟ (بلا تحقق توقيع — القرار النهائي للخادم)
   static bool isSessionExpired(AccountSession session) =>
       _isExpired(session.accessToken);
