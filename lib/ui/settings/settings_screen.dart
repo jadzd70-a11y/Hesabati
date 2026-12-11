@@ -11,6 +11,7 @@ import '../../data/app_database.dart';
 import '../../data/auth_repository.dart';
 import '../../data/backup_repository.dart';
 import '../../services/app_update_service.dart';
+import '../../sync/cloud_sync_service.dart';
 import '../../services/backup_export_service.dart';
 import '../backup/backup_options_sheet.dart';
 import 'cloud_account_screen.dart';
@@ -27,6 +28,7 @@ class SettingsScreen extends StatefulWidget {
   final VoidCallback? onDataChanged;
   final AppUpdateService? updateService;
   final BackupExportService? backupExportService;
+  final CloudSyncService? cloud;
 
   const SettingsScreen({
     super.key,
@@ -37,6 +39,7 @@ class SettingsScreen extends StatefulWidget {
     this.onDataChanged,
     this.updateService,
     this.backupExportService,
+    this.cloud,
   });
 
   @override
@@ -75,7 +78,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _openCloudAccount() async {
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => CloudAccountScreen(service: widget.service),
+        builder: (_) => CloudAccountScreen(
+          service: widget.service,
+          cloud: widget.cloud,
+        ),
       ),
     );
   }

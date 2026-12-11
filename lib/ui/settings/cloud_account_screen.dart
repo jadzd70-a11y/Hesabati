@@ -10,6 +10,7 @@ import '../../sync/account_service.dart';
 import '../../sync/oauth_channel.dart';
 import '../../sync/oauth_link.dart';
 import '../../sync/http_transport.dart';
+import '../../sync/cloud_sync_service.dart';
 import '../../sync/sync_coordinator.dart';
 
 /// شاشة الحساب السحابي: تسجيل، دخول، استرجاع، أجهزة، تدوير مفاتيح، مزامنة.
@@ -21,10 +22,16 @@ class CloudAccountScreen extends StatefulWidget {
     super.key,
     required this.service,
     this.config = SupabaseConfig.fromEnvironment,
+    this.cloud,
   });
 
   final DatabaseService service;
   final SupabaseConfig config;
+
+  /// خدمة المزامنة على مستوى التطبيق (تُمرَّر من الإعدادات). عند وجودها
+  /// تُستخدم جلستها ومؤقّتها بدل إنشاء منسّق خاص بالشاشة، فتبقى المزامنة
+  /// تعمل بعد مغادرة الشاشة.
+  final CloudSyncService? cloud;
 
   @override
   State<CloudAccountScreen> createState() => _CloudAccountScreenState();
@@ -53,9 +60,16 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
   @override
   void initState() {
     super.initState();
-    _rest = SupabaseRestClient(config: widget.config);
-    if (widget.config.isConfigured) {
-      _account = AccountService(rest: _rest, db: widget.service);
+    final cloud = widget.cloud;
+    if (cloud != null) {
+      _rest = cloud.rest;
+      _account = cloud.account;
+      _session = cloud.session;
+    } else {
+      _rest = SupabaseRestClient(config: widget.config);
+      if (widget.config.isConfigured) {
+        _account = AccountService(rest: _rest, db: widget.service);
+      }
     }
   }
 
@@ -168,6 +182,12 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
       });
 
   void _startSync(AccountSession session) {
+    final shared = widget.cloud;
+    if (shared != null) {
+      // مزامنة مشتركة تبقى بعد مغادرة الشاشة.
+      shared.attach(session);
+      return;
+    }
     _coordinator?.dispose();
     final coordinator = SyncCoordinator(
       service: widget.service,
@@ -376,6 +396,9 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
   List<Widget> _accountPanel(ThemeData theme) {
     final session = _session!;
     final coordinator = _coordinator;
+    // الحالة المعروضة: المشتركة إن وُجدت، وإلا الخاصة بالشاشة.
+    final ValueListenable<SyncStatus>? statusSrc =
+        widget.cloud?.status ?? coordinator?.status;
     return <Widget>[
       Card(
         child: Padding(
@@ -389,9 +412,9 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
                   style: theme.textTheme.bodySmall, textDirection: TextDirection.ltr),
               Text('إصدار المفتاح: ${session.keyVersion}'),
               const SizedBox(height: 12),
-              if (coordinator != null)
+              if (statusSrc != null)
                 ValueListenableBuilder<SyncStatus>(
-                  valueListenable: coordinator.status,
+                  valueListenable: statusSrc,
                   builder: (context, status, _) => Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
@@ -413,7 +436,9 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
                       ),
                       const SizedBox(height: 8),
                       OutlinedButton(
-                        onPressed: status.isBusy ? null : () => coordinator.syncNow(),
+                        onPressed: status.isBusy
+                            ? null
+                            : () => widget.cloud?.syncNow() ?? coordinator?.syncNow(),
                         child: const Text('مزامنة الآن'),
                       ),
                     ],

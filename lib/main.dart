@@ -6,6 +6,7 @@ import 'core/i18n.dart';
 import 'core/theme.dart';
 import 'data/app_database.dart';
 import 'data/auth_repository.dart';
+import 'sync/cloud_sync_service.dart';
 import 'ui/auth/login_screen.dart';
 import 'ui/main_shell.dart';
 import 'ui/widgets.dart';
@@ -91,6 +92,10 @@ class _AuthGateState extends State<_AuthGate> {
   HesabatiAccount? _account;
   DatabaseService? _service;
 
+  /// مزامنة السحابة على مستوى التطبيق: تبدأ بعد فتح الحساب المحلي وتستمر
+  /// في كل الشاشات، لا فقط داخل شاشة «الحساب والمزامنة».
+  CloudSyncService? _cloud;
+
   @override
   void initState() {
     super.initState();
@@ -115,6 +120,17 @@ class _AuthGateState extends State<_AuthGate> {
     });
   }
 
+  Future<void> _bootCloud(DatabaseService service) async {
+    final cloud = CloudSyncService(service: service);
+    if (!cloud.isConfigured) {
+      _cloud = cloud;
+      return;
+    }
+    _cloud = cloud;
+    // لا نُعطّل فتح الدفتر إن فشلت السحابة: كل شيء محلي يعمل.
+    await cloud.boot();
+  }
+
   Future<void> _onAuthenticated(HesabatiAccount account) async {
     final service = widget.serviceOverride ?? DatabaseService(widget.auth.ledgerPathFor(account.id));
     await service.database;
@@ -123,9 +139,12 @@ class _AuthGateState extends State<_AuthGate> {
       _service = service;
       _account = account;
     });
+    await _bootCloud(service);
   }
 
   Future<void> _onLoggedOut() async {
+    _cloud?.dispose();
+    _cloud = null;
     final service = _service;
     _service = null;
     if (widget.serviceOverride == null) {
@@ -153,6 +172,7 @@ class _AuthGateState extends State<_AuthGate> {
       auth: widget.auth,
       account: _account!,
       onLoggedOut: _onLoggedOut,
+      cloud: _cloud,
     );
   }
 }

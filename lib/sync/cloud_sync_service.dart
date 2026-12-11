@@ -1,0 +1,154 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
+import '../data/app_database.dart';
+import 'account_service.dart';
+import 'http_transport.dart';
+import 'sync_coordinator.dart';
+
+/// المزامنة السحابية على **مستوى التطبيق** لا على مستوى شاشة.
+///
+/// قبل هذا الملف كانت المزامنة تبدأ فقط بعد تسجيل دخول يدوي داخل شاشة
+/// «الحساب والمزامنة»، وتتوقف بمجرّد مغادرتها. الآن:
+///
+///  * عند فتح التطبيق وفكّ قفل الحساب المحلي: تُستأنف الجلسة السحابية المحفوظة
+///    (`resumeLocal` → تجديد الرمز → المفتاح الرئيسي من غلاف الجهاز) بلا كلمة مرور.
+///  * يبدأ مؤقّت مزامنة دوري يبقى يعمل أثناء استعمال التطبيق في أي شاشة.
+///  * كل فشل يتحوّل إلى حالة معروضة (بلا إنترنت / خطأ) ولا يفقد أي عملية.
+///  * قطع الاتصال يوقف كل شيء ويُبقي البيانات.
+class CloudSyncService {
+  CloudSyncService({
+    required this.service,
+    this.config = SupabaseConfig.fromEnvironment,
+    SupabaseRestClient? rest,
+  }) : _rest = rest ?? SupabaseRestClient(config: config);
+
+  final DatabaseService service;
+  final SupabaseConfig config;
+  final SupabaseRestClient _rest;
+
+  CloudSyncService._withRest({
+    required this.service,
+    required this.config,
+    required SupabaseRestClient rest,
+  }) : _rest = rest;
+
+  SyncCoordinator? _coordinator;
+  AccountSession? _session;
+  AccountService? _account;
+  bool _booting = false;
+
+  /// حالة المزامنة الحيّة — تقرأها شاشة الحساب ويمكن لأي شاشة أخرى قراءتها.
+  final ValueNotifier<SyncStatus> status =
+      ValueNotifier<SyncStatus>(const SyncStatus.initial());
+
+  bool get isLinked => _session != null;
+  bool get isConfigured => config.isConfigured;
+  AccountSession? get session => _session;
+
+  AccountService get account =>
+      _account ??= AccountService(rest: _rest, db: service);
+
+  SupabaseRestClient get rest => _rest;
+
+  /// استئناف الجلسة المحفوظة (بلا كلمة مرور) وبدء المزامنة الدورية.
+  ///
+  /// لا يرمي أبداً: أي فشل يعني «لا سحابة الآن» والبيانات المحلية تعمل.
+  Future<void> boot() async {
+    if (!isConfigured || _booting) return;
+    _booting = true;
+    try {
+      if (_session == null) {
+        _session = await account.resumeLocal();
+      }
+      if (_session != null) {
+        _start(_session!);
+      } else {
+        final pending = await _pending();
+        status.value = SyncStatus(
+          phase: SyncPhase.idle,
+          pending: pending,
+          lastSyncAt: null,
+        );
+      }
+    } catch (_) {
+      // لا شبكة أو جلسة ملغاة: الحالة تبقى «محلي فقط».
+    } finally {
+      _booting = false;
+    }
+  }
+
+  /// ربط جلسة جديدة بعد تسجيل أو دخول ناجح داخل الشاشة.
+  void attach(AccountSession session) {
+    _session = session;
+    _start(session);
+  }
+
+  /// إيقاف المزامنة والانفصال عن السحابة **بلا حذف أي بيانات**.
+  Future<void> detach() async {
+    _coordinator?.dispose();
+    _coordinator = null;
+    _session = null;
+    await account.signOut();
+    final pending = await _pending();
+    status.value = SyncStatus(phase: SyncPhase.idle, pending: pending);
+  }
+
+  Future<void> syncNow() async {
+    final coordinator = _coordinator;
+    if (coordinator == null) {
+      await boot();
+      return;
+    }
+    final result = await coordinator.syncNow();
+    status.value = result;
+  }
+
+  void _start(AccountSession session) {
+    _coordinator?.dispose();
+    final coordinator = SyncCoordinator(
+      service: service,
+      account: session,
+      rest: _rest,
+    );
+    _coordinator = coordinator;
+    coordinator.status.addListener(_mirror);
+    status.value = coordinator.status.value;
+    coordinator.start();
+  }
+
+  void _mirror() {
+    final coordinator = _coordinator;
+    if (coordinator != null) {
+      status.value = coordinator.status.value;
+    }
+  }
+
+  Future<int> _pending() async {
+    try {
+      final db = await service.database;
+      return await account.log.pendingCount(db);
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  void dispose() {
+    _coordinator?.status.removeListener(_mirror);
+    _coordinator?.dispose();
+    _coordinator = null;
+    status.dispose();
+  }
+
+  /// لاختبارات الوحدة: بناء الخدمة على عميل REST جاهز (بدون قراءة المتغيّرات).
+  static CloudSyncService forTest({
+    required DatabaseService service,
+    required SupabaseRestClient rest,
+  }) =>
+      CloudSyncService._withRest(
+        service: service,
+        config: rest.config,
+        rest: rest,
+      );
+}

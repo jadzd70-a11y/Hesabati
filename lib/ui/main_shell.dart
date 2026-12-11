@@ -10,6 +10,7 @@ import '../data/auth_repository.dart';
 import '../data/ledger_repository.dart';
 import '../data/shop_repository.dart';
 import '../services/app_update_service.dart';
+import '../sync/cloud_sync_service.dart';
 import '../services/backup_export_service.dart';
 import 'backup/backup_options_sheet.dart';
 import 'bank/bank_screen.dart';
@@ -55,6 +56,9 @@ class MainShell extends StatefulWidget {
   final BackupExportService? backupExportService;
   final bool? autoCheckUpdatesOnStartup;
 
+  /// خدمة المزامنة المشتركة (تعيش أطول من أي شاشة).
+  final CloudSyncService? cloud;
+
   /// التبويب الابتدائي: 0 المحل (افتراضي)، -1 لوحة القيادة، 1 البيت، 2 البنك، 3 التقارير
   final int initialTab;
 
@@ -68,6 +72,7 @@ class MainShell extends StatefulWidget {
     this.backupExportService,
     this.autoCheckUpdatesOnStartup,
     this.initialTab = 0,
+    this.cloud,
   });
 
   @override
@@ -196,6 +201,7 @@ class _MainShellState extends State<MainShell> {
           onDataChanged: _reloadAllTabs,
           updateService: widget.updateService,
           backupExportService: widget.backupExportService,
+          cloud: widget.cloud,
         ),
       ),
     );
