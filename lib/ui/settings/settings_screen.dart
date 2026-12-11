@@ -92,6 +92,45 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  /// نسخ الاسترداد الصريحة: تُعرض وتُحذف بقرار المستخدم فقط، مع تسجيل الحذف.
+  Future<void> _managePlainCopies() async {
+    final copies = await widget.service.plainRecoveryCopies();
+    if (!mounted) return;
+    final names = copies.map((c) => p.basename(c)).join('\n');
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('نسخ الاسترداد الصريحة'),
+        content: SingleChildScrollView(
+          child: Text(
+            copies.isEmpty
+                ? 'لا توجد نسخ صريحة على القرص. قاعدة بياناتك المشفّرة هي المصدر الوحيد.'
+                : 'هذه نسخ غير مشفّرة تُحفظ للاسترداد بعد الترحيل أو قبل الاسترجاع:\n\n'
+                    '$names\n\nحذفها يوفّر الحماية الكاملة، لكنه يلغي الرجوع إليها '
+                    'إذا فشل فتح القاعدة المشفّرة. لا تُحذف القاعدة النشطة أبداً.',
+            style: const TextStyle(height: 1.5),
+          ),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(S.cancel),
+          ),
+          if (copies.isNotEmpty)
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('حذفها الآن'),
+            ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    final deleted = await widget.service.deletePlainRecoveryCopies();
+    if (mounted) {
+      showSnack(context, 'حُذفت $deleted نسخة صريحة وسُجّل الحذف في السجل.');
+    }
+  }
+
   Future<void> _restore() async {
     final safetyFiles = await _backup.listSafetyBackups();
     if (!mounted) return;
@@ -735,6 +774,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             ),
                           );
                         },
+                      ),
+                      const Divider(height: 1, indent: 16, endIndent: 16),
+                      _settingsMenuTile(
+                        context,
+                        icon: Icons.cleaning_services_rounded,
+                        title: 'نسخ الاسترداد الصريحة',
+                        onTap: _managePlainCopies,
                       ),
                       const Divider(height: 1, indent: 16, endIndent: 16),
                       _settingsMenuTile(

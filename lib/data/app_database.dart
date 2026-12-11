@@ -89,6 +89,46 @@ class DatabaseService {
         : 'قاعدة البيانات مشفّرة (SQLCipher) والمفتاح محفوظ في Keystore';
   }
 
+  /// نسخ الاسترداد الصريحة الموجودة على القرص (نسخ ما قبل الترحيل + نسخ الأمان).
+  /// تُعرض للمستخدم كي يقرر حذفها — لا تُحذف تلقائياً أبداً.
+  Future<List<String>> plainRecoveryCopies() async {
+    final out = <String>[];
+    final dir = Directory(p.dirname(dbPath));
+    if (!await dir.exists()) return out;
+    await for (final entity in dir.list()) {
+      if (entity is File && entity.path.startsWith('$dbPath.plain.bak.')) {
+        out.add(entity.path);
+      }
+    }
+    final safetyDir = Directory(p.join(p.dirname(dbPath), 'safety_backups'));
+    if (await safetyDir.exists()) {
+      await for (final entity in safetyDir.list()) {
+        if (entity is File && (entity.path.endsWith('.db') || entity.path.endsWith('.sqlite'))) {
+          out.add(entity.path);
+        }
+      }
+    }
+    out.sort();
+    return out;
+  }
+
+  /// يحذف نسخ الاسترداد الصريحة بعد موافقة صريحة من المستخدم، ويسجّل الحذف.
+  Future<int> deletePlainRecoveryCopies() async {
+    var deleted = 0;
+    for (final path in await plainRecoveryCopies()) {
+      if (_samePath(path, dbPath)) continue; // حماية مطلقة للقاعدة النشطة
+      try {
+        await File(path).delete();
+        deleted++;
+      } catch (_) {}
+    }
+    if (deleted > 0) {
+      final db = await database;
+      await audit(db, 'meta', 'delete_plain_recovery', '$deleted files');
+    }
+    return deleted;
+  }
+
   /// فتح خام بلا مخطط — يستخدمه المُهاجِر فقط (مصدر صريح / هدف مشفّر).
   static Future<Database> _openRaw(String path, String? password) {
     if (password == null) return openDatabase(path);

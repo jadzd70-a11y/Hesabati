@@ -153,6 +153,23 @@ void main() {
     await service.close();
   });
 
+  test('نسخ الاسترداد الصريحة تُعرض وتُحذف بقرار المستخدم، والقاعدة النشطة محميّة', () async {
+    final live = await seedLedger(p.join(dir.path, 'ledger3.db'));
+    await DbMigrator(open: ffiOpen()).encryptInPlace(live, key: 'k');
+    final service = DatabaseService(live);
+    await service.database;
+
+    final copies = await service.plainRecoveryCopies();
+    expect(copies, isNotEmpty, reason: 'نسخة ما قبل الترحيل يجب أن تُعرض');
+    expect(copies.every((c) => !c.endsWith('ledger3.db')), isTrue);
+
+    final deleted = await service.deletePlainRecoveryCopies();
+    expect(deleted, greaterThanOrEqualTo(1));
+    expect(File(live).existsSync(), isTrue, reason: 'القاعدة النشطة لا تُحذف');
+    expect(await service.plainRecoveryCopies(), isEmpty);
+    await service.close();
+  });
+
   test('كشف الترويسة: SQLite صريحة تُعرف، والملف العشوائي لا', () async {
     final db = await databaseFactoryFfi.openDatabase(p.join(dir.path, 'h.db'));
     await db.execute('CREATE TABLE t (x INTEGER)');
