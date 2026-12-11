@@ -151,6 +151,22 @@ class SupabaseRestClient {
     return _sessionFrom(result, previous.email);
   }
 
+  /// تغيير كلمة المرور على الخادم (GoTrue). يتطلب رمز الجلسة الحالي.
+  ///
+  /// لا يُرسل أي مفتاح تشفير: الخادم يعرف كلمة المرور فقط، والمفتاح الرئيسي
+  /// يبقى على الجهاز.
+  Future<void> updatePassword({
+    required SupabaseSession session,
+    required String password,
+  }) async {
+    await _send(
+      'PUT',
+      _uri('/auth/v1/user'),
+      headers: _auth(session),
+      body: <String, Object?>{'password': password},
+    );
+  }
+
   /// دخول عبر مزوّد خارجي (Google) بـid_token — **بلا إنشاء حساب**.
   ///
   /// يستخدمه الربط والدخول معاً: إن كانت الهوية مربوطة سلفاً يعيد نفس `user_id`،

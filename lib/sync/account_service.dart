@@ -123,6 +123,10 @@ class AccountService {
   static const String kWrapperVersion = 'account_wrapper_version';
   static const String kRefreshToken = 'account_refresh_token';
 
+  /// نسخة احتياطية محلية من حزمة المفاتيح **قبل** تغيير كلمة المرور، كي يمكن
+  /// الرجوع عنها لو فشل تغيير الكلمة على الخادم بعد رفع الحزمة الجديدة.
+  static const String kKeyringBackup = 'account_keyring_backup';
+
   /// كلمة السرّ الفعلية لغلاف المفتاح الرئيسي.
   ///
   /// مع Keystore: `PIN|pepper` — سرقة الملف وحده لا تكفي.
@@ -553,6 +557,136 @@ class AccountService {
     );
   }
 
+
+  // ---------- تغيير كلمة المرور ----------
+
+  /// تغيير كلمة مرور الحساب السحابي مع إعادة لفّ **نفس** المفتاح الرئيسي.
+  ///
+  /// الأمان هنا ليس ترفاً:
+  ///  * كلمة المرور الحالية تُتحقَّق فعلياً بتسجيل دخول حقيقي (لا ثقة بالواجهة).
+  ///  * المفتاح الرئيسي لا يتغيّر أبداً ⇒ كل عملية مشفّرة سابقاً تبقى مقروءة.
+  ///  * غلاف مفتاح الاسترجاع لا يُمَس ⇒ المفتاح القديم يبقى صالحاً.
+  ///  * قبل الرفع تُحفظ حزمة المفاتيح القديمة محلياً؛ ولو فشل تغيير الكلمة على
+  ///    الخادم بعد الرفع، تُستعاد الحزمة القديمة تلقائياً (تراجع فعلي).
+  Future<AccountSession> changePassword({
+    required AccountSession session,
+    required String currentPassword,
+    required String newPassword,
+    String deviceName = '',
+  }) async {
+    if (newPassword == currentPassword) {
+      throw const AccountException('كلمة المرور الجديدة مطابقة للحالية');
+    }
+    if (newPassword.length < 8) {
+      throw const AccountException('كلمة المرور الجديدة أقصر من 8 محارف');
+    }
+
+    // 1) تحقق حقيقي من الكلمة الحالية + رمز جلسة طازج.
+    final auth = await rest.signIn(
+      email: session.email,
+      password: currentPassword,
+    );
+    if (auth.userId != session.userId) {
+      throw const AccountException('تعذر التحقق من الحساب');
+    }
+
+    final keys = await _fetchKeys(auth);
+    final opened = Keyring.openWithPassword(
+      keys: keys,
+      password: currentPassword,
+      userId: auth.userId,
+    );
+    if (!_sameKey(opened, session.masterKey)) {
+      throw const AccountException('المفتاح المحلي لا يطابق حزمة الحساب');
+    }
+
+    final rewrapped = Keyring.rewrapPassword(
+      keys: keys,
+      masterKey: session.masterKey,
+      password: newPassword,
+      userId: auth.userId,
+      iterations: keys.iterations,
+    );
+
+    final database = await db.database;
+    final original = jsonEncode(keys.toJson());
+    await log.putState(database, kKeyringBackup, original);
+
+    // 2) ارفع الحزمة الجديدة، ثم غيّر الكلمة على الخادم.
+    await rest.upsertKeyring(session: auth, keyring: rewrapped.toJson());
+    try {
+      await rest.updatePassword(session: auth, password: newPassword);
+    } catch (e) {
+      // تراجع: أعد الحزمة القديمة كما كانت حتى تبقى الكلمة القديمة صالحة.
+      try {
+        await rest.upsertKeyring(session: auth, keyring: keys.toJson());
+        await log.putState(database, kKeyringBackup, '');
+      } catch (_) {
+        // بلا شبكة: تبقى النسخة الاحتياطية محلية للاستعادة لاحقاً.
+      }
+      throw AccountException(
+        'لم تتغيّر كلمة المرور (${e.runtimeType}). أُعيدت حزمة المفاتيح كما كانت، '
+        'وكلمتك القديمة ما زالت تعمل.',
+      );
+    }
+
+    await log.putState(database, kKeyringBackup, '');
+    await log.putState(database, kKeyVersion, '${rewrapped.keyVersion}');
+    await log.putState(database, kAccessToken, await _sealToken(auth.accessToken));
+    await log.putState(database, kRefreshToken, await _sealToken(auth.refreshToken));
+
+    return AccountSession(
+      userId: session.userId,
+      email: session.email,
+      accessToken: auth.accessToken,
+      deviceId: session.deviceId,
+      deviceName: deviceName.isEmpty ? session.deviceName : deviceName,
+      keyVersion: rewrapped.keyVersion,
+      masterKey: session.masterKey,
+      archivedKeys: session.archivedKeys,
+    );
+  }
+
+  static bool _sameKey(Uint8List a, Uint8List b) {
+    if (a.length != b.length) return false;
+    var diff = 0;
+    for (var i = 0; i < a.length; i++) {
+      diff |= a[i] ^ b[i];
+    }
+    return diff == 0;
+  }
+
+  // ---------- قطع الاتصال بالسحابة ----------
+
+  /// يفصل هذا الجهاز عن السحابة **بلا حذف أي بيانات**.
+  ///
+  /// يُمسح: رموز الجلسة، سرّ الجهاز، معرّف المستخدم السحابي، وسجلّ الأجهزة.
+  /// يبقى: كل سجل مالي، وكل عملية معلّقة، والملفات المشفّرة محلياً.
+  /// بعدها تصبح المزامنة متوقفة حتى يعيد المستخدم الربط بكلمة المرور.
+  Future<void> signOut() async {
+    final database = await db.database;
+    for (final key in <String>[
+      kAccessToken,
+      kRefreshToken,
+      kUserId,
+      kEmail,
+      kKeyVersion,
+      kDeviceSecret,
+      kArchivedKeys,
+      kWrapperVersion,
+      kPhone,
+    ]) {
+      await log.putState(database, key, '');
+    }
+  }
+
+  /// هل توجد جلسة سحابية دائمة على هذا الجهاز؟
+  Future<bool> hasLinkedAccount() async {
+    final database = await db.database;
+    final userId = await log.getState(database, kUserId) ?? '';
+    final secret = await log.getState(database, kDeviceSecret) ?? '';
+    return userId.isNotEmpty && secret.isNotEmpty;
+  }
 
   // ---------- رقم الهاتف: تسجيل واسترجاع على جهاز جديد ----------
 

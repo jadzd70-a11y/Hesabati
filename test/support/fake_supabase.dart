@@ -29,6 +29,10 @@ class FakeSupabase {
   /// يمنع أي رد على هذا المسار قبل تنفيذه — محاكاة انقطاع قبل الوصول.
   bool offline = false;
 
+  /// آخر بريد فُتحت له جلسة — يستخدمه `PUT /auth/v1/user` ليعرف من يغيّر كلمته
+  /// (الخادم الحقيقي يعرف ذلك من رمز الجلسة؛ هنا الرموز ثابتة للتبسيط).
+  String? lastSessionEmail;
+
   /// صارم: لا يقبل تسجيل دخول لبريد غير مسجّل (السلوك الحقيقي).
   /// الافتراضي متسامح كي لا تتغيّر الاختبارات القديمة.
   bool strictUsers = false;
@@ -99,6 +103,7 @@ class FakeSupabase {
       }
       usersByEmail[email] = userId;
       passwordsByEmail[email] = (data['password'] as String?) ?? '';
+      lastSessionEmail = email;
       await _json(request, <String, Object?>{
         'access_token': 'token-abc',
         'refresh_token': 'refresh-abc',
@@ -122,11 +127,31 @@ class FakeSupabase {
         await _json(request, <String, Object?>{'error': 'invalid_grant'}, status: 400);
         return;
       }
+      lastSessionEmail = email;
       await _json(request, <String, Object?>{
         'access_token': 'token-abc',
         'refresh_token': 'refresh-abc',
         'user': <String, Object?>{'id': known ?? userId, 'email': email},
       });
+      return;
+    }
+
+    // تغيير كلمة المرور — يتطلب رمز جلسة، ويُحدّث «كلمة المرور على الخادم» فقط.
+    if (path == '/auth/v1/user' && request.method == 'PUT') {
+      final bearer = request.headers.value('Authorization') ?? '';
+      final target = lastSessionEmail;
+      if (!bearer.startsWith('Bearer ') || target == null) {
+        await _json(request, <String, Object?>{'message': 'unauthorized'}, status: 401);
+        return;
+      }
+      final data = body.isEmpty ? <String, Object?>{} : jsonDecode(body) as Map;
+      final next = (data['password'] as String?) ?? '';
+      if (next.length < 8) {
+        await _json(request, <String, Object?>{'message': 'weak_password'}, status: 422);
+        return;
+      }
+      passwordsByEmail[target] = next;
+      await _json(request, <String, Object?>{'user': <String, Object?>{'email': target}});
       return;
     }
 
