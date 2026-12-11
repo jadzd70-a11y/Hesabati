@@ -94,7 +94,12 @@ void main() {
 
     await cloud.syncNow();
 
-    expect(server.ops, hasLength(1), reason: 'العملية لم تُرفع من الخدمة');
+    expect(
+      server.ops,
+      hasLength(1),
+      reason: 'العملية لم تُرفع من الخدمة — الحالة: '
+          '${cloud.status.value.phase} / ${cloud.status.value.message}',
+    );
     expect(server.ops.first['op_id'], isA<String>());
     expect(await const OpLog().pendingCount(db), 0);
     expect(cloud.status.value.phase, SyncPhase.done,
