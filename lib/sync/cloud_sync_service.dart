@@ -72,8 +72,13 @@ class CloudSyncService {
           lastSyncAt: null,
         );
       }
-    } catch (_) {
-      // لا شبكة أو جلسة ملغاة: الحالة تبقى «محلي فقط».
+    } catch (e) {
+      // لا شبكة أو جلسة ملغاة: تبقى الحالة «محلي فقط» مع رسالة تُعرض للمستخدم.
+      status.value = SyncStatus(
+        phase: SyncPhase.offline,
+        pending: await _pending(),
+        message: 'تعذّر استئناف الجلسة السحابية ($e)',
+      );
     } finally {
       _booting = false;
     }

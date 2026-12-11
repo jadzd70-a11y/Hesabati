@@ -86,7 +86,11 @@ void main() {
     addTearDown(cloud.dispose);
 
     await cloud.boot();
-    expect(cloud.isLinked, isTrue, reason: 'الجلسة المحفوظة لم تُستأنف');
+    expect(
+      cloud.isLinked,
+      isTrue,
+      reason: 'الجلسة المحفوظة لم تُستأنف: ${cloud.status.value.message}',
+    );
 
     await cloud.syncNow();
 
@@ -137,7 +141,7 @@ void main() {
     final cloud = CloudSyncService.forTest(service: device, rest: rest());
     addTearDown(cloud.dispose);
     await cloud.boot();
-    expect(cloud.isLinked, isTrue);
+    expect(cloud.isLinked, isTrue, reason: '${cloud.status.value.message}');
 
     await cloud.detach();
     expect(cloud.isLinked, isFalse);
