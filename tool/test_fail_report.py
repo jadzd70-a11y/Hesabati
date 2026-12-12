@@ -14,6 +14,7 @@ def main() -> int:
     path = sys.argv[1] if len(sys.argv) > 1 else ''
     names: dict[int, str] = {}
     errors: list[str] = []
+    prints: list[str] = []
     failed: list[str] = []
     passed = 0
     total_failure = False
@@ -42,6 +43,10 @@ def main() -> int:
                 test_id = event.get('testID')
                 name = names.get(test_id, f'#{test_id}')
                 errors.append(f'FAIL {name}\n  {event.get("error", "").strip()}')
+            elif kind == 'print':
+                message = (event.get('message') or '').rstrip()
+                if message:
+                    prints.append(message)
             elif kind == 'testDone':
                 test_id = event.get('testID')
                 result = event.get('result')
@@ -61,6 +66,9 @@ def main() -> int:
     if unique_failed:
         out.append('FAILED TESTS:')
         out.extend(f'  - {n}' for n in unique_failed)
+    if prints and total_failure:
+        out.append('OUTPUT (tail):')
+        out.extend(prints[-60:])
     out.append(f'SUMMARY: passed={passed} failed={len(unique_failed)} '
                f'suite_success={not total_failure}')
     text = '\n'.join(out)
