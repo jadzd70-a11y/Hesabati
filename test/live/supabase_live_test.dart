@@ -655,6 +655,60 @@ void main() {
           'action': 'create', 'details': 'إضافة مصروف', 'created_at': nowIso,
         }
       ),
+      // بقية الجداول المالية — «كل البيانات» يعني كل الجداول لا عيّنة منها.
+      (
+        'shop_expenses',
+        'live-se-$stamp',
+        <String, Object?>{
+          'uuid': 'live-se-$stamp', 'date': '2026-12-12', 'amount': 33.0,
+          'note': 'منظفات', 'created_at': nowIso,
+        }
+      ),
+      (
+        'shop_goods',
+        'live-sg-$stamp',
+        <String, Object?>{
+          'uuid': 'live-sg-$stamp', 'date': '2026-12-12', 'amount': 300.0,
+          'note': 'سلع', 'created_at': nowIso,
+        }
+      ),
+      (
+        'home_income',
+        'live-hi-$stamp',
+        <String, Object?>{
+          'uuid': 'live-hi-$stamp', 'date': '2026-12-12', 'amount': 150.0,
+          'note': 'دخل إضافي', 'created_at': nowIso,
+        }
+      ),
+      (
+        'home_purchases',
+        'live-hp-$stamp',
+        <String, Object?>{
+          'uuid': 'live-hp-$stamp', 'date': '2026-12-12', 'amount': 210.0,
+          'note': 'مشتريات', 'created_at': nowIso,
+        }
+      ),
+      (
+        'home_goods',
+        'live-hg-$stamp',
+        <String, Object?>{
+          'uuid': 'live-hg-$stamp', 'date': '2026-12-12', 'amount': 95.0,
+          'note': 'سلع بيت', 'created_at': nowIso,
+        }
+      ),
+      (
+        'transfers',
+        'live-tr-$stamp',
+        <String, Object?>{
+          'uuid': 'live-tr-$stamp', 'kind': 'home_to_bank', 'date': '2026-12-12',
+          'amount': 250.0, 'note': 'تحويل', 'created_at': nowIso,
+        }
+      ),
+      (
+        'openings',
+        'savings',
+        <String, Object?>{'box': 'savings', 'amount': 600.0}
+      ),
     ];
     for (final (entity, key, after) in rows) {
       await dbA.insert(entity, after);
@@ -676,7 +730,7 @@ void main() {
     final localIds = (await dbA.query('_ops', columns: <String>['op_id']))
         .map((r) => '${r['op_id']}')
         .toSet();
-    expect(localIds, hasLength(4));
+    expect(localIds, hasLength(rows.length));
 
     // الخادم الحقيقي استلم نفس العمليات، مشفّرة فقط.
     final serverRows = await client.pullOps(session: raw(created.session));
@@ -723,6 +777,19 @@ void main() {
     expect(bank, hasLength(1), reason: 'البنك لم يُستعد');
     expect((bank.first['amount'] as num).toDouble(), 5000.0);
     expect(await dbB.query('audit_log'), hasLength(1), reason: 'سجل التعديلات لم يُستعد');
+    for (final table in <String>[
+      'shop_expenses',
+      'shop_goods',
+      'home_income',
+      'home_purchases',
+      'home_goods',
+      'transfers',
+    ]) {
+      expect(await dbB.query(table), hasLength(1), reason: '$table لم يُستعد');
+    }
+    final savings = await dbB.query('openings', where: 'box = ?', whereArgs: <Object?>['savings']);
+    expect(savings, hasLength(1), reason: 'رصيد المدخرات لم يُستعد');
+    expect((savings.first['amount'] as num).toDouble(), 600.0);
 
     // ---- كلمة مرور خاطئة على جهاز ثالث: لا وصول ولا تغيير ----
     final devC = DatabaseService(p.join(root.path, 'device_c.db'));
