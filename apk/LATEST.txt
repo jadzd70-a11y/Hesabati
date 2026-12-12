@@ -1,0 +1,9 @@
+Hesabati — أحدث حزمة معاينة
+===========================
+file   : apk/hesabati-preview-v1.1.2+8-arm64.apk
+sha256 : a3ed0aa0b7b8ed95b1bb8023c55619b35ed613cc5dbe85e4614961946fb8bf8e
+size   : 26,572,780 bytes
+commit : 6bbbd6a
+package: ma.hesabati.preview (1.1.2+8, arm64-v8a, Android 9+)
+url    : https://github.com/jadzd70-a11y/Hesabati/raw/arena/a2fb9b3b-hesabati/apk/hesabati-preview-v1.1.2+8-arm64.apk
+guide  : docs/INSTALL_AND_USE_AR.md
