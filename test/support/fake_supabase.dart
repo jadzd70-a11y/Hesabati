@@ -237,6 +237,18 @@ class FakeSupabase {
     }
 
     // ---------- رمز البريد (OTP) ----------
+    if (path == '/auth/v1/resend' && request.method == 'POST') {
+      final data = body.isEmpty ? <String, Object?>{} : jsonDecode(body) as Map;
+      final email = '${data['email'] ?? ''}'.toLowerCase();
+      if (!usersByEmail.containsKey(email)) {
+        await _json(request, <String, Object?>{'message': 'user not found'}, status: 422);
+        return;
+      }
+      emailOtps[email] = '246810';
+      await _json(request, <String, Object?>{});
+      return;
+    }
+
     if (path == '/auth/v1/recover' && request.method == 'POST') {
       final data = body.isEmpty ? <String, Object?>{} : jsonDecode(body) as Map;
       final email = '${data['email'] ?? ''}'.toLowerCase();

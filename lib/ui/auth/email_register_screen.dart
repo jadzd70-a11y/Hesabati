@@ -160,6 +160,33 @@ class _EmailRegisterScreenState extends State<EmailRegisterScreen> {
     }
   }
 
+  /// إعادة إرسال رابط تأكيد البريد — للحالة التي يطلب فيها المشروع التأكيد.
+  Future<void> _resendConfirmation() async {
+    final email = _email.text.trim().toLowerCase();
+    if (!email.contains('@')) {
+      setState(() => _error = 'بريد إلكتروني غير صالح');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final rest = SupabaseRestClient(config: widget.config);
+    try {
+      await rest.resendConfirmation(email: email);
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _info = 'أُعيد إرسال رابط التأكيد إلى $email. تحقّق من بريدك.';
+      });
+    } on HttpTransportException catch (e) {
+      if (mounted) setState(() {
+        _busy = false;
+        _error = friendlyAuthError(e);
+      });
+    }
+  }
+
   Future<void> _continue() async {
     final local = await widget.auth.findByEmail(_email.text.trim());
     if (local == null) return;
@@ -288,11 +315,16 @@ class _EmailRegisterScreenState extends State<EmailRegisterScreen> {
             if (_info != null) ...<Widget>[
               const SizedBox(height: 12),
               Text(_info!, style: const TextStyle(height: 1.6)),
-              if (_recoveryKey == null)
+              if (_recoveryKey == null) ...<Widget>[
+                TextButton(
+                  onPressed: _busy ? null : _resendConfirmation,
+                  child: const Text('إعادة إرسال رابط التأكيد'),
+                ),
                 TextButton(
                   onPressed: () => Navigator.of(context).pop(),
                   child: const Text('رجوع إلى تسجيل الدخول'),
                 ),
+              ],
             ],
           ],
         ),

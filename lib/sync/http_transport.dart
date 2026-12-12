@@ -222,6 +222,16 @@ class SupabaseRestClient {
     );
   }
 
+  /// يعيد إرسال رابط تأكيد البريد (يُستخدم فقط إن كان المشروع يطلب التأكيد).
+  Future<void> resendConfirmation({required String email}) async {
+    await _send(
+      'POST',
+      _uri('/auth/v1/resend'),
+      headers: _baseHeaders,
+      body: <String, Object?>{'type': 'signup', 'email': email},
+    );
+  }
+
   /// يتحقق من رمز استرجاع الكود (`type=recovery`) ويعيد جلسة مؤقتة.
   Future<SupabaseSession> verifyRecoveryOtp({
     required String email,

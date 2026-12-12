@@ -1173,7 +1173,7 @@ class AccountService {
       );
     } on HttpTransportException catch (e) {
       // نعرض رمز GoTrue الحقيقي بدل رسالة عامة.
-      throw AccountException(friendlyAuthError(e));
+      throw AccountException('فشل إنشاء الحساب — ${friendlyAuthError(e)}');
     }
 
     if (auth.accessToken.isEmpty) {
@@ -1220,7 +1220,7 @@ class AccountService {
     try {
       auth = await rest.signIn(email: cleanEmail, password: password);
     } on HttpTransportException catch (e) {
-      throw AccountException(friendlyAuthError(e));
+      throw AccountException('فشل تسجيل الدخول — ${friendlyAuthError(e)}');
     }
 
     Map<String, Object?>? keysJson;
