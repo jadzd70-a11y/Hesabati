@@ -3,21 +3,25 @@ import 'package:flutter/services.dart';
 
 import '../../sync/account_service.dart';
 
-/// إنشاء حساب برقم الهاتف + رمز PIN.
+/// إنشاء حساب Hesabati برقم الهاتف + كلمة مرور (مثل فيسبوك).
 ///
-/// لماذا هذا المسار؟ لأنه المسار الوحيد الذي يمنح المستخدم **استرجاعاً حقيقياً**
-/// لو نسي كلمة المرور أو غيّر هاتفه: الدخول لاحقاً ممكن برقم الهاتف + مفتاح
-/// الاسترجاع وحدهما، بلا بريد ولا خادم بريد. المفتاح الرئيسي (E2EE) لا يغادر
-/// الجهاز، والسحابة ترى مغلّفات مشفّرة فقط.
+/// - الهوية: رقم الهاتف (بريد تقني مشتق منه، لا يظهر للمستخدم).
+/// - الدخول على أي هاتف جديد: الرقم + كلمة المرور — بلا مفتاح استرجاع.
+/// - المفتاح الرئيسي (E2EE) يُغلَّف بكلمة المرور على الجهاز، ولا يصل للخادم.
+/// - مفتاح الاسترجاع يبقى احتياطياً يُعرض مرة واحدة، وليس شرطاً للدخول.
 class CloudPhoneAccountScreen extends StatefulWidget {
   const CloudPhoneAccountScreen({
     super.key,
     required this.account,
     required this.deviceName,
+    this.firstSync,
   });
 
   final AccountService account;
   final String deviceName;
+
+  /// لقطة أولى للمزامنة بعد التسجيل: «محمي» لا تُقال قبل أن تُرفع البيانات.
+  final Future<String?> Function(AccountSession session)? firstSync;
 
   @override
   State<CloudPhoneAccountScreen> createState() => _CloudPhoneAccountScreenState();
@@ -25,27 +29,28 @@ class CloudPhoneAccountScreen extends StatefulWidget {
 
 class _CloudPhoneAccountScreenState extends State<CloudPhoneAccountScreen> {
   final TextEditingController _phone = TextEditingController();
-  final TextEditingController _pin = TextEditingController();
-  final TextEditingController _pin2 = TextEditingController();
+  final TextEditingController _password = TextEditingController();
+  final TextEditingController _password2 = TextEditingController();
 
   bool _busy = false;
   String? _error;
   String? _recoveryKey;
   AccountSession? _session;
+  String? _syncState;
 
   @override
   void dispose() {
     _phone.dispose();
-    _pin.dispose();
-    _pin2.dispose();
+    _password.dispose();
+    _password2.dispose();
     super.dispose();
   }
 
   String? _validate() {
     final digits = _phone.text.replaceAll(RegExp(r'[^0-9]'), '');
     if (digits.length < 8) return 'رقم الهاتف غير مكتمل';
-    if (_pin.text.length < 6) return 'رمز PIN يجب أن يكون 6 أرقام على الأقل';
-    if (_pin.text != _pin2.text) return 'الرمزان غير متطابقين';
+    if (_password.text.length < 8) return 'كلمة المرور 8 أحرف على الأقل';
+    if (_password.text != _password2.text) return 'كلمتا المرور غير متطابقتين';
     return null;
   }
 
@@ -60,9 +65,9 @@ class _CloudPhoneAccountScreenState extends State<CloudPhoneAccountScreen> {
       _error = null;
     });
     try {
-      final result = await widget.account.registerWithPhone(
+      final result = await widget.account.registerWithPhonePassword(
         phone: _phone.text.trim(),
-        pin: _pin.text,
+        password: _password.text,
         deviceName: widget.deviceName,
       );
       if (!mounted) return;
@@ -70,7 +75,11 @@ class _CloudPhoneAccountScreenState extends State<CloudPhoneAccountScreen> {
         _session = result.session;
         _recoveryKey = result.recoveryKey;
         _busy = false;
+        _syncState = 'جارٍ رفع بياناتك إلى السحابة…';
       });
+      final syncMessage = await widget.firstSync?.call(result.session);
+      if (!mounted) return;
+      setState(() => _syncState = syncMessage ?? 'تم تسجيل جهازك في حسابك.');
     } on AccountException catch (e) {
       if (!mounted) return;
       setState(() {
@@ -179,19 +188,20 @@ class _CloudPhoneAccountScreenState extends State<CloudPhoneAccountScreen> {
                     ),
                     const SizedBox(height: 12),
                     TextField(
-                      controller: _pin,
+                      controller: _password,
                       obscureText: true,
-                      keyboardType: TextInputType.number,
+                      textDirection: TextDirection.ltr,
                       decoration: const InputDecoration(
-                        labelText: 'رمز PIN (6 أرقام على الأقل)',
+                        labelText: 'كلمة المرور (8 أحرف على الأقل)',
+                        helperText: 'بها تدخل من أي هاتف جديد — لا تُرسل للخادم كبياناتك',
                       ),
                     ),
                     const SizedBox(height: 12),
                     TextField(
-                      controller: _pin2,
+                      controller: _password2,
                       obscureText: true,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(labelText: 'تأكيد الرمز'),
+                      textDirection: TextDirection.ltr,
+                      decoration: const InputDecoration(labelText: 'تأكيد كلمة المرور'),
                     ),
                     const SizedBox(height: 16),
                     FilledButton(
@@ -200,15 +210,25 @@ class _CloudPhoneAccountScreenState extends State<CloudPhoneAccountScreen> {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'رمز PIN يفتح بياناتك على هذا الجهاز، ولا يُرسل للخادم.',
+                      'كلمة المرور تفتح مفاتيحك على جهازك فقط؛ الخادم لا يرى بياناتك. '
+                      'بعد التسجيل ستظهر لك حالة «محمي» عند اكتمال أول رفع.',
                       style: theme.textTheme.bodySmall,
                     ),
+                    if (_syncState != null) ...<Widget>[
+                      const SizedBox(height: 8),
+                      Text(_syncState!, style: theme.textTheme.bodySmall),
+                    ],
                   ],
                 ),
               ),
             ),
           ],
           if (_recoveryKey != null) _keyCard(theme),
+          if (_recoveryKey != null && _syncState != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Text(_syncState!, style: theme.textTheme.bodyMedium),
+            ),
           if (_error != null)
             Padding(
               padding: const EdgeInsets.only(top: 12),

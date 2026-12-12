@@ -193,6 +193,7 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
             builder: (_) => CloudPhoneAccountScreen(
               account: _account!,
               deviceName: _deviceName,
+              firstSync: _firstSyncReport,
             ),
           ),
         );
@@ -218,6 +219,25 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
         });
         _startSync(session);
       });
+
+  /// أول جولة مزامنة بعد التسجيل: «محمي» لا تُقال قبل نجاحها فعلاً.
+  Future<String?> _firstSyncReport(AccountSession session) async {
+    final coordinator = SyncCoordinator(
+      service: widget.service,
+      account: session,
+      rest: _rest,
+    );
+    try {
+      final status = await coordinator.syncNow();
+      if (status.phase == SyncPhase.done) {
+        return 'تمت حماية حسابك: البيانات مرفوعة ومتزامنة.';
+      }
+      return 'تم إنشاء الحساب، لكن الرفع لم يكتمل (${status.label}). '
+          'ستُكمل المزامنة تلقائياً عند توفر الشبكة.';
+    } finally {
+      coordinator.dispose();
+    }
+  }
 
   Future<void> _openActivity() async {
     await Navigator.of(context).push<void>(
@@ -493,7 +513,7 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
                 OutlinedButton.icon(
                   onPressed: _busyLabel == null ? _registerWithPhone : null,
                   icon: const Icon(Icons.phone_iphone, size: 18),
-                  label: const Text('إنشاء حساب برقم الهاتف (استرجاع مضمون)'),
+                  label: const Text('إنشاء حساب برقم الهاتف (دخول سهل)'),
                 ),
                 const SizedBox(height: 8),
                 OutlinedButton.icon(
