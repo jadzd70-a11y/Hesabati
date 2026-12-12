@@ -101,8 +101,8 @@ void main() {
         findsNWidgets(4),
       );
       Navigator.of(tester.element(find.byType(EmailRegisterScreen))).pop();
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+      expect(find.byType(EmailRegisterScreen), findsNothing);
       expect(find.byType(LoginScreen), findsOneWidget);
 
       // 3) الحساب القديم: الرقم + الرمز يفتحان نفس الحساب بلا أي تغيير في بياناته.
@@ -112,7 +112,10 @@ void main() {
       );
       await tester.enterText(loginFields.at(0), '0612345678');
       await tester.enterText(loginFields.at(1), '2580');
-      await tester.tap(find.byType(PrimaryButton));
+      await tester.tap(find.descendant(
+        of: find.byType(LoginScreen),
+        matching: find.byType(PrimaryButton),
+      ));
       await tester.pump();
       await _pumpRealAsync(
         tester,
