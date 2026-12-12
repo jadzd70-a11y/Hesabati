@@ -5,7 +5,7 @@ import '../../data/app_database.dart';
 import '../../data/auth_repository.dart';
 import '../../sync/account_service.dart';
 import '../../sync/http_transport.dart';
-import '../../sync/identity.dart' show phoneAccountEmail;
+import '../../sync/identity.dart';
 import '../../sync/sync_coordinator.dart';
 import '../widgets.dart';
 import 'auth_scaffold.dart';
@@ -91,7 +91,7 @@ class _CloudRestoreScreenState extends State<CloudRestoreScreen> {
 
       // 1) تحقّق مسبق من بيانات الحساب قبل إنشاء أي شيء محلياً.
       await rest.signIn(
-        email: phoneAccountEmail(phone),
+        email: CloudIdentity.phoneAccountEmail(phone),
         password: password,
       );
 
