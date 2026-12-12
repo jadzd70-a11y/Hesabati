@@ -94,8 +94,11 @@ void main() {
         settings['sms_twilio_account_sid'] != null &&
             '${settings['sms_twilio_account_sid']}'.isNotEmpty;
     // حالة فقط — لا قيم ولا أسرار.
+    final smtpConfigured = settings['smtp_host'] != null &&
+        '${settings['smtp_host']}'.isNotEmpty;
     print('AUTH SETTINGS: email_provider=$emailEnabled '
         'autoconfirm=$autoconfirm signup_disabled=$signupDisabled '
+        'smtp_configured=$smtpConfigured '
         'phone_provider=$phoneProvider sms_twilio_configured=$smsTwilioConfigured');
 
     if (!emailEnabled) {
@@ -1075,13 +1078,125 @@ void main() {
     try {
       await svcC.requestPasswordResetCode(email);
       // ignore: avoid_print
-      print('EMAIL OTP REQUEST: accepted by server (delivery not verified without SMTP)');
+      print('RECOVERY REQUEST: accepted by server (delivery not verified without SMTP)');
     } on HttpTransportException catch (e) {
       // ignore: avoid_print
       print('EMAIL OTP REQUEST: server replied ${e.statusCode} (no delivery attempt)');
     }
 
     await devA.close();
+    await devB.close();
+    await devC.close();
+  }, skip: missing);
+
+  test('13) مسار التطبيق كاملاً بالبريد: تسجيل ← دخول جهاز جديد ← مزامنة ← إعادة فتح ← تغيير الكود', () async {
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfi;
+
+    final root = await Directory.systemTemp.createTemp('hesabati_live_app_');
+    addTearDown(() {
+      try {
+        root.deleteSync(recursive: true);
+      } catch (_) {}
+    });
+
+    final client = rest!;
+    final email = 'hesabati.app.$stamp@$domain';
+    const pass = 'Hesabati-App-2027';
+    const newPass = 'Hesabati-App-2028';
+
+    // 1) التسجيل كما يفعل التطبيق تماماً (signUp بكلمة مرور، لا Magic Link).
+    final devA = DatabaseService(p.join(root.path, 'app_a.db'));
+    final svcA = AccountService(rest: client, db: devA);
+    final created = await svcA.registerWithEmailPassword(
+      email: email,
+      password: pass,
+      fullName: 'مسار التطبيق',
+      deviceName: 'هاتف أ',
+      iterations: 200,
+      emailRedirectTo: 'ma.hesabati.preview://auth-callback',
+    );
+    expect(created.session, isNotNull,
+        reason: 'لا جلسة بعد التسجيل ⇒ المشروع يطلب تأكيد البريد (SMTP مطلوب)');
+    final sessionA = created.session!;
+
+    // 2) بيانات محلية + مزامنة حقيقية (Push ثم Pull) — ثم «إغلاق التطبيق وفتحه».
+    final coordA = SyncCoordinator(service: devA, account: sessionA, rest: client);
+    final statusA = await coordA.syncNow();
+    coordA.dispose();
+    expect(statusA.phase, SyncPhase.done, reason: 'فشل مزامنة أول جهاز: ${statusA.label}');
+    await devA.close();
+
+    // 3) إعادة فتح التطبيق على نفس الجهاز: الجلسة تُستعاد من الحالة المحلية
+    //    ثم يسحب كل شيء — بلا أي بريد ولا رابط.
+    final devA2 = DatabaseService(p.join(root.path, 'app_a.db'));
+    final svcA2 = AccountService(rest: client, db: devA2);
+    final resumed = await svcA2.loginWithEmailPassword(
+      email: email,
+      password: pass,
+      deviceName: 'هاتف أ',
+    );
+    expect(resumed.userId, sessionA.userId);
+    expect(resumed.masterKey, sessionA.masterKey);
+    expect(resumed.freshRecoveryKey, isNull,
+        reason: 'طُلب مفتاح استرداد جديد في دخول عادي');
+    final coordA2 = SyncCoordinator(service: devA2, account: resumed, rest: client);
+    final statusA2 = await coordA2.syncNow();
+    coordA2.dispose();
+    expect(statusA2.phase, SyncPhase.done, reason: statusA2.label);
+    await devA2.close();
+
+    // 4) جهاز ثانٍ (كما يفعل التطبيق: دخول ثم مزامنة).
+    final devB = DatabaseService(p.join(root.path, 'app_b.db'));
+    final svcB = AccountService(rest: client, db: devB);
+    final sessionB = await svcB.loginWithEmailPassword(
+      email: email,
+      password: pass,
+      deviceName: 'هاتف ب',
+    );
+    expect(sessionB.masterKey, sessionA.masterKey);
+    final coordB = SyncCoordinator(service: devB, account: sessionB, rest: client);
+    final statusB = await coordB.syncNow();
+    coordB.dispose();
+    expect(statusB.phase, SyncPhase.done, reason: statusB.label);
+
+    // 5) تغيير الكود: إعادة لفّ نفس المفتاح ثم تغيير الكلمة على الخادم.
+    final keysRaw = await client.fetchKeyring(_rawSession(sessionB));
+    final keys = WrappedKeySet.fromJson(keysRaw!);
+    final rewrapped = Keyring.rewrapPassword(
+      keys: keys,
+      masterKey: sessionB.masterKey,
+      password: newPass,
+      userId: sessionB.userId,
+      iterations: keys.iterations,
+    );
+    await client.upsertKeyring(
+      session: _rawSession(sessionB),
+      keyring: rewrapped.toJson(),
+    );
+    await client.updatePassword(session: _rawSession(sessionB), password: newPass);
+
+    final devC = DatabaseService(p.join(root.path, 'app_c.db'));
+    final svcC = AccountService(rest: client, db: devC);
+    final afterChange = await svcC.loginWithEmailPassword(
+      email: email,
+      password: newPass,
+      deviceName: 'هاتف ج',
+    );
+    expect(afterChange.masterKey, sessionA.masterKey,
+        reason: 'تغيير الكود أفقد مفتاح التشفير');
+    expect(afterChange.freshRecoveryKey, isNull);
+
+    // 6) مسار الاسترجاع الحقيقي: يجب أن يطلب /recover لا /otp (Magic Link).
+    try {
+      await svcC.requestPasswordResetCode(email);
+      // ignore: avoid_print
+      print('RECOVERY REQUEST: accepted by /auth/v1/recover (no magic link sent)');
+    } on AccountException catch (e) {
+      // ignore: avoid_print
+      print('RECOVERY REQUEST: server said: ${e.message}');
+    }
+
     await devB.close();
     await devC.close();
   }, skip: missing);

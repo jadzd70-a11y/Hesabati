@@ -57,6 +57,19 @@ class FakeSupabase {
   /// رموز البريد المرسلة: بريد → رمز (كي يحاكي الاختبار ما يصل للمستخدم).
   final Map<String, String> emailOtps = <String, String>{};
 
+  /// البُرد المؤكَّدة (GoTrue: email_confirmed_at != null).
+  /// عند `requireEmailConfirmation` يبقى الحساب غير مؤكد حتى التأكيد.
+  final Set<String> confirmedEmails = <String>{};
+
+  /// يحاكي ضغط المستخدم رابط التأكيد في بريده.
+  void confirmEmail(String email) => confirmedEmails.add(email.trim().toLowerCase());
+
+  /// آخر مسار طلب رمز: هل استُخدم magic-link (/otp) أم استرجاع الكود (/recover)؟
+  bool get usedMagicLinkEndpoint =>
+      requestLog.any((line) => line.contains('/auth/v1/otp'));
+  bool get usedRecoveryEndpoint =>
+      requestLog.any((line) => line.contains('/auth/v1/recover'));
+
   /// ميتاداتا المستخدم كما خزّنها signUp (الاسم الكامل…).
   final Map<String, Map<String, Object?>> userMetadata =
       <String, Map<String, Object?>>{};
@@ -134,6 +147,7 @@ class FakeSupabase {
       usersByEmail[email] = userId;
       passwordsByEmail[email] = (data['password'] as String?) ?? '';
       lastSessionEmail = email;
+      if (!requireEmailConfirmation) confirmedEmails.add(email);
       if (requireEmailConfirmation) {
         await _json(request, <String, Object?>{
           'id': userId,
@@ -180,11 +194,37 @@ class FakeSupabase {
       if (strictUsers &&
           stored != null &&
           stored != ((data['password'] as String?) ?? '')) {
-        await _json(request, <String, Object?>{'error': 'invalid_grant'}, status: 400);
+        await _json(
+          request,
+          <String, Object?>{
+            'error': 'invalid_grant',
+            'error_description': 'Invalid login credentials',
+          },
+          status: 400,
+        );
         return;
       }
       if (known == null && strictUsers) {
-        await _json(request, <String, Object?>{'error': 'invalid_grant'}, status: 400);
+        await _json(
+          request,
+          <String, Object?>{
+            'error': 'invalid_grant',
+            'error_description': 'Invalid login credentials',
+          },
+          status: 400,
+        );
+        return;
+      }
+      if (requireEmailConfirmation && !confirmedEmails.contains(email)) {
+        await _json(
+          request,
+          <String, Object?>{
+            'code': 400,
+            'error_code': 'email_not_confirmed',
+            'msg': 'Email not confirmed',
+          },
+          status: 400,
+        );
         return;
       }
       lastSessionEmail = email;
@@ -197,7 +237,7 @@ class FakeSupabase {
     }
 
     // ---------- رمز البريد (OTP) ----------
-    if (path == '/auth/v1/otp' && request.method == 'POST') {
+    if (path == '/auth/v1/recover' && request.method == 'POST') {
       final data = body.isEmpty ? <String, Object?>{} : jsonDecode(body) as Map;
       final email = '${data['email'] ?? ''}'.toLowerCase();
       if (!usersByEmail.containsKey(email)) {
@@ -214,6 +254,11 @@ class FakeSupabase {
       final data = body.isEmpty ? <String, Object?>{} : jsonDecode(body) as Map;
       final email = '${data['email'] ?? ''}'.toLowerCase();
       final token = '${data['token'] ?? data['token_hash'] ?? ''}';
+      final type = '${data['type'] ?? 'email'}';
+      if (type != 'recovery' && type != 'email' && type != 'signup') {
+        await _json(request, <String, Object?>{'message': 'invalid type'}, status: 400);
+        return;
+      }
       final expected = emailOtps[email];
       if (expected == null || token != expected) {
         await _json(request, <String, Object?>{'message': 'invalid token'}, status: 403);

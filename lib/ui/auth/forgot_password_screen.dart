@@ -66,12 +66,16 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
     SupabaseRestClient? rest;
     try {
       rest = SupabaseRestClient(config: widget.config);
-      await rest.sendEmailOtp(email: email);
+      await rest.sendPasswordRecovery(
+        email: email,
+        redirectTo: 'ma.hesabati.preview://auth-callback',
+      );
       if (!mounted) return;
       setState(() {
         _sent = true;
         _busy = false;
-        _info = 'أُرسل رمز تحقق إلى $email. أدخله مع الكود السري الجديد.';
+        _info = 'أُرسلت رسالة استرجاع إلى $email. أدخل الرمز الموجود فيها '
+            'مع الكود السري الجديد.';
       });
     } on AccountException catch (e) {
       if (mounted) setState(() {
@@ -83,7 +87,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
         _busy = false;
         _error = e.isOffline
             ? 'لا يوجد اتصال بالإنترنت.'
-            : 'تعذّر إرسال الرمز (${e.statusCode}).';
+            : friendlyAuthError(e);
       });
     } catch (e) {
       if (mounted) setState(() {
@@ -158,7 +162,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
         _busy = false;
         _error = e.isOffline
             ? 'لا يوجد اتصال بالإنترنت.'
-            : 'تعذّر إكمال الاسترجاع (${e.statusCode}). لم يتغيّر شيء.';
+            : friendlyAuthError(e);
       });
     } catch (e) {
       if (mounted) setState(() {

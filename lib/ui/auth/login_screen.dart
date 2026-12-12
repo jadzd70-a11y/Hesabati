@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/theme.dart';
 import '../../data/app_database.dart';
@@ -108,9 +109,20 @@ class _LoginScreenState extends State<LoginScreen> {
         cloudLoginEmail: session.email,
       );
 
-      // 4) جولة سحب واحدة قبل فتح التطبيق.
+      // 4) أول دخول بعد تأكيد البريد: مفتاح استرداد جديد يُعرض مرة واحدة.
+      final freshKey = session.freshRecoveryKey;
+      if (freshKey != null && mounted) {
+        await _showFreshRecoveryKey(freshKey);
+      }
+
+      // 5) جولة سحب واحدة قبل فتح التطبيق — فشلها لا يمنع الدخول
+      //    (المزامنة تعود تلقائياً داخل التطبيق).
       coordinator = SyncCoordinator(service: service, account: session, rest: rest);
-      await coordinator.syncNow();
+      try {
+        await coordinator.syncNow();
+      } catch (_) {
+        // البيانات محلية والجلسة سليمة؛ المزامنة ستُعاد من شاشة التطبيق.
+      }
 
       if (!mounted) return;
       await widget.onAuthenticated(local);
@@ -120,7 +132,7 @@ class _LoginScreenState extends State<LoginScreen> {
       if (mounted) {
         setState(() => _error = e.isOffline
             ? 'لا يوجد اتصال بالإنترنت. تحقّق من الشبكة وأعد المحاولة.'
-            : 'تعذّر التحقق (${e.statusCode}). لم يتغيّر شيء.');
+            : friendlyAuthError(e));
       }
     } catch (e) {
       if (mounted) setState(() => _error = 'تعذّر الدخول: $e');
@@ -129,6 +141,57 @@ class _LoginScreenState extends State<LoginScreen> {
       await service?.close();
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  /// يعرض مفتاح الاسترداد الجديد مرة واحدة (أول دخول بعد تأكيد البريد).
+  Future<void> _showFreshRecoveryKey(String key) async {
+    await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => AlertDialog(
+        title: const Text('مفتاح الاسترداد — يُعرض مرة واحدة'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            const Text(
+              'احفظ هذا المفتاح في مكان آمن. هو وسيلتك الوحيدة لاستعادة بياناتك '
+              'المشفّرة إن نسيت الكود السري على هاتف جديد. لن يُعرض مرة أخرى.',
+              style: TextStyle(height: 1.6, fontSize: 12.5),
+            ),
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF1F8E9),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: SelectableText(
+                key,
+                textDirection: TextDirection.ltr,
+                style: const TextStyle(
+                  fontFamily: 'monospace',
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ],
+        ),
+        actions: <Widget>[
+          TextButton.icon(
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: key));
+            },
+            icon: const Icon(Icons.copy_rounded, size: 18),
+            label: const Text('نسخ'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('حفظته — متابعة'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _legacyLocalLogin() async {

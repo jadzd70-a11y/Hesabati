@@ -30,13 +30,38 @@ class SupabaseConfig {
 
 class HttpTransportException implements Exception {
   final int statusCode;
+
+  /// جسم الرد كما وصل (يُستخدم في التشخيص ولا يُعرض للمستخدم كاملاً).
   final String message;
-  const HttpTransportException(this.statusCode, this.message);
+
+  /// رمز الخطأ من GoTrue/PostgREST (مثل invalid_credentials، email_not_confirmed).
+  final String? errorCode;
+
+  /// نص الخطأ البشري من الخادم (msg / message / error_description).
+  final String? errorText;
+
+  const HttpTransportException(
+    this.statusCode,
+    this.message, {
+    this.errorCode,
+    this.errorText,
+  });
+
   @override
-  String toString() => 'HTTP $statusCode: $message';
+  String toString() =>
+      'HTTP $statusCode${errorCode == null ? '' : ' [$errorCode]'}: '
+      '${errorText ?? message}';
 
   /// فشل شبكة/اتصال ⇒ يُعامل كـ"بلا إنترنت" ويُعاد المحاولة.
   bool get isOffline => statusCode == 0 || statusCode >= 500;
+
+  /// سطر تشخيص قصير للمستخدم: رمز الخطأ الحقيقي لا رسالة عامة.
+  String get diagnostic {
+    final code = errorCode;
+    final text = errorText;
+    if (code == null && text == null) return '';
+    return '${code == null ? '' : '[$code] '}${text ?? ''}'.trim();
+  }
 }
 
 class SupabaseSession {
@@ -104,7 +129,7 @@ class SupabaseRestClient {
     final text = await utf8.decoder.bind(response).join();
     final status = response.statusCode;
     if (status < 200 || status >= 300) {
-      throw HttpTransportException(status, text.isEmpty ? 'فشل الطلب' : text);
+      throw _errorFrom(status, text);
     }
     if (text.trim().isEmpty) return <String, Object?>{};
     final decoded = jsonDecode(text);
@@ -113,12 +138,39 @@ class SupabaseRestClient {
     return <String, Object?>{'value': decoded};
   }
 
+  /// يستخرج رمز الخطأ ورسالته من رد GoTrue/PostgREST بدل إخفاء السبب.
+  static HttpTransportException _errorFrom(int status, String body) {
+    String? code;
+    String? text;
+    if (body.trim().isNotEmpty) {
+      try {
+        final decoded = jsonDecode(body);
+        if (decoded is Map) {
+          final map = decoded.cast<String, Object?>();
+          final rawCode = map['error_code'] ?? map['error'] ?? map['code'];
+          if (rawCode != null) code = rawCode.toString();
+          final rawText = map['msg'] ?? map['message'] ?? map['error_description'];
+          if (rawText != null) text = rawText.toString();
+        }
+      } catch (_) {
+        // رد غير JSON (بوابة/شبكة) — نحتفظ بالنص كما هو.
+      }
+    }
+    return HttpTransportException(
+      status,
+      body.isEmpty ? 'فشل الطلب' : body,
+      errorCode: code,
+      errorText: text,
+    );
+  }
+
   // ---------- المصادقة (GoTrue) ----------
 
   Future<SupabaseSession> signUp({
     required String email,
     required String password,
     String? fullName,
+    String? emailRedirectTo,
   }) async {
     final result = await _send(
       'POST',
@@ -129,6 +181,8 @@ class SupabaseRestClient {
         'password': password,
         if (fullName != null && fullName.trim().isNotEmpty)
           'data': <String, Object?>{'full_name': fullName.trim()},
+        if (emailRedirectTo != null && emailRedirectTo.isNotEmpty)
+          'options': <String, Object?>{'email_redirect_to': emailRedirectTo},
       },
     );
     // مشروع يطلب تأكيد البريد: يُعيد GoTrue هوية المستخدم بلا رمز وصول.
@@ -149,18 +203,27 @@ class SupabaseRestClient {
     return _sessionFrom(result, email);
   }
 
-  /// يرسل رمز تحقق إلى البريد (GoTrue OTP). لا ينشئ حساباً جديداً.
-  Future<void> sendEmailOtp({required String email}) async {
+  /// يرسل رسالة **استرجاع الكود السري** (قالب Reset password).
+  ///
+  /// لا يستخدم `/auth/v1/otp` إطلاقاً: ذلك المسار يرسل Magic Link
+  /// («Your sign-in link») ويسمح بدخول بلا كود سري — وهو ما نرفضه.
+  Future<void> sendPasswordRecovery({
+    required String email,
+    String? redirectTo,
+  }) async {
     await _send(
       'POST',
-      _uri('/auth/v1/otp'),
+      _uri('/auth/v1/recover', <String, String>{
+        if (redirectTo != null && redirectTo.isNotEmpty)
+          'redirect_to': redirectTo,
+      }),
       headers: _baseHeaders,
-      body: <String, Object?>{'email': email, 'create_user': false},
+      body: <String, Object?>{'email': email},
     );
   }
 
-  /// يتحقق من رمز البريد ويعيد جلسة — الرمز الذي وصل المستخدم.
-  Future<SupabaseSession> verifyEmailOtp({
+  /// يتحقق من رمز استرجاع الكود (`type=recovery`) ويعيد جلسة مؤقتة.
+  Future<SupabaseSession> verifyRecoveryOtp({
     required String email,
     required String token,
   }) async {
@@ -169,7 +232,7 @@ class SupabaseRestClient {
       _uri('/auth/v1/verify'),
       headers: _baseHeaders,
       body: <String, Object?>{
-        'type': 'email',
+        'type': 'recovery',
         'email': email,
         'token': token.trim(),
       },

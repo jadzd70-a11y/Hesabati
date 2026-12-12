@@ -133,6 +133,10 @@ void main() {
 
     await svcB.requestPasswordResetCode(email);
     expect(server.emailOtps[email], isNotNull);
+    expect(server.usedRecoveryEndpoint, isTrue,
+        reason: 'لم تُطلب رسالة الاسترجاع من /recover');
+    expect(server.usedMagicLinkEndpoint, isFalse,
+        reason: 'استُخدم مسار Magic Link (/otp) — ممنوع');
 
     // بلا مفتاح استرداد على جهاز لم يستخدمه: رفض صريح (لا حساب فارغ).
     await expectLater(
@@ -194,7 +198,7 @@ void main() {
     await device('c.db').close();
   });
 
-  test('مشروع يطلب تأكيد البريد: لا مفتاح ولا جلسة قبل التأكيد', () async {
+  test('مشروع يطلب تأكيد البريد: لا مفتاح قبل التأكيد، وأول دخول بعد التأكيد ينشئ المفاتيح', () async {
     server.requireEmailConfirmation = true;
     final db = device('a.db');
     final svc = AccountService(rest: rest(), db: db);
@@ -208,6 +212,43 @@ void main() {
     expect(result.needsEmailConfirmation, isTrue);
     expect(result.session, isNull);
     expect(server.keyrings, isEmpty, reason: 'أُنشئ مفتاح قبل تأكيد البريد');
+
+    // قبل التأكيد: الدخول مرفوض برمز GoTrue الصريح (email_not_confirmed).
+    await expectLater(
+      svc.loginWithEmailPassword(
+        email: email,
+        password: password,
+        deviceName: 'هاتف',
+      ),
+      throwsA(isA<AccountException>().having(
+        (e) => e.message,
+        'message',
+        allOf(contains('لم يُؤكَّد'), contains('email_not_confirmed')),
+      )),
+    );
+    expect(server.keyrings, isEmpty, reason: 'أُنشئ مفتاح رغم أن البريد غير مؤكد');
+
+    // بعد ضغط رابط التأكيد: أول دخول ينشئ المفاتيح ويعرض مفتاح الاسترداد مرة واحدة.
+    server.confirmEmail(email);
+    final first = await svc.loginWithEmailPassword(
+      email: email,
+      password: password,
+      deviceName: 'هاتف',
+    );
+    expect(first.userId, isNotEmpty);
+    expect(first.freshRecoveryKey, isNotNull, reason: 'لم يُعرض مفتاح الاسترداد');
+    expect(server.keyrings, hasLength(1), reason: 'لم تُرفع حزمة المفاتيح بعد التأكيد');
+
+    // الدخول الثاني: لا مفتاح جديد، ونفس المفتاح الرئيسي.
+    final second = await AccountService(rest: rest(), db: device('b.db'))
+        .loginWithEmailPassword(
+      email: email,
+      password: password,
+      deviceName: 'هاتف ب',
+    );
+    expect(second.freshRecoveryKey, isNull);
+    expect(second.masterKey, first.masterKey);
+    await device('b.db').close();
     await db.close();
   });
 }

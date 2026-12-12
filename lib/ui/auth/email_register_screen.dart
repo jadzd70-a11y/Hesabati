@@ -105,6 +105,7 @@ class _EmailRegisterScreenState extends State<EmailRegisterScreen> {
         password: password,
         fullName: name,
         deviceName: 'هاتف',
+        emailRedirectTo: 'ma.hesabati.preview://auth-callback',
       );
 
       if (result.needsEmailConfirmation) {
@@ -145,7 +146,7 @@ class _EmailRegisterScreenState extends State<EmailRegisterScreen> {
           _busy = false;
           _error = e.isOffline
               ? 'لا يوجد اتصال بالإنترنت. لم يتغيّر شيء.'
-              : 'تعذّر الاتصال (${e.statusCode}). لم يتغيّر شيء.';
+              : friendlyAuthError(e);
         });
       }
     } catch (e) {

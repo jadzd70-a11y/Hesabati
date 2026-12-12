@@ -67,6 +67,10 @@ class AccountSession {
   /// مفاتيح الإصدارات السابقة — تبقى قابلة للفك، ولا تُحذف أبداً.
   final Map<int, Uint8List> archivedKeys;
 
+  /// مفتاح استرداد **جديد** يُعرض مرة واحدة فقط: يُنشأ عند أول دخول بعد
+  /// تأكيد البريد (حساب جديد بلا مفاتيح). `null` في الدخول العادي.
+  final String? freshRecoveryKey;
+
   const AccountSession({
     required this.userId,
     required this.email,
@@ -76,6 +80,7 @@ class AccountSession {
     required this.keyVersion,
     required this.masterKey,
     this.archivedKeys = const <int, Uint8List>{},
+    this.freshRecoveryKey,
   });
 
   /// يجرّب المفتاح الحالي ثم المؤرشفة — العملية القديمة تبقى مقروءة بعد التدوير.
@@ -125,6 +130,55 @@ class RegistrationResult {
 
   /// `true` إذا وُجدت حزمة مفاتيح على الخادم فأُعيد استخدامها بدل توليد MK جديد.
   final bool reusedExistingKeys;
+}
+
+/// ترجمة أخطاء GoTrue الحقيقية إلى رسالة مفهومة **مع رمز الخطأ** —
+/// لا نُخفي السبب خلف «تعذّر التحقق» عام.
+String friendlyAuthError(HttpTransportException e) {
+  final code = (e.errorCode ?? '').toLowerCase();
+  final serverText = (e.errorText ?? '').trim();
+  final probe = '${e.errorText ?? ''} ${e.message}'.toLowerCase();
+
+  String? arabic;
+  if (code == 'invalid_credentials' ||
+      probe.contains('invalid login credentials') ||
+      probe.contains('invalid_grant')) {
+    arabic = 'البريد أو الكود السري غير صحيح';
+  } else if (code == 'email_not_confirmed' ||
+      probe.contains('email not confirmed')) {
+    arabic = 'بريدك لم يُؤكَّد بعد. اضغط رابط التأكيد في الرسالة ثم أعد الدخول';
+  } else if (code == 'user_already_exists' ||
+      code == 'email_exists' ||
+      probe.contains('already registered') ||
+      probe.contains('already been registered')) {
+    arabic = 'هذا البريد مسجّل بالفعل. سجّل الدخول أو استخدم «نسيت الكود السري؟»';
+  } else if (code == 'over_email_send_rate_limit' ||
+      code == 'over_request_rate_limit' ||
+      probe.contains('rate limit')) {
+    arabic = 'محاولات/رسائل كثيرة في وقت قصير. انتظر قليلاً ثم أعد المحاولة';
+  } else if (code == 'weak_password') {
+    arabic = 'الكود السري ضعيف — 8 أحرف على الأقل';
+  } else if (code == 'signup_disabled') {
+    arabic = 'إنشاء الحسابات معطّل في المشروع';
+  } else if (code == 'otp_expired' || code == 'token_expired' ||
+      probe.contains('expired') ||
+      probe.contains('invalid token') ||
+      probe.contains('invalid or has expired')) {
+    arabic = 'الرمز غير صحيح أو انتهت صلاحيته';
+  } else if (code == 'validation_failed' || probe.contains('invalid format')) {
+    arabic = 'بيانات غير صالحة (تحقّق من صيغة البريد)';
+  }
+
+  final detail = [
+    if (code.isNotEmpty) code,
+    if (serverText.isNotEmpty) serverText,
+  ].join(' · ');
+
+  if (arabic == null) {
+    return 'تعذّر إتمام الطلب (HTTP ${e.statusCode})'
+        '${detail.isEmpty ? '' : ' — $detail'}';
+  }
+  return '$arabic${detail.isEmpty ? '' : ' ($detail)'}. لم يتغيّر شيء.';
 }
 
 class AccountService {
@@ -1098,6 +1152,7 @@ class AccountService {
     required String fullName,
     required String deviceName,
     int iterations = Keyring.defaultIterations,
+    String? emailRedirectTo,
   }) async {
     final cleanEmail = email.trim().toLowerCase();
     if (!cleanEmail.contains('@') || cleanEmail.length < 5) {
@@ -1113,24 +1168,12 @@ class AccountService {
         email: cleanEmail,
         password: password,
         fullName: fullName,
+        // عند تفعيل «تأكيد البريد» يعود الرابط إلى التطبيق لا إلى صفحة ويب.
+        emailRedirectTo: emailRedirectTo,
       );
     } on HttpTransportException catch (e) {
-      final body = e.message.toLowerCase();
-      final duplicate = (e.statusCode == 422 || e.statusCode == 400) &&
-          (body.contains('already') || body.contains('exists'));
-      if (duplicate) {
-        throw const AccountException(
-          'هذا البريد مسجّل بالفعل. سجّل الدخول بالكود السري، أو استخدم '
-          '«نسيت الكود السري؟».',
-        );
-      }
-      if (e.statusCode == 422 || e.statusCode == 400) {
-        throw AccountException(
-          'تعذّر إنشاء الحساب (${e.statusCode}). تحقّق من البريد والكود '
-          '(8 أحرف على الأقل). لم يتغيّر شيء.',
-        );
-      }
-      rethrow;
+      // نعرض رمز GoTrue الحقيقي بدل رسالة عامة.
+      throw AccountException(friendlyAuthError(e));
     }
 
     if (auth.accessToken.isEmpty) {
@@ -1160,31 +1203,78 @@ class AccountService {
     );
   }
 
-  /// دخول بالبريد + الكود السري. لا يطلب أي رمز إضافي ولا مفتاح استرداد.
+  /// دخول بالبريد + الكود السري عبر `grant_type=password` فقط.
+  ///
+  /// - **لا** Magic Link ولا OTP في الدخول: البريد يُستخدم للتأكيد/الاسترجاع فقط.
+  /// - إن كان الحساب قد أُنشئ مع «تأكيد البريد» فلم تُنشأ مفاتيح عند التسجيل؛
+  ///   تُنشأ هنا عند **أول** دخول ناجح بعد التأكيد، ويُعاد مفتاح الاسترداد مرة واحدة.
+  /// - فشل أي خطوة يُعرض برمز GoTrue الحقيقي، ولا يُلمس أي شيء آخر.
   Future<AccountSession> loginWithEmailPassword({
     required String email,
     required String password,
     required String deviceName,
+    int iterations = Keyring.defaultIterations,
   }) async {
     final cleanEmail = email.trim().toLowerCase();
-    SupabaseSession auth;
+    final SupabaseSession auth;
     try {
       auth = await rest.signIn(email: cleanEmail, password: password);
     } on HttpTransportException catch (e) {
-      final body = e.message.toLowerCase();
-      final bad = e.statusCode == 400 ||
-          e.statusCode == 401 ||
-          (e.statusCode == 422 &&
-              (body.contains('invalid') || body.contains('credentials')));
-      if (bad) {
-        throw const AccountException(
-          'البريد أو الكود السري غير صحيح. لم يتغيّر شيء.',
-        );
-      }
-      rethrow;
+      throw AccountException(friendlyAuthError(e));
     }
 
-    final keys = await _fetchKeys(auth);
+    Map<String, Object?>? keysJson;
+    try {
+      keysJson = await rest.fetchKeyring(auth);
+    } on HttpTransportException catch (e) {
+      throw AccountException(
+        'تعذّر جلب مفاتيح حسابك — ${friendlyAuthError(e)}',
+      );
+    }
+
+    final database = await db.database;
+    await log.putState(database, kEmail, auth.email);
+
+    if (keysJson == null) {
+      // حساب جديد أُكِّد بريده للتوّ: لا مفاتيح ⇒ لا بيانات سابقة تُفقد.
+      final recovery = Keyring.generateRecoveryKey();
+      final created = Keyring.createAccountKeys(
+        password: password,
+        recoveryKeyText: recovery.$1,
+        userId: auth.userId,
+        iterations: iterations,
+      );
+      try {
+        await rest.upsertKeyring(
+          session: auth,
+          keyring: created.keys.toJson(),
+        );
+      } on HttpTransportException catch (e) {
+        throw AccountException(
+          'تعذّر تهيئة مفاتيح حسابك — ${friendlyAuthError(e)}',
+        );
+      }
+      final bound = await _bindDeviceOrExplain(
+        auth: auth,
+        masterKey: created.masterKey,
+        deviceName: deviceName,
+        keyVersion: created.keys.keyVersion,
+        archived: await _loadArchived(),
+      );
+      return AccountSession(
+        userId: bound.userId,
+        email: bound.email,
+        accessToken: bound.accessToken,
+        deviceId: bound.deviceId,
+        deviceName: bound.deviceName,
+        keyVersion: bound.keyVersion,
+        masterKey: bound.masterKey,
+        archivedKeys: bound.archivedKeys,
+        freshRecoveryKey: recovery.$1,
+      );
+    }
+
+    final keys = WrappedKeySet.fromJson(keysJson);
     final Uint8List masterKey;
     try {
       masterKey = Keyring.openWithPassword(
@@ -1194,13 +1284,13 @@ class AccountService {
       );
     } on AeadFailure {
       throw const AccountException(
-        'تعذّر فتح مفاتيحك بهذا الكود. البيانات لم تُمسّ.',
+        'فتحنا الحساب لكن مفاتيحك ملفوفة بكود سري مختلف. استخدم «نسيت '
+        'الكود السري؟» لاختيار كود جديد مع الحفاظ على نفس المفتاح. '
+        'البيانات لم تُمسّ.',
       );
     }
 
-    final database = await db.database;
-    await log.putState(database, kEmail, auth.email);
-    return _bindDevice(
+    return _bindDeviceOrExplain(
       auth: auth,
       masterKey: masterKey,
       deviceName: deviceName,
@@ -1209,21 +1299,42 @@ class AccountService {
     );
   }
 
-  /// يرسل رمز تحقق إلى البريد (لا يُنشئ حساباً).
+  /// ربط الجهاز مع رسالة خطأ تحمل رمز الخادم الحقيقي.
+  Future<AccountSession> _bindDeviceOrExplain({
+    required SupabaseSession auth,
+    required Uint8List masterKey,
+    required String deviceName,
+    required int keyVersion,
+    required Map<int, Uint8List> archived,
+  }) async {
+    try {
+      return await _bindDevice(
+        auth: auth,
+        masterKey: masterKey,
+        deviceName: deviceName,
+        keyVersion: keyVersion,
+        archived: archived,
+      );
+    } on HttpTransportException catch (e) {
+      throw AccountException(
+        'تعذّر ربط هذا الجهاز بالحساب — ${friendlyAuthError(e)}',
+      );
+    }
+  }
+
+  /// يرسل رسالة استرجاع الكود السري (قالب «Reset password») — لا Magic Link.
   Future<void> requestPasswordResetCode(String email) async {
     final cleanEmail = email.trim().toLowerCase();
     if (!cleanEmail.contains('@')) {
       throw const AccountException('بريد إلكتروني غير صالح');
     }
     try {
-      await rest.sendEmailOtp(email: cleanEmail);
+      await rest.sendPasswordRecovery(
+        email: cleanEmail,
+        redirectTo: 'ma.hesabati.preview://auth-callback',
+      );
     } on HttpTransportException catch (e) {
-      if (e.statusCode == 422 || e.statusCode == 400) {
-        throw AccountException(
-          'تعذّر إرسال الرمز (${e.statusCode}). تأكّد من البريد.',
-        );
-      }
-      rethrow;
+      throw AccountException('تعذّر إرسال رسالة الاسترجاع — ${friendlyAuthError(e)}');
     }
   }
 
@@ -1245,14 +1356,9 @@ class AccountService {
     final cleanEmail = email.trim().toLowerCase();
     final SupabaseSession auth;
     try {
-      auth = await rest.verifyEmailOtp(email: cleanEmail, token: code);
+      auth = await rest.verifyRecoveryOtp(email: cleanEmail, token: code);
     } on HttpTransportException catch (e) {
-      if (e.statusCode == 400 || e.statusCode == 401 || e.statusCode == 422 || e.statusCode == 403) {
-        throw const AccountException(
-          'رمز التحقق غير صحيح أو انتهت صلاحيته. لم يتغيّر شيء.',
-        );
-      }
-      rethrow;
+      throw AccountException(friendlyAuthError(e));
     }
 
     final keys = await _fetchKeys(auth);
