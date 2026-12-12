@@ -75,6 +75,9 @@ void main() {
 
     final phone =
         sourceOf(File(p.join(uiRoot, 'settings', 'cloud_phone_account_screen.dart')));
-    expect(phone.contains('registerWithPhone('), isTrue);
+    // التسجيل صار رقم + كلمة مرور (نموذج فيسبوك)؛ مسار مفتاح الاستعادة يبقى احتياطياً.
+    expect(phone.contains('registerWithPhonePassword('), isTrue);
+    expect(phone.contains('registerWithPhone('), isFalse,
+        reason: 'لا يعود التسجيل القديم (PIN فقط) إلى الواجهة');
   });
 }
