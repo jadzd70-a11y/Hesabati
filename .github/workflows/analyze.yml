@@ -90,9 +90,13 @@ jobs:
             echo '```'
             tail -n 40 /tmp/unit.log 2>/dev/null || echo "no log"
             echo '```'
-            echo "### flutter analyze"
+            echo "### flutter analyze — errors/warnings"
             echo '```'
-            tail -n 40 /tmp/analyze.log 2>/dev/null || echo "no log"
+            grep -E "(error|warning) •" /tmp/analyze.log 2>/dev/null | head -n 25 || echo "none"
+            echo '```'
+            echo "### flutter analyze — tail"
+            echo '```'
+            tail -n 15 /tmp/analyze.log 2>/dev/null || echo "no log"
             echo '```'
           } > /tmp/body.md
           gh api -X POST "repos/${{ github.repository }}/commits/${{ github.sha }}/comments" -F body=@/tmp/body.md > /dev/null || true
