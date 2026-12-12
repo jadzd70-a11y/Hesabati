@@ -118,12 +118,65 @@ class SupabaseRestClient {
   Future<SupabaseSession> signUp({
     required String email,
     required String password,
+    String? fullName,
   }) async {
     final result = await _send(
       'POST',
       _uri('/auth/v1/signup'),
       headers: _baseHeaders,
-      body: <String, Object?>{'email': email, 'password': password},
+      body: <String, Object?>{
+        'email': email,
+        'password': password,
+        if (fullName != null && fullName.trim().isNotEmpty)
+          'data': <String, Object?>{'full_name': fullName.trim()},
+      },
+    );
+    return _sessionFrom(result, email);
+  }
+
+  /// يرسل رمز تحقق إلى البريد (GoTrue OTP). لا ينشئ حساباً جديداً.
+  Future<void> sendEmailOtp({required String email}) async {
+    await _send(
+      'POST',
+      _uri('/auth/v1/otp'),
+      headers: _baseHeaders,
+      body: <String, Object?>{'email': email, 'create_user': false},
+    );
+  }
+
+  /// يتحقق من رمز البريد ويعيد جلسة — الرمز الذي وصل المستخدم.
+  Future<SupabaseSession> verifyEmailOtp({
+    required String email,
+    required String token,
+  }) async {
+    final result = await _send(
+      'POST',
+      _uri('/auth/v1/verify'),
+      headers: _baseHeaders,
+      body: <String, Object?>{
+        'type': 'email',
+        'email': email,
+        'token': token.trim(),
+      },
+    );
+    return _sessionFrom(result, email);
+  }
+
+  /// يتحقق برابط/رمز مُهشَّر (يستخدمه الاختبار الحقيقي فقط).
+  Future<SupabaseSession> verifyTokenHash({
+    required String tokenHash,
+    String type = 'email',
+    String email = '',
+  }) async {
+    final result = await _send(
+      'POST',
+      _uri('/auth/v1/verify'),
+      headers: _baseHeaders,
+      body: <String, Object?>{
+        'type': type,
+        'token_hash': tokenHash,
+        if (email.isNotEmpty) 'email': email,
+      },
     );
     return _sessionFrom(result, email);
   }

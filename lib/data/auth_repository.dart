@@ -155,6 +155,7 @@ class AuthRepository {
       'ALTER TABLE accounts ADD COLUMN cloud_user_id TEXT',
       'ALTER TABLE accounts ADD COLUMN cloud_login_email TEXT',
       'ALTER TABLE accounts ADD COLUMN wrapper_version INTEGER NOT NULL DEFAULT 1',
+      'ALTER TABLE accounts ADD COLUMN email TEXT',
     ]) {
       try {
         await db.execute(ddl);
@@ -200,6 +201,85 @@ class AuthRepository {
     );
     if (rows.isEmpty) return null;
     return rows.first;
+  }
+
+  /// حساب محلي بهوية بريد إلكتروني (الحساب السحابي الجديد).
+  ///
+  /// تُخزَّن الهوية في `email`، و`phone` يبقى قيمة تقنية فريدة لا تُعرض
+  /// (`mail:<email>`) حتى لا تتصادم مع حسابات الهاتف.
+  Future<AuthResult> registerWithEmail({
+    required String name,
+    required String email,
+    required String pin,
+  }) async {
+    final cleanName = name.trim();
+    final cleanEmail = email.trim().toLowerCase();
+    if (cleanName.isEmpty) return AuthResult.error(AuthErrorCode.nameRequired);
+    if (!cleanEmail.contains('@') || cleanEmail.length < 5) {
+      return AuthResult.error(AuthErrorCode.invalidPhone);
+    }
+    if (pin.trim().length < 4) return AuthResult.error(AuthErrorCode.pinTooShort);
+
+    final db = await _database;
+    final existing = await db.query(
+      'accounts',
+      columns: <String>['id'],
+      where: 'lower(email) = ?',
+      whereArgs: <Object?>[cleanEmail],
+      limit: 1,
+    );
+    if (existing.isNotEmpty) return AuthResult.error(AuthErrorCode.phoneTaken);
+
+    final salt = _randomSalt();
+    final hash = _hashPin(pin.trim(), salt);
+    final id = await db.insert('accounts', <String, Object?>{
+      'name': cleanName,
+      'phone': 'mail:$cleanEmail',
+      'email': cleanEmail,
+      'pin_hash': hash,
+      'salt': salt,
+      'fail_count': 0,
+      'created_at': DateTime.now().toIso8601String(),
+    });
+    final account =
+        HesabatiAccount(id: id, name: cleanName, phone: 'mail:$cleanEmail');
+    _activeAccount = account;
+    await _setSession(db, id);
+    return AuthResult.ok(account);
+  }
+
+  /// البحث بهوية البريد (محلياً — بلا شبكة).
+  Future<HesabatiAccount?> findByEmail(String email) async {
+    final db = await _database;
+    final rows = await db.query(
+      'accounts',
+      where: 'lower(email) = ?',
+      whereArgs: <Object?>[email.trim().toLowerCase()],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return HesabatiAccount(
+      id: (rows.first['id'] as num).toInt(),
+      name: rows.first['name'] as String,
+      phone: rows.first['phone'] as String,
+    );
+  }
+
+  /// يفتح جلسة محلية لحساب جرى التحقق منه عبر السحابة (بلا طلب PIN).
+  Future<HesabatiAccount> openSessionFor(int accountId) async {
+    final db = await _database;
+    final rows =
+        await db.query('accounts', where: 'id = ?', whereArgs: <Object?>[accountId], limit: 1);
+    if (rows.isEmpty) throw const HesabatiException('الحساب غير موجود');
+    await _setSession(db, accountId);
+    final row = rows.first;
+    final account = HesabatiAccount(
+      id: accountId,
+      name: row['name'] as String,
+      phone: row['phone'] as String,
+    );
+    _activeAccount = account;
+    return account;
   }
 
   /// البحث عن حساب محلي برقم الهاتف (بلا أي اتصال بالشبكة).

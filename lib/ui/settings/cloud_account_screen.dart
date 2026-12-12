@@ -15,7 +15,6 @@ import '../../sync/cloud_sync_service.dart';
 import '../../sync/sync_coordinator.dart';
 import 'activity_screen.dart';
 import 'cloud_phone_account_screen.dart';
-import 'totp_screen.dart';
 import 'cloud_recovery_screen.dart';
 
 /// شاشة الحساب السحابي: تسجيل، دخول، استرجاع، أجهزة، تدوير مفاتيح، مزامنة.
@@ -630,28 +629,6 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
                   ),
                 ),
               const SizedBox(height: 8),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.verified_user_outlined),
-                title: const Text('التحقق الثنائي (TOTP)'),
-                subtitle: const Text(
-                  'اختياري — رمز من تطبيق المصادقة عند الدخول من جهاز جديد فقط',
-                ),
-                trailing: const Icon(Icons.chevron_left),
-                onTap: () async {
-                  final updated = await Navigator.of(context).push<AccountSession>(
-                    MaterialPageRoute<AccountSession>(
-                      builder: (_) => TotpScreen(
-                        account: _account!,
-                        session: _session!,
-                      ),
-                    ),
-                  );
-                  if (updated != null && mounted) {
-                    setState(() => _session = updated);
-                  }
-                },
-              ),
               Row(
                 children: <Widget>[
                   Expanded(

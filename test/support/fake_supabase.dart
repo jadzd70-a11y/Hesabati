@@ -51,6 +51,16 @@ class FakeSupabase {
   /// (الخادم الحقيقي يعرف ذلك من رمز الجلسة؛ هنا الرموز ثابتة للتبسيط).
   String? lastSessionEmail;
 
+  /// يطلب تأكيد البريد (كما في مشروع حقيقي بمزوّد SMTP) — signUp بلا جلسة.
+  bool requireEmailConfirmation = false;
+
+  /// رموز البريد المرسلة: بريد → رمز (كي يحاكي الاختبار ما يصل للمستخدم).
+  final Map<String, String> emailOtps = <String, String>{};
+
+  /// ميتاداتا المستخدم كما خزّنها signUp (الاسم الكامل…).
+  final Map<String, Map<String, Object?>> userMetadata =
+      <String, Map<String, Object?>>{};
+
   /// صارم: لا يقبل تسجيل دخول لبريد غير مسجّل (السلوك الحقيقي).
   /// الافتراضي متسامح كي لا تتغيّر الاختبارات القديمة.
   bool strictUsers = false;
@@ -119,8 +129,19 @@ class FakeSupabase {
         );
         return;
       }
+      final meta = (data['data'] as Map?)?.cast<String, Object?>();
+      if (meta != null) userMetadata[email] = meta;
       usersByEmail[email] = userId;
       passwordsByEmail[email] = (data['password'] as String?) ?? '';
+      lastSessionEmail = email;
+      if (requireEmailConfirmation) {
+        await _json(request, <String, Object?>{
+          'id': userId,
+          'email': email,
+          'confirmation_sent_at': DateTime.now().toUtc().toIso8601String(),
+        });
+        return;
+      }
       lastSessionEmail = email;
       await _json(request, <String, Object?>{
         'access_token': 'token-abc',
@@ -171,6 +192,39 @@ class FakeSupabase {
         'access_token': 'token-abc',
         'refresh_token': 'refresh-abc',
         'user': <String, Object?>{'id': known ?? userId, 'email': email},
+      });
+      return;
+    }
+
+    // ---------- رمز البريد (OTP) ----------
+    if (path == '/auth/v1/otp' && request.method == 'POST') {
+      final data = body.isEmpty ? <String, Object?>{} : jsonDecode(body) as Map;
+      final email = '${data['email'] ?? ''}'.toLowerCase();
+      if (!usersByEmail.containsKey(email)) {
+        // GoTrue الحقيقي يرد 200 غالباً؛ هنا نرد 422 لاختبار معالجة الخطأ أيضاً.
+        await _json(request, <String, Object?>{'message': 'user not found'}, status: 422);
+        return;
+      }
+      emailOtps[email] = '246810';
+      await _json(request, <String, Object?>{});
+      return;
+    }
+
+    if (path == '/auth/v1/verify' && request.method == 'POST') {
+      final data = body.isEmpty ? <String, Object?>{} : jsonDecode(body) as Map;
+      final email = '${data['email'] ?? ''}'.toLowerCase();
+      final token = '${data['token'] ?? data['token_hash'] ?? ''}';
+      final expected = emailOtps[email];
+      if (expected == null || token != expected) {
+        await _json(request, <String, Object?>{'message': 'invalid token'}, status: 403);
+        return;
+      }
+      emailOtps.remove(email);
+      lastSessionEmail = email;
+      await _json(request, <String, Object?>{
+        'access_token': 'token-otp-$email',
+        'refresh_token': 'refresh-otp-$email',
+        'user': <String, Object?>{'id': usersByEmail[email], 'email': email},
       });
       return;
     }

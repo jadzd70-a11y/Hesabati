@@ -1084,6 +1084,257 @@ class AccountService {
     );
   }
 
+  // ---------- الهوية بالبريد الإلكتروني (الواجهة المبسّطة) ----------
+
+  /// إنشاء حساب بالبريد: signUp على GoTrue، ثم مفتاح رئيسي يُلفّ بكلمة المرور
+  /// + مفتاح استرداد (يُعرض مرة واحدة) + سرّ الجهاز. لا شيء يُخزَّن مكشوفاً.
+  ///
+  /// إن كان المشروع يطلب تأكيد البريد يُعاد `session == null` مع
+  /// `needsEmailConfirmation == true` — لا يُنشأ مفتاح قبل تأكيد الملكية.
+  Future<({AccountSession? session, bool needsEmailConfirmation, String? recoveryKey})>
+      registerWithEmailPassword({
+    required String email,
+    required String password,
+    required String fullName,
+    required String deviceName,
+    int iterations = Keyring.defaultIterations,
+  }) async {
+    final cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail.contains('@') || cleanEmail.length < 5) {
+      throw const AccountException('بريد إلكتروني غير صالح');
+    }
+    if (password.length < 8) {
+      throw const AccountException('الكود السري 8 أحرف على الأقل');
+    }
+
+    SupabaseSession auth;
+    try {
+      auth = await rest.signUp(
+        email: cleanEmail,
+        password: password,
+        fullName: fullName,
+      );
+    } on HttpTransportException catch (e) {
+      final body = e.message.toLowerCase();
+      final duplicate = (e.statusCode == 422 || e.statusCode == 400) &&
+          (body.contains('already') || body.contains('exists'));
+      if (duplicate) {
+        throw const AccountException(
+          'هذا البريد مسجّل بالفعل. سجّل الدخول بالكود السري، أو استخدم '
+          '«نسيت الكود السري؟».',
+        );
+      }
+      if (e.statusCode == 422 || e.statusCode == 400) {
+        throw AccountException(
+          'تعذّر إنشاء الحساب (${e.statusCode}). تحقّق من البريد والكود '
+          '(8 أحرف على الأقل). لم يتغيّر شيء.',
+        );
+      }
+      rethrow;
+    }
+
+    if (auth.accessToken.isEmpty) {
+      // المشروع يطلب تأكيد البريد: لا مفتاح ولا بيانات قبل التأكيد.
+      return (session: null, needsEmailConfirmation: true, recoveryKey: null);
+    }
+
+    final recovery = Keyring.generateRecoveryKey();
+    final created = Keyring.createAccountKeys(
+      password: password,
+      recoveryKeyText: recovery.$1,
+      userId: auth.userId,
+      iterations: iterations,
+    );
+    await rest.upsertKeyring(session: auth, keyring: created.keys.toJson());
+    final session = await _bindDevice(
+      auth: auth,
+      masterKey: created.masterKey,
+      deviceName: deviceName,
+      keyVersion: created.keys.keyVersion,
+      archived: await _loadArchived(),
+    );
+    return (
+      session: session,
+      needsEmailConfirmation: false,
+      recoveryKey: recovery.$1,
+    );
+  }
+
+  /// دخول بالبريد + الكود السري. لا يطلب أي رمز إضافي ولا مفتاح استرداد.
+  Future<AccountSession> loginWithEmailPassword({
+    required String email,
+    required String password,
+    required String deviceName,
+  }) async {
+    final cleanEmail = email.trim().toLowerCase();
+    SupabaseSession auth;
+    try {
+      auth = await rest.signIn(email: cleanEmail, password: password);
+    } on HttpTransportException catch (e) {
+      final body = e.message.toLowerCase();
+      final bad = e.statusCode == 400 ||
+          e.statusCode == 401 ||
+          (e.statusCode == 422 &&
+              (body.contains('invalid') || body.contains('credentials')));
+      if (bad) {
+        throw const AccountException(
+          'البريد أو الكود السري غير صحيح. لم يتغيّر شيء.',
+        );
+      }
+      rethrow;
+    }
+
+    final keys = await _fetchKeys(auth);
+    final Uint8List masterKey;
+    try {
+      masterKey = Keyring.openWithPassword(
+        keys: keys,
+        password: password,
+        userId: auth.userId,
+      );
+    } on AeadFailure {
+      throw const AccountException(
+        'تعذّر فتح مفاتيحك بهذا الكود. البيانات لم تُمسّ.',
+      );
+    }
+
+    final database = await db.database;
+    await log.putState(database, kEmail, auth.email);
+    return _bindDevice(
+      auth: auth,
+      masterKey: masterKey,
+      deviceName: deviceName,
+      keyVersion: keys.keyVersion,
+      archived: await _loadArchived(),
+    );
+  }
+
+  /// يرسل رمز تحقق إلى البريد (لا يُنشئ حساباً).
+  Future<void> requestPasswordResetCode(String email) async {
+    final cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail.contains('@')) {
+      throw const AccountException('بريد إلكتروني غير صالح');
+    }
+    try {
+      await rest.sendEmailOtp(email: cleanEmail);
+    } on HttpTransportException catch (e) {
+      if (e.statusCode == 422 || e.statusCode == 400) {
+        throw AccountException(
+          'تعذّر إرسال الرمز (${e.statusCode}). تأكّد من البريد.',
+        );
+      }
+      rethrow;
+    }
+  }
+
+  /// يعيّن كوداً سرياً جديداً بعد التحقق من رمز البريد.
+  ///
+  /// ترتيب آمن: يُفتح المفتاح الرئيسي **قبل** أي تغيير (بمفتاح الاسترداد أو
+  /// بغلاف هذا الجهاز)، تُرفع الحزمة الجديدة، ثم تُغيَّر الكلمة على الخادم؛
+  /// وأي فشل يعيد الحزمة القديمة.
+  Future<AccountSession> resetPasswordWithEmailCode({
+    required String email,
+    required String code,
+    required String newPassword,
+    required String deviceName,
+    String? recoveryKey,
+  }) async {
+    if (newPassword.length < 8) {
+      throw const AccountException('الكود السري الجديد 8 أحرف على الأقل');
+    }
+    final cleanEmail = email.trim().toLowerCase();
+    final SupabaseSession auth;
+    try {
+      auth = await rest.verifyEmailOtp(email: cleanEmail, token: code);
+    } on HttpTransportException catch (e) {
+      if (e.statusCode == 400 || e.statusCode == 401 || e.statusCode == 422 || e.statusCode == 403) {
+        throw const AccountException(
+          'رمز التحقق غير صحيح أو انتهت صلاحيته. لم يتغيّر شيء.',
+        );
+      }
+      rethrow;
+    }
+
+    final keys = await _fetchKeys(auth);
+
+    // 1) المفتاح الرئيسي: مفتاح الاسترداد، أو غلاف هذا الجهاز إن وُجد.
+    Uint8List? masterKey;
+    final recovery = (recoveryKey ?? '').trim();
+    if (recovery.isNotEmpty) {
+      try {
+        masterKey = Keyring.openWithRecovery(
+          keys: keys,
+          recoveryKeyText: recovery,
+          userId: auth.userId,
+        );
+      } on AeadFailure {
+        throw const AccountException(
+          'مفتاح الاسترداد غير صحيح. لم يتغيّر شيء.',
+        );
+      }
+    } else {
+      masterKey = await _openWithThisDevice(auth);
+    }
+    if (masterKey == null) {
+      throw const AccountException(
+        'تم التحقق من بريدك، لكن فكّ تشفير بياناتك يحتاج مفتاح الاسترداد '
+        'الذي حصلت عليه عند إنشاء الحساب (مرة واحدة). أدخله للمتابعة — '
+        'ولن يُطلب منك في الدخول العادي.',
+      );
+    }
+
+    // 2) حزمة جديدة بنفس المفتاح الرئيسي، ثم تغيير الكود على الخادم.
+    final rewrapped = Keyring.rewrapPassword(
+      keys: keys,
+      masterKey: masterKey,
+      password: newPassword,
+      userId: auth.userId,
+      iterations: keys.iterations,
+    );
+    final database = await db.database;
+    await log.putState(database, kKeyringBackup, jsonEncode(keys.toJson()));
+    await rest.upsertKeyring(session: auth, keyring: rewrapped.toJson());
+    try {
+      await rest.updatePassword(session: auth, password: newPassword);
+    } catch (e) {
+      try {
+        await rest.upsertKeyring(session: auth, keyring: keys.toJson());
+        await log.putState(database, kKeyringBackup, '');
+      } catch (_) {}
+      throw AccountException(
+        'لم يتغيّر الكود (${e.runtimeType}). أُعيدت حزمة المفاتيح كما كانت.',
+      );
+    }
+    await log.putState(database, kKeyringBackup, '');
+    await log.putState(database, kEmail, auth.email);
+    return _bindDevice(
+      auth: auth,
+      masterKey: masterKey,
+      deviceName: deviceName,
+      keyVersion: rewrapped.keyVersion,
+      archived: await _loadArchived(),
+    );
+  }
+
+  /// يفتح المفتاح الرئيسي بغلاف الجهاز إن كان هذا الجهاز قد استخدمه سابقاً.
+  Future<Uint8List?> _openWithThisDevice(SupabaseSession auth) async {
+    try {
+      final database = await db.database;
+      final deviceId = await DeviceIdentity.ensure(database);
+      final secret = await _deviceSecret(database);
+      final blob = await rest.fetchDeviceKeyBlob(session: auth, deviceId: deviceId);
+      if (blob == null) return null;
+      return Keyring.openForDevice(
+        wrapped: blob,
+        deviceSecret: secret,
+        userId: auth.userId,
+        deviceId: deviceId,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
   // ---------- رقم الهاتف: تسجيل واسترجاع على جهاز جديد ----------
 
   /// تسجيل حساب جديد بـ«رقم + PIN» فقط. البريد الظاهر للمستخدم غير مطلوب.
