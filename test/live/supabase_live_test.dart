@@ -592,6 +592,13 @@ void main() {
       () async {
     sqfliteFfiInit();
     databaseFactory = databaseFactoryFfi;
+    final client = rest!;
+    SupabaseSession raw(AccountSession s) => SupabaseSession(
+          accessToken: s.accessToken,
+          refreshToken: '',
+          userId: s.userId,
+          email: s.email,
+        );
 
     final root = await Directory.systemTemp.createTemp('hesabati_live_acct_');
     addTearDown(() {
@@ -606,7 +613,7 @@ void main() {
 
     // ---- الجهاز الأول: تسجيل حقيقي على مشروع Supabase الفعلي ----
     final devA = DatabaseService(p.join(root.path, 'device_a.db'));
-    final svcA = AccountService(rest: rest!, db: devA);
+    final svcA = AccountService(rest: client, db: devA);
     final created = await svcA.registerWithPhonePassword(
       phone: phone,
       password: accountPassword,
@@ -660,7 +667,7 @@ void main() {
       );
     }
 
-    final push = SyncCoordinator(service: devA, account: created.session, rest: rest!);
+    final push = SyncCoordinator(service: devA, account: created.session, rest: client);
     await push.syncNow();
     push.dispose();
 
@@ -672,7 +679,7 @@ void main() {
     expect(localIds, hasLength(4));
 
     // الخادم الحقيقي استلم نفس العمليات، مشفّرة فقط.
-    final serverRows = await rest!.pullOps(session: created.session);
+    final serverRows = await client.pullOps(session: raw(created.session));
     final serverIds = serverRows.map((r) => '${r['op_id']}').toSet();
     for (final id in localIds) {
       expect(serverIds, contains(id), reason: 'عملية لم تصل للخادم: $id');
@@ -683,7 +690,7 @@ void main() {
         reason: 'نص عربي ظاهر على الخادم');
 
     // مغلّفات المفاتيح على الخادم لا تحتوي المفتاح الرئيسي نفسه.
-    final keyringRow = await rest.fetchKeyring(created.session);
+    final keyringRow = await client.fetchKeyring(raw(created.session));
     expect(keyringRow, isNotNull, reason: 'لم تُرفع حزمة المفاتيح');
     expect(jsonEncode(keyringRow), isNot(contains(base64Encode(created.session.masterKey))),
         reason: 'المفتاح الرئيسي مخزّن صريحاً على الخادم');
@@ -691,7 +698,7 @@ void main() {
 
     // ---- «هاتف جديد»: قاعدة بيانات فارغة، لا شيء من الجهاز الأول ----
     final devB = DatabaseService(p.join(root.path, 'device_b.db'));
-    final svcB = AccountService(rest: rest!, db: devB);
+    final svcB = AccountService(rest: client, db: devB);
     final sessionB = await svcB.loginWithPhonePassword(
       phone: phone,
       password: accountPassword,
@@ -702,7 +709,7 @@ void main() {
         reason: 'المفتاح الرئيسي لم يُستعد بعد الدخول');
     expect(sessionB.deviceId, isNot(created.session.deviceId));
 
-    final pull = SyncCoordinator(service: devB, account: sessionB, rest: rest!);
+    final pull = SyncCoordinator(service: devB, account: sessionB, rest: client);
     await pull.syncNow();
     pull.dispose();
 
@@ -719,7 +726,7 @@ void main() {
 
     // ---- كلمة مرور خاطئة على جهاز ثالث: لا وصول ولا تغيير ----
     final devC = DatabaseService(p.join(root.path, 'device_c.db'));
-    final svcC = AccountService(rest: rest!, db: devC);
+    final svcC = AccountService(rest: client, db: devC);
     await expectLater(
       svcC.loginWithPhonePassword(
         phone: phone,
@@ -729,7 +736,7 @@ void main() {
       throwsA(isA<AccountException>()),
     );
     expect(await svcC.hasLinkedAccount(), isFalse);
-    final keyringAfterWrong = await rest.fetchKeyring(created.session);
+    final keyringAfterWrong = await client.fetchKeyring(raw(created.session));
     expect(jsonEncode(keyringAfterWrong), jsonEncode(keyringRow),
         reason: 'محاولة فاشلة عدّلت مغلّفات المفاتيح على الخادم');
 
