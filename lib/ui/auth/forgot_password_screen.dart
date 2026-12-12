@@ -1,5 +1,6 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../../core/theme.dart';
 import '../../data/app_database.dart';
@@ -42,8 +43,16 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   String? _error;
   String? _info;
 
+  /// حدود منع الإساءة: مهلة بين الطلبات + سقف محاولات خاطئة للرمز نفسه.
+  static const int _resendCooldownSeconds = 60;
+  static const int _maxWrongAttempts = 5;
+  Timer? _cooldownTimer;
+  int _cooldown = 0;
+  int _wrongAttempts = 0;
+
   @override
   void dispose() {
+    _cooldownTimer?.cancel();
     _email.dispose();
     _code.dispose();
     _password.dispose();
@@ -74,9 +83,11 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       setState(() {
         _sent = true;
         _busy = false;
-        _info = 'أُرسلت رسالة استرجاع إلى $email. أدخل الرمز الموجود فيها '
-            'مع الكود السري الجديد.';
+        _wrongAttempts = 0;
+        _info = 'أُرسلت رسالة استرجاع إلى $email. إن كان القالب يحتوي '
+            '{{ .Token }} فسيصلك رمز رقمي؛ وإلا فالصق رابط الرسالة كاملاً.';
       });
+      _startCooldown();
     } on AccountException catch (e) {
       if (mounted) setState(() {
         _busy = false;
@@ -97,12 +108,40 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
     }
   }
 
+  void _startCooldown() {
+    _cooldownTimer?.cancel();
+    setState(() => _cooldown = _resendCooldownSeconds);
+    _cooldownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      setState(() {
+        _cooldown -= 1;
+        if (_cooldown <= 0) {
+          timer.cancel();
+          _cooldown = 0;
+        }
+      });
+    });
+  }
+
   Future<void> _reset() async {
     if (_busy) return;
     final email = _email.text.trim().toLowerCase();
     final code = _code.text.trim();
+    if (_wrongAttempts >= _maxWrongAttempts) {
+      setState(() => _error = 'تجاوزت $_maxWrongAttempts محاولات خاطئة. '
+          'اطلب رمزاً جديداً ثم أعد المحاولة.');
+      return;
+    }
     if (code.isEmpty || _password.text.length < 8) {
       setState(() => _error = 'أدخل الرمز وكوداً سرياً من 8 أحرف على الأقل');
+      return;
+    }
+    if (parseRecoveryInput(code).token == null &&
+        parseRecoveryInput(code).tokenHash == null) {
+      setState(() => _error = 'أدخل الرمز الرقمي من الرسالة أو الصق رابطها كاملاً.');
       return;
     }
     setState(() {
@@ -153,10 +192,17 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       if (!mounted) return;
       await widget.onAuthenticated(local);
     } on AccountException catch (e) {
-      if (mounted) setState(() {
-        _busy = false;
-        _error = e.message;
-      });
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          if (e.message.startsWith('فشل التحقق من الرمز')) {
+            _wrongAttempts += 1;
+          }
+          _error = _wrongAttempts >= _maxWrongAttempts
+              ? '${e.message}\nتجاوزت $_maxWrongAttempts محاولات. اطلب رمزاً جديداً.'
+              : e.message;
+        });
+      }
     } on HttpTransportException catch (e) {
       if (mounted) setState(() {
         _busy = false;
@@ -220,13 +266,19 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
             else ...<Widget>[
               TextField(
                 controller: _code,
-                keyboardType: TextInputType.number,
-                inputFormatters: <TextInputFormatter>[
-                  FilteringTextInputFormatter.digitsOnly,
-                  LengthLimitingTextInputFormatter(8),
-                ],
+                keyboardType: TextInputType.visiblePassword,
+                maxLines: 1,
                 textDirection: TextDirection.ltr,
-                decoration: const InputDecoration(labelText: 'رمز التحقق'),
+                decoration: const InputDecoration(
+                  labelText: 'رمز التحقق (أو الصق رابط الرسالة)',
+                  hintText: '12345678',
+                ),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'الرمز صالح لمدة ساعة ويُستخدم مرة واحدة، ولا يُقبل رمز مستعمل. '
+                'إن كانت الرسالة رابطاً فقط، الصق الرابط كاملاً هنا.',
+                style: TextStyle(fontSize: 11, height: 1.6),
               ),
               const SizedBox(height: 12),
               TextField(
@@ -260,6 +312,14 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                 label: _busy ? '…' : 'تعيين الكود والدخول',
                 icon: Icons.lock_reset_rounded,
                 onPressed: _busy ? null : _reset,
+              ),
+              TextButton(
+                onPressed: (_busy || _cooldown > 0) ? null : _sendCode,
+                child: Text(
+                  _cooldown > 0
+                      ? 'إعادة الإرسال بعد ${_cooldown}ث'
+                      : 'إعادة إرسال الرمز',
+                ),
               ),
               TextButton(
                 onPressed: _busy ? null : () => setState(() => _sent = false),

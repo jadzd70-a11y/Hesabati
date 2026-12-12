@@ -1197,6 +1197,34 @@ void main() {
       print('RECOVERY REQUEST: server said: ${e.message}');
     }
 
+    // رمز خاطئ يُرفض من الخادم برسالة صريحة (الرسالة نفسها تأتي بالبريد).
+    await expectLater(
+      svcC.resetPasswordWithEmailCode(
+        email: email,
+        code: '00000000',
+        newPassword: 'WrongCode-2027',
+        deviceName: 'هاتف ج',
+      ),
+      throwsA(
+        isA<AccountException>().having(
+          (e) => e.message,
+          'message',
+          contains('الرمز'),
+        ),
+      ),
+    );
+
+    // نص لا يشبه رمزاً ولا رابطاً: يُرفض محلياً بلا أي طلب للخادم.
+    await expectLater(
+      svcC.resetPasswordWithEmailCode(
+        email: email,
+        code: 'ليس رمزاً',
+        newPassword: 'WrongCode-2027',
+        deviceName: 'هاتف ج',
+      ),
+      throwsA(isA<AccountException>()),
+    );
+
     await devB.close();
     await devC.close();
   }, skip: missing);

@@ -132,6 +132,56 @@ class RegistrationResult {
   final bool reusedExistingKeys;
 }
 
+/// يفكّ ما يكتبه المستخدم في حقل رمز الاسترجاع: رمز رقمي أو رابط رسالة كامل.
+///
+/// Supabase قد يرسل رابطاً (`.../auth/v1/verify?token=...&type=recovery`) أو
+/// رمزاً رقمياً (`{{ .Token }}`). نقبل الاثنين ونستخرج المطلوب بدقة،
+/// ونرفض أي شيء آخر برسالة صريحة بدل إرسال طلب فاشل للخادم.
+({String? token, String? tokenHash}) parseRecoveryInput(String raw) {
+  final text = raw.trim();
+  if (text.isEmpty) return (token: null, tokenHash: null);
+
+  // رابط كامل أو نص يحتوي معاملات: نستخرج token / token_hash.
+  if (text.contains('token=') || text.contains('token_hash=') || text.contains('://')) {
+    final normalized = text.replaceAll('#', '?');
+    final start = normalized.indexOf('?');
+    if (start >= 0) {
+      final query = normalized.substring(start + 1);
+      for (final part in query.split(RegExp(r'[&\s]'))) {
+        final eq = part.indexOf('=');
+        if (eq <= 0) continue;
+        final key = part.substring(0, eq);
+        var value = part.substring(eq + 1);
+        final amp = value.indexOf('&');
+        if (amp >= 0) value = value.substring(0, amp);
+        value = Uri.decodeComponent(value);
+        if (key == 'token_hash' && value.isNotEmpty) {
+          return (token: null, tokenHash: value);
+        }
+        if (key == 'token' && value.isNotEmpty) {
+          // في روابط GoTrue الحديثة `token` هو token_hash نفسه.
+          if (RegExp(r'^\d{4,10}$').hasMatch(value)) {
+            return (token: value, tokenHash: null);
+          }
+          return (token: null, tokenHash: value);
+        }
+      }
+    }
+  }
+
+  // رمز رقمي (القالب يحتوي {{ .Token }}).
+  if (RegExp(r'^\d{4,10}$').hasMatch(text)) {
+    return (token: text, tokenHash: null);
+  }
+
+  // مفتاح/هاش خام طويل (لصق يدوي بدون رابط).
+  if (RegExp(r'^[A-Za-z0-9_\-\.]{20,}$').hasMatch(text)) {
+    return (token: null, tokenHash: text);
+  }
+
+  return (token: null, tokenHash: null);
+}
+
 /// ترجمة أخطاء GoTrue الحقيقية إلى رسالة مفهومة **مع رمز الخطأ** —
 /// لا نُخفي السبب خلف «تعذّر التحقق» عام.
 String friendlyAuthError(HttpTransportException e) {
@@ -1354,11 +1404,29 @@ class AccountService {
       throw const AccountException('الكود السري الجديد 8 أحرف على الأقل');
     }
     final cleanEmail = email.trim().toLowerCase();
+    final parsed = parseRecoveryInput(code);
+    if (parsed.token == null && parsed.tokenHash == null) {
+      throw const AccountException(
+        'أدخل الرمز الرقمي الموجود في الرسالة، أو الصق رابط الرسالة كاملاً. '
+        'لم يُرسل أي طلب إلى الخادم.',
+      );
+    }
     final SupabaseSession auth;
     try {
-      auth = await rest.verifyRecoveryOtp(email: cleanEmail, token: code);
+      if (parsed.tokenHash != null) {
+        auth = await rest.verifyTokenHash(
+          tokenHash: parsed.tokenHash!,
+          type: 'recovery',
+          email: cleanEmail,
+        );
+      } else {
+        auth = await rest.verifyRecoveryOtp(
+          email: cleanEmail,
+          token: parsed.token!,
+        );
+      }
     } on HttpTransportException catch (e) {
-      throw AccountException(friendlyAuthError(e));
+      throw AccountException('فشل التحقق من الرمز — ${friendlyAuthError(e)}');
     }
 
     final keys = await _fetchKeys(auth);

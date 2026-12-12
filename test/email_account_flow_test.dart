@@ -61,6 +61,32 @@ void main() {
     );
   }
 
+  test('قارئ رمز الاسترجاع: رقم، أو رابط كامل، أو هاش — ورفض أي شيء آخر', () {
+    final numeric = parseRecoveryInput(' 246810 ');
+    expect(numeric.token, '246810');
+    expect(numeric.tokenHash, isNull);
+
+    final link = parseRecoveryInput(
+      'https://ivdkenslvyvlzkggvpjq.supabase.co/auth/v1/verify'
+      '?token=246810&type=recovery&redirect_to=ma.hesabati.preview%3A%2F%2Fauth-callback',
+    );
+    expect(link.token, '246810');
+    expect(link.tokenHash, isNull);
+
+    final hashLink = parseRecoveryInput(
+      'https://x.supabase.co/auth/v1/verify?token=pkce_1234567890abcdefghij&type=recovery',
+    );
+    expect(hashLink.token, isNull);
+    expect(hashLink.tokenHash, 'pkce_1234567890abcdefghij');
+
+    final raw = parseRecoveryInput('abcdef1234567890abcdef1234567890abcdef12');
+    expect(raw.tokenHash, isNotNull);
+
+    final bad = parseRecoveryInput('مرحبا');
+    expect(bad.token, isNull);
+    expect(bad.tokenHash, isNull);
+  });
+
   test('تسجيل بالبريد: جلسة + رفع المفاتيح + منع تكرار البريد', () async {
     final a = await signUpOn('a.db');
     expect(a.session.userId, isNotEmpty);
@@ -177,6 +203,18 @@ void main() {
     expect(session.userId, a.session.userId);
     expect(session.masterKey, a.session.masterKey,
         reason: 'تغيير الكود أفقد مفتاح التشفير');
+
+    // إعادة استعمال نفس الرمز مرفوضة (الرمز يُستهلك مرة واحدة).
+    await expectLater(
+      AccountService(rest: rest(), db: device('reuse.db')).resetPasswordWithEmailCode(
+        email: email,
+        code: '246810',
+        newPassword: 'AnotherStrong1',
+        deviceName: 'هاتف إعادة',
+      ),
+      throwsA(isA<AccountException>()),
+    );
+    await device('reuse.db').close();
 
     // الكود القديم لم يعد يعمل، والجديد يعمل.
     await expectLater(
