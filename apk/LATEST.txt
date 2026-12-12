@@ -1,13 +1,12 @@
 Hesabati — أحدث حزمة معاينة
 ===========================
 file   : apk/hesabati-preview-v1.1.2+8-arm64.apk
-sha256 : cfb4e09de8c066eb9d98c18b605fa8cd42320931c03faeec8c7cf8a5cb0526d7
+sha256 : 0831d1ed008d078e711534fe432e47a51df3a34a53d45c8e959231e15fa979ae
 size   : 26,441,532 bytes
-commit : 2bc095d (auth: real GoTrue error codes, /recover instead of magic link, first-login keys)
-built  : GitHub Actions run 49036028689 (2026-12-12) · live Supabase 18/18 (run 49036026380)
+commit : 3ec679a (recovery: numeric OTP or pasted link, cooldown + attempt cap)
+built  : GitHub Actions run 49039287651 (2026-12-12) · live Supabase 18/18 (run 49039285663)
 package: ma.hesabati.preview (1.1.2+8, arm64-v8a, Android 9+)
 url    : https://github.com/jadzd70-a11y/Hesabati/raw/arena/a2fb9b3b-hesabati/apk/hesabati-preview-v1.1.2+8-arm64.apk
-guide  : docs/INSTALL_AND_USE_AR.md
+guide  : docs/RECOVERY_OTP_2026-12-12_AR.md
 account: email + secret code · signInWithPassword only (no magic link on login)
-docs   : docs/AUTH_400_FIX_2026-12-12_AR.md · docs/SIMPLE_LOGIN_AUDIT_AR.md
-limits : email confirmation + recovery email need SMTP configured in the project
+limits : recovery email template must include {{ .Token }} (dashboard, one-time)
