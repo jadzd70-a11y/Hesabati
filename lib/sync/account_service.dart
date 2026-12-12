@@ -1325,7 +1325,7 @@ class AccountService {
       final blob = await rest.fetchDeviceKeyBlob(session: auth, deviceId: deviceId);
       if (blob == null) return null;
       return Keyring.openForDevice(
-        wrapped: blob,
+        blob: blob,
         deviceSecret: secret,
         userId: auth.userId,
         deviceId: deviceId,
