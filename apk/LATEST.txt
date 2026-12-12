@@ -1,11 +1,12 @@
 Hesabati — أحدث حزمة معاينة
 ===========================
 file   : apk/hesabati-preview-v1.1.2+8-arm64.apk
-sha256 : 23b703ae546963f7ed3bfaca7eb28cf4f916952470d3ed4bce0ff03644be69be
+sha256 : 8336a4078c8c7e2e1b7ecf1d5f7f2b5ecba0b94497ddda81461876789e7bd6e4
 size   : 26,572,964 bytes
-commit : b16f523
-built  : GitHub Actions run 48983507044 (2026-12-12, analyze gate strict)
+commit : 2ecb2a5 (lib == 2e3dd5f) 
+built  : GitHub Actions run 49002955047 (2026-12-12) · live Supabase 15/15 (run 49003014100)
 package: ma.hesabati.preview (1.1.2+8, arm64-v8a, Android 9+)
 url    : https://github.com/jadzd70-a11y/Hesabati/raw/arena/a2fb9b3b-hesabati/apk/hesabati-preview-v1.1.2+8-arm64.apk
 guide  : docs/INSTALL_AND_USE_AR.md
 account: phone + password login on any new phone (docs/PHONE_IDENTITY_ACCOUNTS_AR.md)
+security: password-only ownership today, SMS not enabled (docs/SECURITY_ACCOUNT_OWNERSHIP_AR.md)
