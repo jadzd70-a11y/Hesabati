@@ -6,6 +6,7 @@ import '../../core/theme.dart';
 import '../../data/auth_repository.dart';
 import '../widgets.dart';
 import 'auth_scaffold.dart';
+import 'cloud_restore_screen.dart';
 import 'recover_screen.dart';
 import 'password_screen.dart';
 import 'register_screen.dart';
@@ -184,6 +185,23 @@ class _LoginScreenState extends State<LoginScreen> {
               onPressed: _busy ? null : _submit,
             ),
             const SizedBox(height: 4),
+            const SizedBox(height: 6),
+            // المسار البسيط: حساب Hesabati برقم الهاتف وكلمة المرور (هاتف جديد).
+            SecondaryButton(
+              label: 'لدي حساب Hesabati — دخول برقم الهاتف',
+              icon: Icons.cloud_sync_rounded,
+              onPressed: _busy
+                  ? null
+                  : () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => CloudRestoreScreen(
+                            auth: widget.auth,
+                            onAuthenticated: widget.onAuthenticated,
+                          ),
+                        ),
+                      ),
+            ),
+            const SizedBox(height: 6),
             Wrap(
               alignment: WrapAlignment.spaceBetween,
               crossAxisAlignment: WrapCrossAlignment.center,

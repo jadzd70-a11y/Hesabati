@@ -1,0 +1,268 @@
+import 'package:flutter/material.dart';
+
+import '../../core/theme.dart';
+import '../../data/app_database.dart';
+import '../../data/auth_repository.dart';
+import '../../sync/account_service.dart';
+import '../../sync/http_transport.dart';
+import '../../sync/sync_coordinator.dart';
+import '../widgets.dart';
+import 'auth_scaffold.dart';
+
+/// «لدي حساب Hesabati» — دخول على هاتف جديد برقم الهاتف وكلمة المرور.
+///
+/// هذا هو المسار الذي يجعل الحساب مثل فيسبوك: لا مفتاح استرجاع، لا قاعدة
+/// بيانات قديمة، لا شيء من الجهاز السابق. بعد التحقق السحابي يُنشأ ملف محلي
+/// (اسم + PIN اختياري لقفل الجهاز) ثم تُسحب كل البيانات.
+class CloudRestoreScreen extends StatefulWidget {
+  const CloudRestoreScreen({
+    super.key,
+    required this.auth,
+    required this.onAuthenticated,
+    this.config = SupabaseConfig.fromEnvironment,
+  });
+
+  final AuthRepository auth;
+  final Future<void> Function(HesabatiAccount account) onAuthenticated;
+  final SupabaseConfig config;
+
+  @override
+  State<CloudRestoreScreen> createState() => _CloudRestoreScreenState();
+}
+
+class _CloudRestoreScreenState extends State<CloudRestoreScreen> {
+  final _phone = TextEditingController();
+  final _password = TextEditingController();
+  final _name = TextEditingController();
+  final _pin = TextEditingController();
+  final _pin2 = TextEditingController();
+
+  bool _busy = false;
+  bool _obscure = true;
+  String? _error;
+  String? _stage;
+
+  @override
+  void dispose() {
+    _phone.dispose();
+    _password.dispose();
+    _name.dispose();
+    _pin.dispose();
+    _pin2.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_busy) return;
+    final phone = _phone.text.trim();
+    final password = _password.text;
+    final name = _name.text.trim();
+    final pin = _pin.text;
+
+    String? invalid;
+    if (phone.replaceAll(RegExp(r'[^0-9]'), '').length < 8) {
+      invalid = 'رقم الهاتف غير مكتمل';
+    } else if (password.length < 8) {
+      invalid = 'كلمة المرور 8 أحرف على الأقل';
+    } else if (name.isEmpty) {
+      invalid = 'الاسم مطلوب';
+    } else if (pin.length < 4) {
+      invalid = 'رمز PIN يجب أن يكون 4 أرقام على الأقل';
+    } else if (pin != _pin2.text) {
+      invalid = 'الرمزان غير متطابقين';
+    }
+    if (invalid != null) {
+      setState(() => _error = invalid);
+      return;
+    }
+
+    setState(() {
+      _busy = true;
+      _error = null;
+      _stage = 'جارٍ التحقق من الحساب…';
+    });
+
+    SupabaseRestClient? rest;
+    DatabaseService? service;
+    SyncCoordinator? coordinator;
+    try {
+      rest = SupabaseRestClient(config: widget.config);
+
+      // 1) تحقّق مسبق من بيانات الحساب قبل إنشاء أي شيء محلياً.
+      await rest.signIn(
+        email: _phoneAccountEmail(phone),
+        password: password,
+      );
+
+      if (!mounted) return;
+      setState(() => _stage = 'إنشاء الملف على هذا الهاتف…');
+
+      // 2) الملف المحلي (قفل الجهاز + اسم الحساب). لا يمسّ السحابة.
+      final created = await widget.auth.register(name: name, phone: phone, pin: pin);
+      final account = created.account;
+      if (account == null) {
+        throw const AccountException('تعذّر إنشاء الملف المحلي على هذا الهاتف');
+      }
+
+      if (!mounted) return;
+      setState(() => _stage = 'فتح مفاتيحك وسحب بياناتك…');
+
+      // 3) الدخول الكامل: يفكّ المفتاح الرئيسي محلياً ويسجّل الجهاز.
+      service = DatabaseService(widget.auth.ledgerPathFor(account.id));
+      final cloud = AccountService(rest: rest, db: service);
+      final session = await cloud.loginWithPhonePassword(
+        phone: phone,
+        password: password,
+        deviceName: 'هاتف',
+      );
+      await widget.auth.bindCloudLink(
+        accountId: account.id,
+        cloudUserId: session.userId,
+        cloudLoginEmail: session.email,
+      );
+
+      // 4) جولة مزامنة واحدة كي تصل البيانات قبل إعلان النجاح.
+      coordinator = SyncCoordinator(service: service, account: session, rest: rest);
+      final status = await coordinator.syncNow();
+
+      if (!mounted) return;
+      if (status.phase == SyncPhase.done) {
+        await showHesabatiSuccessDialog(
+          context,
+          subtitle: 'تم استرجاع حسابك وبياناتك على هذا الهاتف.',
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'تم الدخول، لكن سحب البيانات لم يكتمل (${status.label}). '
+              'بياناتك محفوظة في السحابة وستُكمل تلقائياً.',
+            ),
+          ),
+        );
+      }
+      await widget.onAuthenticated(account);
+    } on AccountException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } on HttpTransportException catch (e) {
+      if (mounted) {
+        setState(() => _error = e.isOffline
+            ? 'لا يوجد اتصال بالإنترنت. تحقّق من الشبكة وأعد المحاولة.'
+            : 'تعذّر التحقق من الحساب (${e.statusCode}). لم يتغيّر شيء.');
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = 'تعذّر الاسترجاع: $e');
+    } finally {
+      coordinator?.dispose();
+      await service?.close();
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _stage = null;
+        });
+      }
+    }
+  }
+
+  static String _phoneAccountEmail(String phone) {
+    final digits = phone.replaceAll(RegExp(r'[^0-9]'), '');
+    return 'p$digits@phone.hesabati.app';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AuthScaffold(
+      onBack: () => Navigator.of(context).pop(),
+      card: Container(
+        padding: const EdgeInsets.all(20),
+        decoration: BoxDecoration(
+          color: kWhite,
+          borderRadius: BorderRadius.circular(24),
+          boxShadow: const <BoxShadow>[
+            BoxShadow(color: Color(0x55000000), blurRadius: 30, offset: Offset(0, 14)),
+          ],
+        ),
+        child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          const Text(
+            'لدي حساب Hesabati',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17, color: kEmeraldDark),
+          ),
+          const SizedBox(height: 4),
+          const Text(
+            'ادخل برقم هاتفك وكلمة المرور — لا حاجة لمفتاح استرجاع',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 11.5, color: kMuted),
+          ),
+          const SizedBox(height: 14),
+          TextField(
+            controller: _phone,
+            keyboardType: TextInputType.phone,
+            textDirection: TextDirection.ltr,
+            decoration: const InputDecoration(labelText: 'رقم الهاتف'),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _password,
+            obscureText: _obscure,
+            textDirection: TextDirection.ltr,
+            decoration: InputDecoration(
+              labelText: 'كلمة المرور',
+              suffixIcon: IconButton(
+                icon: Icon(_obscure ? Icons.visibility : Icons.visibility_off),
+                onPressed: () => setState(() => _obscure = !_obscure),
+              ),
+            ),
+          ),
+          const SizedBox(height: 20),
+          const Text(
+            'ملف هذا الهاتف (يُطلب عند فتح التطبيق فقط)',
+            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _name,
+            decoration: const InputDecoration(labelText: 'اسمك'),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _pin,
+            obscureText: true,
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(labelText: 'رمز PIN الجديد (4 أرقام)'),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _pin2,
+            obscureText: true,
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(labelText: 'تأكيد الرمز'),
+          ),
+          const SizedBox(height: 20),
+          if (_error != null) ...<Widget>[
+            Text(_error!, style: const TextStyle(color: Colors.red, height: 1.6)),
+            const SizedBox(height: 10),
+          ],
+          PrimaryButton(
+            label: _busy ? '…' : 'استرجاع حسابي',
+            icon: Icons.cloud_download_rounded,
+            onPressed: _busy ? null : _submit,
+          ),
+          if (_stage != null) ...<Widget>[
+            const SizedBox(height: 12),
+            Text(_stage!, style: const TextStyle(fontSize: 12.5)),
+          ],
+          const SizedBox(height: 16),
+          const Text(
+            'بياناتك مشفّرة على جهازك، ومفتاحها يُفتح بكلمة مرورك هنا فقط — '
+            'لا يراه الخادم ولا يمكنه قراءته.',
+            style: TextStyle(fontSize: 12, height: 1.6),
+          ),
+        ],
+        ),
+      ),
+    );
+  }
+}

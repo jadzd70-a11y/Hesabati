@@ -62,6 +62,24 @@ class CloudIdentity {
   /// حامل للتطبيق حساب معرّف أي رقم وسؤال Supabase «هل هو مسجّل؟» عبر signUp.
   /// بإدخال سرّ 200 بت في المفتاح، يصبح المعرّف **غير قابل للحساب** بلا مفتاح
   /// الاسترجاع ⇒ لا تعداد، ولا اعتماد على حدود المعدل.
+  /// معرّف الدخول لحساب «هاتف + كلمة مرور» — مثل فيسبوك: الرقم هو الهوية.
+  ///
+  /// مشتق من الرقم وحده كي يتمكّن المستخدم من الدخول على أي هاتف بمجرّد
+  /// إدخال رقمه وكلمة مروره، بلا مفتاح استرجاع.
+  /// المقايضة المعلنة: هذا يجعل «هل لهذا الرقم حساب؟» قابلاً للتخمين، لذا
+  /// تعتمد الحماية على كلمة المرور + تحديد المحاولات في الخادم. أما المفتاح
+  /// الرئيسي (E2EE) فلا يُشتق من الرقم ولا يصل للخادم أبداً.
+  static String phoneAccountEmail(String rawPhone) {
+    final digits = phoneDigits(rawPhone);
+    if (digits.isEmpty) {
+      throw ArgumentError('رقم الهاتف فارغ');
+    }
+    return 'p$digits@$phoneLoginDomain';
+  }
+
+  /// نطاق الدخول لحسابات «رقم + كلمة مرور» (منفصل عن نطاق الحسابات القديمة).
+  static const String phoneLoginDomain = 'phone.hesabati.app';
+
   static String loginEmail(String rawPhone, String recoveryKeyText) {
     final secret = Keyring.parseRecoveryKey(recoveryKeyText);
     if (secret == null) {

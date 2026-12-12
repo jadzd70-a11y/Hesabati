@@ -700,6 +700,116 @@ class AccountService {
     return userId.isNotEmpty && secret.isNotEmpty;
   }
 
+  // ---------- رقم الهاتف = هوية الحساب (هاتف + كلمة مرور) ----------
+
+  /// تسجيل حساب جديد برقم الهاتف وكلمة مرور — بلا مفتاح استرجاع للدخول.
+  ///
+  /// - الهوية: `CloudIdentity.phoneAccountEmail(phone)` (مشتقة من الرقم).
+  /// - اعتماد الخادم: كلمة المرور (GoTrue).
+  /// - المفتاح الرئيسي: يُولّد هنا ويُغلَّف بكلمة المرور + بمفتاح استرجاع
+  ///   احتياطي + بمفتاح الجهاز. الخادم لا يرى المفتاح الرئيسي أبداً.
+  ///
+  /// إن كان الرقم مرتبطاً بحساب قائم (422 من الخادم) لا يُنشأ حساب ثانٍ.
+  Future<({AccountSession session, String recoveryKey})> registerWithPhonePassword({
+    required String phone,
+    required String password,
+    required String deviceName,
+    int iterations = Keyring.defaultIterations,
+  }) async {
+    if (CloudIdentity.phoneDigits(phone).isEmpty) {
+      throw const AccountException('رقم الهاتف غير صالح');
+    }
+    if (password.length < 8) {
+      throw const AccountException('كلمة المرور يجب أن تكون 8 أحرف على الأقل');
+    }
+    final email = CloudIdentity.phoneAccountEmail(phone);
+
+    final SupabaseSession auth;
+    try {
+      auth = await rest.signUp(email: email, password: password);
+    } on HttpTransportException catch (e) {
+      if (e.statusCode == 422 || e.statusCode == 400) {
+        throw const AccountException(
+          'هذا الرقم مرتبط بحساب موجود. سجّل الدخول بكلمة المرور بدل إنشاء حساب جديد.',
+        );
+      }
+      rethrow;
+    }
+
+    final recovery = Keyring.generateRecoveryKey();
+    final created = Keyring.createAccountKeys(
+      password: password,
+      recoveryKeyText: recovery.$1,
+      userId: auth.userId,
+      iterations: iterations,
+    );
+    await rest.upsertKeyring(session: auth, keyring: created.keys.toJson());
+
+    final database = await db.database;
+    await log.putState(database, kPhone, CloudIdentity.phoneDigits(phone));
+
+    final session = await _bindDevice(
+      auth: auth,
+      masterKey: created.masterKey,
+      deviceName: deviceName,
+      keyVersion: created.keys.keyVersion,
+      archived: await _loadArchived(),
+    );
+    return (session: session, recoveryKey: recovery.$1);
+  }
+
+  /// دخول على أي هاتف: رقم + كلمة مرور. لا يحتاج شيئاً من الجهاز القديم.
+  ///
+  /// يُفتح المفتاح الرئيسي من مغلّفه بكلمة المرور محلياً، فلا يصل الخادم
+  /// أي مفتاح ولا كلمة مرور مخزّنة عندنا.
+  Future<AccountSession> loginWithPhonePassword({
+    required String phone,
+    required String password,
+    required String deviceName,
+  }) async {
+    if (CloudIdentity.phoneDigits(phone).isEmpty) {
+      throw const AccountException('رقم الهاتف غير صالح');
+    }
+    final email = CloudIdentity.phoneAccountEmail(phone);
+
+    final SupabaseSession auth;
+    try {
+      auth = await rest.signIn(email: email, password: password);
+    } on HttpTransportException catch (e) {
+      if (e.statusCode == 400 || e.statusCode == 401 || e.statusCode == 422) {
+        throw const AccountException(
+          'الرقم أو كلمة المرور غير صحيحة. لم يتغيّر شيء.',
+        );
+      }
+      rethrow;
+    }
+
+    final keys = await _fetchKeys(auth);
+    final Uint8List masterKey;
+    try {
+      masterKey = Keyring.openWithPassword(
+        keys: keys,
+        password: password,
+        userId: auth.userId,
+      );
+    } on AeadFailure {
+      throw const AccountException(
+        'تعذّر فتح مفاتيحك بكلمة المرور هذه. البيانات لم تُمسّ.',
+      );
+    }
+
+    final database = await db.database;
+    await log.putState(database, kPhone, CloudIdentity.phoneDigits(phone));
+
+    return _bindDevice(
+      auth: auth,
+      masterKey: masterKey,
+      deviceName: deviceName,
+      keyVersion: keys.keyVersion,
+      archived: await _loadArchived(),
+    );
+  }
+
   // ---------- رقم الهاتف: تسجيل واسترجاع على جهاز جديد ----------
 
   /// تسجيل حساب جديد بـ«رقم + PIN» فقط. البريد الظاهر للمستخدم غير مطلوب.
