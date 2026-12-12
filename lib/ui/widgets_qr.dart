@@ -31,11 +31,13 @@ class _QrPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final code = QrCode.fromData(
-      data: data,
-      errorCorrectLevel: QrErrorCorrectLevel.M,
+    final image = QrImage(
+      QrCode.fromData(
+        data: data,
+        errorCorrectLevel: QrErrorCorrectLevel.M,
+      ),
     );
-    final modules = code.moduleCount;
+    final modules = image.moduleCount;
     if (modules <= 0) return;
     final cell = size.width / modules;
 
@@ -43,7 +45,7 @@ class _QrPainter extends CustomPainter {
     final dark = Paint()..color = Colors.black;
     for (var y = 0; y < modules; y++) {
       for (var x = 0; x < modules; x++) {
-        if (code.isDark(y, x)) {
+        if (image.isDark(y, x)) {
           // +0.5 يمنع خطوطاً بيضاء رقيقة بين المربعات عند التقريب.
           canvas.drawRect(
             Rect.fromLTWH(x * cell, y * cell, cell + 0.5, cell + 0.5),

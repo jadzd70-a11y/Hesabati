@@ -97,7 +97,7 @@ class _CloudRestoreScreenState extends State<CloudRestoreScreen> {
       rest = SupabaseRestClient(config: widget.config);
 
       // 1) تحقّق مسبق من بيانات الحساب قبل إنشاء أي شيء محلياً.
-      await rest.signIn(
+      final preAuth = await rest.signIn(
         email: CloudIdentity.phoneAccountEmail(phone),
         password: password,
       );
