@@ -902,7 +902,30 @@ void main() {
     );
     expect(trustedAgain.userId, sessionB.userId);
 
-    // 6) التعطيل: رمز خاطئ لا يعطّل، وصحيح يعطّل.
+    // 6) فقدان تطبيق المصادقة: مفتاح الاستعادة يفتح على جهاز رابع،
+    //    والمفتاح الخاطئ لا يفتح شيئاً — على الخادم الحقيقي.
+    final devD = DatabaseService(p.join(root.path, 'device_d.db'));
+    final svcD = AccountService(rest: client, db: devD);
+    await expectLater(
+      svcD.loginWithPhonePassword(
+        phone: phone,
+        password: pass,
+        deviceName: 'جهاز TOTP د',
+        totpRecoveryKey: 'WRONG-RECOVERY-KEY-0000',
+      ),
+      throwsA(isA<AccountException>()),
+    );
+    final sessionD = await svcD.loginWithPhonePassword(
+      phone: phone,
+      password: pass,
+      deviceName: 'جهاز TOTP د',
+      totpRecoveryKey: created.recoveryKey,
+    );
+    expect(sessionD.userId, created.session.userId);
+    expect(sessionD.masterKey, created.session.masterKey,
+        reason: 'مسار مفتاح الاستعادة لم يستعد نفس المفتاح');
+
+    // 7) التعطيل: رمز خاطئ لا يعطّل، وصحيح يعطّل.
     await expectLater(
       svcA.disableTotp(upgraded, code: '000000'),
       throwsA(isA<AccountException>()),
@@ -918,7 +941,7 @@ void main() {
       reason: 'عامل TOTP ما زال على الخادم بعد التعطيل',
     );
 
-    // 7) بعد التعطيل: جهاز جديد يدخل بلا رمز.
+    // 8) بعد التعطيل: جهاز جديد يدخل بلا رمز.
     final devC = DatabaseService(p.join(root.path, 'device_c.db'));
     final svcC = AccountService(rest: client, db: devC);
     final sessionC = await svcC.loginWithPhonePassword(
@@ -931,5 +954,6 @@ void main() {
     await devA.close();
     await devB.close();
     await devC.close();
+    await devD.close();
   }, skip: missing);
 }
