@@ -50,10 +50,11 @@
 ## 4. الحزمة
 
 - الملف: `apk/hesabati-preview-v1.1.2+8-arm64.apk`
-- SHA-256: `a3ed0aa0b7b8ed95b1bb8023c55619b35ed613cc5dbe85e4614961946fb8bf8e`
-- الحجم: 26,572,780 بايت (يزيد 5.1MB لـ`libsqlcipher.so`)
+- SHA-256: `bd9bd1fdeb6b55c41e801f16daf25d3f9e34edf8ac571c2e0cd0aeda60ea6b3f`
+- الحجم: 26,572,964 بايت (يزيد 5.1MB لـ`libsqlcipher.so`)
+- **محدَّث 2026-12-12:** هذه الحزمة تضم حساب رقم الهاتف + كلمة المرور (دخول على أي هاتف جديد) — انظر `docs/PHONE_IDENTITY_ACCOUNTS_AR.md`
 - الحزمة: `ma.hesabati.preview`، الإصدار `1.1.2+8`، ABI: arm64-v8a فقط
-- بُنيت من: `6bbbd6a` (نفس الشيفرة المفحوصة أعلاه)، تشغيل `48899451921`
+- بُنيت من: `7746c3f`، تشغيل `48979459610` (الفحص `48979455649` ✅)
 - ABIs: arm64-v8a فقط (`libapp`, `libflutter`, `libdartjni`, `libopaque_poc`, `libsqlcipher`)
 - تحقّق: نصوص الواجهة الجديدة (الاسترجاع، سجل التعديلات، تشفير النسخة) موجودة داخل `libapp.so`
 - توقيع المعاينة: SHA-256 للشهادة `8925dc7e10ba557443e65c1f94ea47cbd6f82bd2eb559e4b61ab51f1fe8f0451`
