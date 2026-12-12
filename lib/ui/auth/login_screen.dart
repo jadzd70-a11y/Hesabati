@@ -74,7 +74,7 @@ class _LoginScreenState extends State<LoginScreen> {
         _busy = false;
         _error = switch (result.errorCode) {
           AuthErrorCode.invalidPhone => S.invalidPhone,
-          AuthErrorCode.notFound => S.accountNotFound,
+          AuthErrorCode.notFound => S.accountNotFoundLocal,
           AuthErrorCode.wrongPin => S.wrongPinRetry,
           AuthErrorCode.locked => S.lockedOut,
           AuthErrorCode.legacyAccountLocked => S.legacyAccountLockedMsg,

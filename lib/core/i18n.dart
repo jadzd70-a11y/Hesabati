@@ -69,6 +69,12 @@ class S {
   static String get phoneTaken => _s('هذا الرقم مسجل بالفعل', 'Ce numéro est déjà enregistré');
   static String get wrongPin => _s('رمز سري غير صحيح', 'Code secret incorrect');
   static String get accountNotFound => _s('لا يوجد حساب بهذا الرقم', 'Aucun compte avec ce numéro');
+
+  /// رسالة المسار المحلي بعد إزالة التطبيق: تُرشد إلى الدخول السحابي بدل
+  /// الإيحاء بأن الحساب غير موجود أصلاً.
+  static String get accountNotFoundLocal => _s(
+      'لا يوجد حساب محلي بهذا الرقم. إن كان حسابك في السحابة فاضغط «لدي حساب Hesabati — دخول برقم الهاتف».',
+      "Aucun compte local avec ce numéro. Si votre compte est dans le cloud, appuyez sur « J'ai un compte Hesabati ».");
   static String get lockedOut => _s('محاولات كثيرة — انتظر قليلاً ثم أعد المحاولة (القفل مؤقت ويتصاعد تدريجياً)', 'Trop de tentatives — patientez puis réessayez (verrou temporaire et progressif)');
   static String get wrongPinRetry => _s('رمز غير صحيح، حاول مجدداً', 'Code incorrect, réessayez');
 

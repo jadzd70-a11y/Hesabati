@@ -87,6 +87,44 @@ void main() {
         'updated_at': '2026-12-10T08:00:00Z',
       },
     );
+    // بيانات البيت + رصيد البنك + سجل التعديلات: المطلوب أن تعود كلها أيضاً.
+    await oldDb.insert('home_expenses', <String, Object?>{
+      'uuid': 'hx-1', 'date': '2026-12-11', 'amount': 45.5, 'note': 'خبز',
+      'created_at': '2026-12-11T09:00:00Z',
+    });
+    await OpRecorder().record(
+      oldDb,
+      entity: 'home_expenses',
+      entityKey: 'hx-1',
+      type: OpType.insert,
+      after: <String, Object?>{
+        'uuid': 'hx-1', 'date': '2026-12-11', 'amount': 45.5, 'note': 'خبز',
+        'created_at': '2026-12-11T09:00:00Z',
+      },
+    );
+    await oldDb.insert('openings', <String, Object?>{'box': 'bank', 'amount': 5000.0});
+    await OpRecorder().record(
+      oldDb,
+      entity: 'openings',
+      entityKey: 'bank',
+      type: OpType.insert,
+      after: <String, Object?>{'box': 'bank', 'amount': 5000.0},
+    );
+    await oldDb.insert('audit_log', <String, Object?>{
+      'uuid': 'au-1', 'entity': 'home_expenses', 'action': 'create',
+      'details': 'إضافة مصروف', 'created_at': '2026-12-11T09:00:01Z',
+    });
+    await OpRecorder().record(
+      oldDb,
+      entity: 'audit_log',
+      entityKey: 'au-1',
+      type: OpType.insert,
+      after: <String, Object?>{
+        'uuid': 'au-1', 'entity': 'home_expenses', 'action': 'create',
+        'details': 'إضافة مصروف', 'created_at': '2026-12-11T09:00:01Z',
+      },
+    );
+
     final push = SyncCoordinator(
       service: oldDevice,
       account: created.session,
@@ -94,7 +132,8 @@ void main() {
     );
     addTearDown(push.dispose);
     await push.syncNow();
-    expect(server.ops, hasLength(1), reason: 'لم تُرفع البيانات من الجهاز الأول');
+    expect(server.ops, hasLength(3),
+        reason: 'لم تُرفع كل البيانات من الجهاز الأول');
     await oldDevice.close();
 
     // ---- «حذف التطبيق» ثم هاتف جديد ----
@@ -135,6 +174,18 @@ void main() {
     final days = await newDb.query('shop_days');
     expect(days, hasLength(1), reason: 'بيانات المحل لم تصل إلى الهاتف الجديد');
     expect((days.first['daily_profit'] as num).toDouble(), 270.0);
+
+    final home = await newDb.query('home_expenses');
+    expect(home, hasLength(1), reason: 'مصروف البيت لم يصل');
+    expect((home.first['amount'] as num).toDouble(), 45.5);
+
+    final bank = await newDb.query('openings', where: 'box = ?', whereArgs: ['bank']);
+    expect(bank, hasLength(1), reason: 'رصيد البنك لم يصل');
+    expect((bank.first['amount'] as num).toDouble(), 5000.0);
+
+    final audit = await newDb.query('audit_log');
+    expect(audit, hasLength(1), reason: 'سجل التعديلات لم يصل');
+
     expect(await const OpLog().pendingCount(newDb), 0);
 
     await newService.close();

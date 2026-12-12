@@ -5,6 +5,7 @@ import '../../data/app_database.dart';
 import '../../data/auth_repository.dart';
 import '../../sync/account_service.dart';
 import '../../sync/http_transport.dart';
+import '../../sync/identity.dart' show phoneAccountEmail;
 import '../../sync/sync_coordinator.dart';
 import '../widgets.dart';
 import 'auth_scaffold.dart';
@@ -90,7 +91,7 @@ class _CloudRestoreScreenState extends State<CloudRestoreScreen> {
 
       // 1) تحقّق مسبق من بيانات الحساب قبل إنشاء أي شيء محلياً.
       await rest.signIn(
-        email: _phoneAccountEmail(phone),
+        email: phoneAccountEmail(phone),
         password: password,
       );
 
@@ -98,17 +99,33 @@ class _CloudRestoreScreenState extends State<CloudRestoreScreen> {
       setState(() => _stage = 'إنشاء الملف على هذا الهاتف…');
 
       // 2) الملف المحلي (قفل الجهاز + اسم الحساب). لا يمسّ السحابة.
-      final created = await widget.auth.register(name: name, phone: phone, pin: pin);
-      final account = created.account;
+      //    إن كان على الجهاز ملف بنفس الرقم (بيانات لم تُمسح) نتحقق من PIN
+      //    بدل محاولة إنشاء ملف ثانٍ يفشل بـ«الرقم مستعمل».
+      HesabatiAccount? account = await widget.auth.findByPhone(phone);
       if (account == null) {
-        throw const AccountException('تعذّر إنشاء الملف المحلي على هذا الهاتف');
+        final created =
+            await widget.auth.register(name: name, phone: phone, pin: pin);
+        account = created.account;
+        if (account == null) {
+          throw const AccountException(
+              'تعذّر إنشاء الملف المحلي على هذا الهاتف. لم يتغيّر شيء.');
+        }
+      } else {
+        final local = await widget.auth.login(phone: phone, pin: pin);
+        if (local.account == null) {
+          throw const AccountException(
+              'هذا الجهاز فيه ملف بنفس الرقم برمز PIN مختلف. أدخل رمز PIN '
+              'القديم، أو أزل بيانات التطبيق ثم أعد الدخول. لم يتغيّر شيء.');
+        }
+        account = local.account!;
       }
 
       if (!mounted) return;
       setState(() => _stage = 'فتح مفاتيحك وسحب بياناتك…');
 
       // 3) الدخول الكامل: يفكّ المفتاح الرئيسي محلياً ويسجّل الجهاز.
-      service = DatabaseService(widget.auth.ledgerPathFor(account.id));
+      final localAccount = account;
+      service = DatabaseService(widget.auth.ledgerPathFor(localAccount.id));
       final cloud = AccountService(rest: rest, db: service);
       final session = await cloud.loginWithPhonePassword(
         phone: phone,
@@ -116,7 +133,7 @@ class _CloudRestoreScreenState extends State<CloudRestoreScreen> {
         deviceName: 'هاتف',
       );
       await widget.auth.bindCloudLink(
-        accountId: account.id,
+        accountId: localAccount.id,
         cloudUserId: session.userId,
         cloudLoginEmail: session.email,
       );
@@ -141,7 +158,7 @@ class _CloudRestoreScreenState extends State<CloudRestoreScreen> {
           ),
         );
       }
-      await widget.onAuthenticated(account);
+      await widget.onAuthenticated(localAccount);
     } on AccountException catch (e) {
       if (mounted) setState(() => _error = e.message);
     } on HttpTransportException catch (e) {
@@ -162,11 +179,6 @@ class _CloudRestoreScreenState extends State<CloudRestoreScreen> {
         });
       }
     }
-  }
-
-  static String _phoneAccountEmail(String phone) {
-    final digits = phone.replaceAll(RegExp(r'[^0-9]'), '');
-    return 'p$digits@phone.hesabati.app';
   }
 
   @override
