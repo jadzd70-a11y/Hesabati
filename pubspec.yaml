@@ -45,6 +45,8 @@ dependencies:
   share_plus: ^13.3.1
   file_picker: ^13.4.1
   intl: ^0.20.3
+  # توليد QR محلياً لتفعيل TOTP (بلا خدمة خارجية ولا إنترنت).
+  qr: ^3.0.2
   flutter_localizations:
     sdk: flutter
 

@@ -6,6 +6,8 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'totp.dart';
+
 /// خادم HTTP حقيقي (على 127.0.0.1) يحاكي عقد Supabase REST/GoTrue.
 /// الاختبار يمرّ عبر مقابس فعلية — لا كائنات وهمية.
 class FakeSupabase {
@@ -28,6 +30,22 @@ class FakeSupabase {
 
   /// يمنع أي رد على هذا المسار قبل تنفيذه — محاكاة انقطاع قبل الوصول.
   bool offline = false;
+
+  /// عوامل TOTP لكل مستخدم (بريد → قائمة عوامل).
+  final Map<String, List<Map<String, Object?>>> totpFactors =
+      <String, List<Map<String, Object?>>>{};
+
+  /// أسرار العوامل: factorId → secret (Base32).
+  final Map<String, String> secrets = <String, String>{};
+
+  /// آخر تحدي لكل عامل: factorId → challengeId.
+  final Map<String, String> totpChallenges = <String, String>{};
+
+  /// من رفع جلسته إلى AAL2 (بعد تحقق ناجح) — الإزالة تتطلبها.
+  final Set<String> aal2Users = <String>{};
+
+  /// عدد مرات رفض رمز TOTP (للتأكد من أن الرفض جرى فعلاً على الخادم).
+  int totpRejections = 0;
 
   /// آخر بريد فُتحت له جلسة — يستخدمه `PUT /auth/v1/user` ليعرف من يغيّر كلمته
   /// (الخادم الحقيقي يعرف ذلك من رمز الجلسة؛ هنا الرموز ثابتة للتبسيط).
@@ -154,6 +172,112 @@ class FakeSupabase {
         'refresh_token': 'refresh-abc',
         'user': <String, Object?>{'id': known ?? userId, 'email': email},
       });
+      return;
+    }
+
+    // ---------- TOTP (GoTrue MFA) ----------
+    if (path == '/auth/v1/user' && request.method == 'GET') {
+      final email = lastSessionEmail;
+      if (email == null) {
+        await _json(request, <String, Object?>{'message': 'unauthorized'}, status: 401);
+        return;
+      }
+      await _json(request, <String, Object?>{
+        'id': usersByEmail[email],
+        'email': email,
+        'factors': totpFactors[email] ?? const <Map<String, Object?>>[],
+      });
+      return;
+    }
+
+    if (path == '/auth/v1/factors' && request.method == 'POST') {
+      final email = lastSessionEmail;
+      if (email == null) {
+        await _json(request, <String, Object?>{'message': 'unauthorized'}, status: 401);
+        return;
+      }
+      final data = body.isEmpty ? <String, Object?>{} : jsonDecode(body) as Map;
+      final friendly = '${data['friendly_name'] ?? 'Hesabati'}';
+      final factorId = 'factor-${(totpFactors[email]?.length ?? 0) + 1}';
+      final secret = randomBase32(32);
+      final factor = <String, Object?>{
+        'id': factorId,
+        'factor_type': 'totp',
+        'status': 'unverified',
+        'friendly_name': friendly,
+      };
+      totpFactors.putIfAbsent(email, () => <Map<String, Object?>>[]).add(factor);
+      secrets[factorId] = secret;
+      await _json(request, <String, Object?>{
+        'id': factorId,
+        'type': 'totp',
+        'totp': <String, Object?>{
+          'secret': secret,
+          'uri': 'otpauth://totp/Hesabati:$email?secret=$secret&issuer=Hesabati',
+          'qr_code': '',
+        },
+      });
+      return;
+    }
+
+    final challengeMatch =
+        RegExp(r'^/auth/v1/factors/([^/]+)/challenge$').firstMatch(path);
+    if (challengeMatch != null && request.method == 'POST') {
+      final factorId = challengeMatch.group(1)!;
+      final challengeId = 'challenge-$factorId-${totpChallenges.length + 1}';
+      totpChallenges[factorId] = challengeId;
+      await _json(request, <String, Object?>{'id': challengeId});
+      return;
+    }
+
+    final verifyMatch =
+        RegExp(r'^/auth/v1/factors/([^/]+)/verify$').firstMatch(path);
+    if (verifyMatch != null && request.method == 'POST') {
+      final factorId = verifyMatch.group(1)!;
+      final email = lastSessionEmail;
+      final data = body.isEmpty ? <String, Object?>{} : jsonDecode(body) as Map;
+      final code = '${data['code'] ?? ''}';
+      final challengeId = '${data['challenge_id'] ?? ''}';
+      final secret = secrets[factorId];
+      final challengeOk = totpChallenges[factorId] == challengeId;
+      if (email == null || secret == null || !challengeOk || !totpIsValid(secret, code)) {
+        totpRejections++;
+        await _json(request, <String, Object?>{'message': 'Invalid TOTP code entered'}, status: 422);
+        return;
+      }
+      for (final factor in totpFactors[email] ?? <Map<String, Object?>>[]) {
+        if (factor['id'] == factorId) factor['status'] = 'verified';
+      }
+      aal2Users.add(email);
+      await _json(request, <String, Object?>{
+        'access_token': 'token-aal2-$email',
+        'refresh_token': 'refresh-aal2-$email',
+        'user': <String, Object?>{
+          'id': usersByEmail[email],
+          'email': email,
+          'factors': totpFactors[email] ?? const <Map<String, Object?>>[],
+        },
+      });
+      return;
+    }
+
+    final unenrollMatch =
+        RegExp(r'^/auth/v1/factors/([^/]+)$').firstMatch(path);
+    if (unenrollMatch != null && request.method == 'DELETE') {
+      final factorId = unenrollMatch.group(1)!;
+      final email = lastSessionEmail;
+      final bearer = request.headers.value('Authorization') ?? '';
+      if (email == null || !bearer.startsWith('Bearer ')) {
+        await _json(request, <String, Object?>{'message': 'unauthorized'}, status: 401);
+        return;
+      }
+      if (!aal2Users.contains(email)) {
+        await _json(request, <String, Object?>{'message': 'AAL2 required'}, status: 403);
+        return;
+      }
+      totpFactors[email]?.removeWhere((f) => f['id'] == factorId);
+      secrets.remove(factorId);
+      await _json(request, null, status: 200);
       return;
     }
 

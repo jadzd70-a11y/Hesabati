@@ -151,6 +151,79 @@ class SupabaseRestClient {
     return _sessionFrom(result, previous.email);
   }
 
+  // ---------- التحقق الثنائي TOTP (GoTrue MFA) ----------
+
+  /// بيانات المستخدم كما يراها الخادم — تحتوي قائمة عوامل MFA.
+  Future<Map<String, Object?>> fetchUser({required SupabaseSession session}) async {
+    return _send('GET', _uri('/auth/v1/user'), headers: _auth(session));
+  }
+
+  /// يبدأ تسجيل عامل TOTP: يعيد `{id, totp:{qr_code, secret, uri}}`.
+  Future<Map<String, Object?>> enrollTotp({
+    required SupabaseSession session,
+    required String friendlyName,
+  }) async {
+    return _send(
+      'POST',
+      _uri('/auth/v1/factors'),
+      headers: _auth(session),
+      body: <String, Object?>{
+        'factor_type': 'totp',
+        'friendly_name': friendlyName,
+      },
+    );
+  }
+
+  /// تحدّي جديد لعامل TOTP — يعيد معرّف التحدي.
+  Future<String> challengeTotp({
+    required SupabaseSession session,
+    required String factorId,
+  }) async {
+    final result = await _send(
+      'POST',
+      _uri('/auth/v1/factors/$factorId/challenge'),
+      headers: _auth(session),
+      body: const <String, Object?>{},
+    );
+    final id = result['id'];
+    if (id is! String || id.isEmpty) {
+      throw const HttpTransportException(0, 'لم يُرجِع الخادم تحدّي تحقق صالحاً');
+    }
+    return id;
+  }
+
+  /// يتحقق من رمز TOTP ويعيد جلسة مرفوعة (AAL2) برموز جديدة.
+  Future<SupabaseSession> verifyTotp({
+    required SupabaseSession session,
+    required String factorId,
+    required String code,
+  }) async {
+    final challengeId =
+        await challengeTotp(session: session, factorId: factorId);
+    final result = await _send(
+      'POST',
+      _uri('/auth/v1/factors/$factorId/verify'),
+      headers: _auth(session),
+      body: <String, Object?>{
+        'challenge_id': challengeId,
+        'code': code,
+      },
+    );
+    return _sessionFrom(result, session.email);
+  }
+
+  /// إزالة عامل (يتطلب جلسة AAL2 بعد التحقق).
+  Future<void> unenrollFactor({
+    required SupabaseSession session,
+    required String factorId,
+  }) async {
+    await _send(
+      'DELETE',
+      _uri('/auth/v1/factors/$factorId'),
+      headers: _auth(session),
+    );
+  }
+
   /// تغيير كلمة المرور على الخادم (GoTrue). يتطلب رمز الجلسة الحالي.
   ///
   /// لا يُرسل أي مفتاح تشفير: الخادم يعرف كلمة المرور فقط، والمفتاح الرئيسي

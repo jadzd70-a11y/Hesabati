@@ -22,6 +22,15 @@ import 'package:hesabati/sync/sync_coordinator.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import '../support/totp.dart';
+
+SupabaseSession _rawSession(AccountSession s) => SupabaseSession(
+      accessToken: s.accessToken,
+      refreshToken: '',
+      userId: s.userId,
+      email: s.email,
+    );
+
 String? _env(String key) {
   final value = Platform.environment[key];
   if (value == null) return null;
@@ -807,6 +816,119 @@ void main() {
     expect(jsonEncode(keyringAfterWrong), jsonEncode(keyringRow),
         reason: 'محاولة فاشلة عدّلت مغلّفات المفاتيح على الخادم');
 
+    await devB.close();
+    await devC.close();
+  }, skip: missing);
+
+  test('11) TOTP على المشروع الحقيقي: تفعيل ← رمز خاطئ ← جهاز جديد ← تعطيل', () async {
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfi;
+
+    final root = await Directory.systemTemp.createTemp('hesabati_live_totp_');
+    addTearDown(() {
+      try {
+        root.deleteSync(recursive: true);
+      } catch (_) {}
+    });
+
+    final client = rest!;
+    final digits = '${DateTime.now().millisecondsSinceEpoch}'.substring(3);
+    final phone = '+2126$digits';
+    const pass = 'Hesabati-Live-Phone-2027';
+
+    final devA = DatabaseService(p.join(root.path, 'device_a.db'));
+    final svcA = AccountService(rest: client, db: devA);
+    final created = await svcA.registerWithPhonePassword(
+      phone: phone,
+      password: pass,
+      deviceName: 'جهاز TOTP أ',
+      iterations: 200,
+    );
+
+    // 1) التفعيل: QR + مفتاح احتياطي، ولا «حماية» قبل تأكيد الرمز.
+    final enrollment = await svcA.enrollTotp(created.session);
+    expect(enrollment.secret, isNotEmpty);
+    expect(enrollment.uri, startsWith('otpauth://totp/'));
+    expect(await svcA.verifiedTotpFactors(_rawSession(created.session)), isEmpty,
+        reason: 'اعتُبر محمياً قبل تأكيد الرمز');
+
+    final upgraded = await svcA.confirmTotp(
+      created.session,
+      factorId: enrollment.factorId,
+      code: generateTotp(enrollment.secret),
+    );
+    expect(await svcA.verifiedTotpFactors(_rawSession(upgraded)), hasLength(1));
+    expect(upgraded.masterKey, created.session.masterKey,
+        reason: 'التفعيل غيّر مفتاح التشفير');
+
+    // 2) جهاز جديد: بلا رمز ⇒ طلب رمز (بلا بيانات).
+    final devB = DatabaseService(p.join(root.path, 'device_b.db'));
+    final svcB = AccountService(rest: client, db: devB);
+    await expectLater(
+      svcB.loginWithPhonePassword(
+        phone: phone,
+        password: pass,
+        deviceName: 'جهاز TOTP ب',
+      ),
+      throwsA(isA<TotpRequiredException>()),
+    );
+
+    // 3) رمز خاطئ ⇒ رفض من الخادم الحقيقي.
+    await expectLater(
+      svcB.loginWithPhonePassword(
+        phone: phone,
+        password: pass,
+        deviceName: 'جهاز TOTP ب',
+        totpCode: '000000',
+      ),
+      throwsA(isA<AccountException>()),
+    );
+
+    // 4) رمز صحيح ⇒ دخول واستعادة نفس المفتاح.
+    final sessionB = await svcB.loginWithPhonePassword(
+      phone: phone,
+      password: pass,
+      deviceName: 'جهاز TOTP ب',
+      totpCode: generateTotp(enrollment.secret),
+    );
+    expect(sessionB.userId, created.session.userId);
+    expect(sessionB.masterKey, created.session.masterKey);
+
+    // 5) الجهاز صار موثوقاً: لا يُطلب الرمز مرة أخرى.
+    final trustedAgain = await svcB.loginWithPhonePassword(
+      phone: phone,
+      password: pass,
+      deviceName: 'جهاز TOTP ب',
+    );
+    expect(trustedAgain.userId, sessionB.userId);
+
+    // 6) التعطيل: رمز خاطئ لا يعطّل، وصحيح يعطّل.
+    await expectLater(
+      svcA.disableTotp(upgraded, code: '000000'),
+      throwsA(isA<AccountException>()),
+    );
+    final afterDisable = await svcA.disableTotp(
+      upgraded,
+      code: generateTotp(enrollment.secret),
+    );
+    expect(afterDisable.masterKey, created.session.masterKey);
+    expect(
+      await svcA.verifiedTotpFactors(_rawSession(afterDisable)),
+      isEmpty,
+      reason: 'عامل TOTP ما زال على الخادم بعد التعطيل',
+    );
+
+    // 7) بعد التعطيل: جهاز جديد يدخل بلا رمز.
+    final devC = DatabaseService(p.join(root.path, 'device_c.db'));
+    final svcC = AccountService(rest: client, db: devC);
+    final sessionC = await svcC.loginWithPhonePassword(
+      phone: phone,
+      password: pass,
+      deviceName: 'جهاز TOTP ج',
+    );
+    expect(sessionC.userId, created.session.userId);
+
+    await devA.close();
     await devB.close();
     await devC.close();
   }, skip: missing);

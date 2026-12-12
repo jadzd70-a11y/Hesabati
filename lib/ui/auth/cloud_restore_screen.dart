@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/theme.dart';
 import '../../data/app_database.dart';
@@ -42,6 +43,10 @@ class _CloudRestoreScreenState extends State<CloudRestoreScreen> {
   bool _obscure = true;
   String? _error;
   String? _stage;
+  final _totpCode = TextEditingController();
+  final _totpRecovery = TextEditingController();
+  bool _totpStep = false;
+  bool _showTotpRecovery = false;
 
   @override
   void dispose() {
@@ -50,6 +55,8 @@ class _CloudRestoreScreenState extends State<CloudRestoreScreen> {
     _name.dispose();
     _pin.dispose();
     _pin2.dispose();
+    _totpCode.dispose();
+    _totpRecovery.dispose();
     super.dispose();
   }
 
@@ -96,6 +103,27 @@ class _CloudRestoreScreenState extends State<CloudRestoreScreen> {
       );
 
       if (!mounted) return;
+
+      // بوابة التحقق الثنائي: تظهر قبل إنشاء أي ملف محلي أو سحب أي بيانات.
+      final preUser = await rest.fetchUser(session: preAuth);
+      final preFactors = (((preUser['factors'] as List?) ?? const <Object?>[])
+          .whereType<Map>()
+          .map((m) => m.cast<String, Object?>())
+          .where((f) =>
+              f['factor_type'] == 'totp' && f['status'] == 'verified')
+          .toList());
+      if (preFactors.isNotEmpty &&
+          _totpCode.text.trim().isEmpty &&
+          !(_showTotpRecovery && _totpRecovery.text.trim().isNotEmpty)) {
+        setState(() {
+          _totpStep = true;
+          _stage = null;
+          _busy = false;
+        });
+        return;
+      }
+
+      if (!mounted) return;
       setState(() => _stage = 'إنشاء الملف على هذا الهاتف…');
 
       // 2) الملف المحلي (قفل الجهاز + اسم الحساب). لا يمسّ السحابة.
@@ -131,6 +159,10 @@ class _CloudRestoreScreenState extends State<CloudRestoreScreen> {
         phone: phone,
         password: password,
         deviceName: 'هاتف',
+        totpCode: _totpCode.text.trim().isEmpty ? null : _totpCode.text.trim(),
+        totpRecoveryKey: (_showTotpRecovery && _totpRecovery.text.trim().isNotEmpty)
+            ? _totpRecovery.text.trim()
+            : null,
       );
       await widget.auth.bindCloudLink(
         accountId: localAccount.id,
@@ -159,6 +191,14 @@ class _CloudRestoreScreenState extends State<CloudRestoreScreen> {
         );
       }
       await widget.onAuthenticated(localAccount);
+    } on TotpRequiredException {
+      if (mounted) {
+        setState(() {
+          _totpStep = true;
+          _stage = null;
+          _error = null;
+        });
+      }
     } on AccountException catch (e) {
       if (mounted) setState(() => _error = e.message);
     } on HttpTransportException catch (e) {
@@ -209,6 +249,70 @@ class _CloudRestoreScreenState extends State<CloudRestoreScreen> {
             style: TextStyle(fontSize: 11.5, color: kMuted),
           ),
           const SizedBox(height: 14),
+          if (_totpStep) ...<Widget>[
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF1F8E9),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: const Color(0xFFC5E1A5)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  const Text(
+                    'التحقق الثنائي مفعّل على هذا الحساب',
+                    style: TextStyle(fontWeight: FontWeight.w800, color: kEmeraldDark),
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'أدخل الرمز الحالي من تطبيق المصادقة للمتابعة.',
+                    style: TextStyle(fontSize: 12, color: kMuted),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _totpCode,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: <TextInputFormatter>[
+                      FilteringTextInputFormatter.digitsOnly,
+                      LengthLimitingTextInputFormatter(6),
+                    ],
+                    textDirection: TextDirection.ltr,
+                    decoration: const InputDecoration(
+                      labelText: 'رمز TOTP (6 أرقام)',
+                      counterText: '',
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  TextButton(
+                    onPressed: () => setState(
+                        () => _showTotpRecovery = !_showTotpRecovery),
+                    child: Text(
+                      _showTotpRecovery
+                          ? 'إخفاء مسار مفتاح الاستعادة'
+                          : 'فقدت تطبيق المصادقة؟ استخدم مفتاح الاستعادة',
+                    ),
+                  ),
+                  if (_showTotpRecovery) ...<Widget>[
+                    const Text(
+                      'يُقبل مفتاح الاستعادة بدل الرمز — يُتحقق منه بأنه يفتح '
+                      'مفاتيحك فعلاً، ولا يُضعف التشفير.',
+                      style: TextStyle(fontSize: 11.5, height: 1.6),
+                    ),
+                    const SizedBox(height: 6),
+                    TextField(
+                      controller: _totpRecovery,
+                      textDirection: TextDirection.ltr,
+                      decoration: const InputDecoration(
+                        labelText: 'مفتاح الاستعادة',
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+          ],
           TextField(
             controller: _phone,
             keyboardType: TextInputType.phone,
@@ -258,7 +362,7 @@ class _CloudRestoreScreenState extends State<CloudRestoreScreen> {
             const SizedBox(height: 10),
           ],
           PrimaryButton(
-            label: _busy ? '…' : 'استرجاع حسابي',
+            label: _busy ? '…' : (_totpStep ? 'متابعة مع رمز التحقق' : 'استرجاع حسابي'),
             icon: Icons.cloud_download_rounded,
             onPressed: _busy ? null : _submit,
           ),

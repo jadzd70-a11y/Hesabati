@@ -27,6 +27,33 @@ class AccountException implements Exception {
   String toString() => message;
 }
 
+/// الحساب محمي بالتحقق الثنائي ويحتاج رمزاً من تطبيق المصادقة قبل المتابعة.
+///
+/// لا يُفتح أي مفتاح ولا تُسحب أي بيانات قبل تجاوز هذه البوابة.
+class TotpRequiredException extends AccountException {
+  const TotpRequiredException(this.factorId)
+      : super('هذا الحساب محمي بالتحقق الثنائي (TOTP). '
+            'أدخل الرمز من تطبيق المصادقة — أو استخدم مفتاح الاستعادة.');
+  final String factorId;
+}
+
+/// نتيجة بدء تفعيل TOTP: ما يُعرض للمستخدم مرة واحدة فقط.
+class TotpEnrollment {
+  const TotpEnrollment({
+    required this.factorId,
+    required this.secret,
+    required this.uri,
+  });
+
+  final String factorId;
+
+  /// المفتاح السري (Base32) للإدخال اليدوي في تطبيق المصادقة.
+  final String secret;
+
+  /// `otpauth://...` — يُولَّد منه رمز QR محلياً.
+  final String uri;
+}
+
 /// جلسة حساب نشِطة على هذا الجهاز.
 class AccountSession {
   final String userId;
@@ -122,6 +149,9 @@ class AccountService {
   static const String kPhone = 'account_phone';
   static const String kWrapperVersion = 'account_wrapper_version';
   static const String kRefreshToken = 'account_refresh_token';
+
+  /// بصمة عوامل TOTP الموثوقة على هذا الجهاز (لا يُخزَّن الرمز السري).
+  static const String kTotpTrusted = 'account_totp_trusted';
 
   /// نسخة احتياطية محلية من حزمة المفاتيح **قبل** تغيير كلمة المرور، كي يمكن
   /// الرجوع عنها لو فشل تغيير الكلمة على الخادم بعد رفع الحزمة الجديدة.
@@ -789,13 +819,15 @@ class AccountService {
     required String phone,
     required String password,
     required String deviceName,
+    String? totpCode,
+    String? totpRecoveryKey,
   }) async {
     if (CloudIdentity.phoneDigits(phone).isEmpty) {
       throw const AccountException('رقم الهاتف غير صالح');
     }
     final email = CloudIdentity.phoneAccountEmail(phone);
 
-    final SupabaseSession auth;
+    SupabaseSession auth;
     try {
       auth = await rest.signIn(email: email, password: password);
     } on HttpTransportException catch (e) {
@@ -812,6 +844,23 @@ class AccountService {
       rethrow;
     }
 
+    final database = await db.database;
+
+    // 1) بوابة التحقق الثنائي **قبل** أي مفتاح أو بيانات.
+    final factors = await verifiedTotpFactors(auth);
+    var recoveryUsed = false;
+    if (factors.isNotEmpty && !await _totpTrusted(database, factors)) {
+      final code = (totpCode ?? '').trim();
+      final recovery = (totpRecoveryKey ?? '').trim();
+      if (code.isNotEmpty) {
+        auth = await _verifyTotpOrThrow(auth, factors.first['id'] as String, code);
+      } else if (recovery.isEmpty) {
+        throw TotpRequiredException(factors.first['id'] as String);
+      } else {
+        recoveryUsed = true; // يُتحقق منه بعد فتح المفاتيح أدناه
+      }
+    }
+
     final keys = await _fetchKeys(auth);
     final Uint8List masterKey;
     try {
@@ -826,15 +875,212 @@ class AccountService {
       );
     }
 
-    final database = await db.database;
+    // 2) مسار الطوارئ (فقدان تطبيق المصادقة): مفتاح الاستعادة يجب أن يفتح
+    //    المفتاح الرئيسي نفسه — وإلا فلا تجاوز إطلاقاً.
+    if (recoveryUsed) {
+      Uint8List byRecovery;
+      try {
+        byRecovery = Keyring.openWithRecovery(
+          keys: keys,
+          recoveryKeyText: (totpRecoveryKey ?? '').trim(),
+          userId: auth.userId,
+        );
+      } on AeadFailure {
+        throw const AccountException(
+          'مفتاح الاستعادة غير صحيح. لم يتغيّر شيء ولم يُفتح الحساب.',
+        );
+      }
+      if (!_sameBytes(byRecovery, masterKey)) {
+        throw const AccountException(
+          'مفتاح الاستعادة لا يطابق مفاتيح هذا الحساب. لم يتغيّر شيء.',
+        );
+      }
+    }
+
     await log.putState(database, kPhone, CloudIdentity.phoneDigits(phone));
 
-    return _bindDevice(
+    final session = await _bindDevice(
       auth: auth,
       masterKey: masterKey,
       deviceName: deviceName,
       keyVersion: keys.keyVersion,
       archived: await _loadArchived(),
+    );
+    if (factors.isNotEmpty) {
+      await _markTotpTrusted(database, factors);
+    }
+    return session;
+  }
+
+  // ---------- التحقق الثنائي TOTP (اختياري) ----------
+
+  /// عدّاد الرموز السابقة المقبول (GoTrue يسمح بانحراف ±1 عادةً) — لا يخصّنا.
+  static bool _sameBytes(Uint8List a, Uint8List b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
+  SupabaseSession _raw(AccountSession session) => SupabaseSession(
+        accessToken: session.accessToken,
+        refreshToken: '',
+        userId: session.userId,
+        email: session.email,
+      );
+
+  static String _totpSignature(List<Map<String, Object?>> factors) {
+    final ids = factors
+        .map((f) => '${f['id'] ?? ''}')
+        .where((s) => s.isNotEmpty)
+        .toList()
+      ..sort();
+    return ids.join(',');
+  }
+
+  Future<bool> _totpTrusted(
+    DatabaseExecutor database,
+    List<Map<String, Object?>> factors,
+  ) async {
+    if (factors.isEmpty) return true;
+    final saved = await log.getState(database, kTotpTrusted);
+    return saved != null && saved == _totpSignature(factors);
+  }
+
+  Future<void> _markTotpTrusted(
+    DatabaseExecutor database,
+    List<Map<String, Object?>> factors,
+  ) async {
+    if (factors.isEmpty) return;
+    await log.putState(database, kTotpTrusted, _totpSignature(factors));
+  }
+
+  /// عوامل TOTP المؤكدة على الحساب — من الخادم، لا من تخمين محلي.
+  Future<List<Map<String, Object?>>> verifiedTotpFactors(
+      SupabaseSession session) async {
+    final user = await rest.fetchUser(session: session);
+    final raw = (user['factors'] as List?) ?? const <Object?>[];
+    return raw
+        .whereType<Map>()
+        .map((m) => m.cast<String, Object?>())
+        .where((f) => f['factor_type'] == 'totp' && f['status'] == 'verified')
+        .toList(growable: false);
+  }
+
+  /// هل جهازنا موثوق للعوامل الحالية؟ (بعد تحقق ناجح سابق — لا سؤال عند الفتح)
+  Future<bool> totpTrustedOnThisDevice(List<Map<String, Object?>> factors) async {
+    final database = await db.database;
+    return _totpTrusted(database, factors);
+  }
+
+  Future<SupabaseSession> _verifyTotpOrThrow(
+    SupabaseSession session,
+    String factorId,
+    String code,
+  ) async {
+    final trimmed = code.trim();
+    if (trimmed.length < 6) {
+      throw const AccountException('الرمز يجب أن يكون 6 أرقام. لم يتغيّر شيء.');
+    }
+    try {
+      return await rest.verifyTotp(
+        session: session,
+        factorId: factorId,
+        code: trimmed,
+      );
+    } on HttpTransportException catch (e) {
+      if (e.statusCode == 400 ||
+          e.statusCode == 401 ||
+          e.statusCode == 422 ||
+          e.statusCode == 403) {
+        throw const AccountException(
+          'الرمز غير صحيح أو انتهت صلاحيته. لم يتغيّر شيء.',
+        );
+      }
+      rethrow;
+    }
+  }
+
+  /// يبدأ تفعيل TOTP ويعيد المفتاح السري ورابط `otpauth://` لتوليد QR محلياً.
+  Future<TotpEnrollment> enrollTotp(
+    AccountSession session, {
+    String friendlyName = 'Hesabati',
+  }) async {
+    final result = await rest.enrollTotp(
+      session: _raw(session),
+      friendlyName: friendlyName,
+    );
+    final totp = (result['totp'] as Map?)?.cast<String, Object?>() ??
+        const <String, Object?>{};
+    final factorId = '${result['id'] ?? ''}';
+    final secret = '${totp['secret'] ?? ''}';
+    var uri = '${totp['uri'] ?? ''}';
+    if (factorId.isEmpty || secret.isEmpty) {
+      throw const AccountException(
+        'تعذّر بدء تفعيل التحقق الثنائي. لم يتغيّر شيء.',
+      );
+    }
+    if (uri.isEmpty) {
+      uri = 'otpauth://totp/Hesabati:${session.email}'
+          '?secret=$secret&issuer=Hesabati&algorithm=SHA1&digits=6&period=30';
+    }
+    return TotpEnrollment(factorId: factorId, secret: secret, uri: uri);
+  }
+
+  /// يؤكّد أول رمز: يرفع الجلسة إلى AAL2 ويعتبر هذا الجهاز موثوقاً.
+  Future<AccountSession> confirmTotp(
+    AccountSession session, {
+    required String factorId,
+    required String code,
+  }) async {
+    final upgraded = await _verifyTotpOrThrow(_raw(session), factorId, code);
+    final database = await db.database;
+    await log.putState(database, kAccessToken, await _sealToken(upgraded.accessToken));
+    await log.putState(database, kRefreshToken, await _sealToken(upgraded.refreshToken));
+    await _markTotpTrusted(database, await verifiedTotpFactors(upgraded));
+    return AccountSession(
+      userId: session.userId,
+      email: session.email,
+      accessToken: upgraded.accessToken,
+      deviceId: session.deviceId,
+      deviceName: session.deviceName,
+      keyVersion: session.keyVersion,
+      masterKey: session.masterKey,
+      archivedKeys: session.archivedKeys,
+    );
+  }
+
+  /// يعطّل TOTP بعد التحقق من رمز صحيح (الإزالة تتطلب AAL2 على الخادم).
+  Future<AccountSession> disableTotp(
+    AccountSession session, {
+    required String code,
+  }) async {
+    final raw = _raw(session);
+    final factors = await verifiedTotpFactors(raw);
+    if (factors.isEmpty) {
+      throw const AccountException('لا يوجد تحقق ثنائي مفعّل على هذا الحساب.');
+    }
+    final upgraded = await _verifyTotpOrThrow(raw, factors.first['id'] as String, code);
+    for (final factor in factors) {
+      final id = '${factor['id'] ?? ''}';
+      if (id.isNotEmpty) {
+        await rest.unenrollFactor(session: upgraded, factorId: id);
+      }
+    }
+    final database = await db.database;
+    await log.putState(database, kAccessToken, await _sealToken(upgraded.accessToken));
+    await log.putState(database, kRefreshToken, await _sealToken(upgraded.refreshToken));
+    await log.putState(database, kTotpTrusted, '');
+    return AccountSession(
+      userId: session.userId,
+      email: session.email,
+      accessToken: upgraded.accessToken,
+      deviceId: session.deviceId,
+      deviceName: session.deviceName,
+      keyVersion: session.keyVersion,
+      masterKey: session.masterKey,
+      archivedKeys: session.archivedKeys,
     );
   }
 
