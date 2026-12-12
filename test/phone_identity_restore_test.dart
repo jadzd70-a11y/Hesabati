@@ -132,7 +132,7 @@ void main() {
     );
     addTearDown(push.dispose);
     await push.syncNow();
-    expect(server.ops, hasLength(3),
+    expect(server.ops, hasLength(4),
         reason: 'لم تُرفع كل البيانات من الجهاز الأول');
     await oldDevice.close();
 
