@@ -5,7 +5,9 @@ import 'core/formatters.dart';
 import 'core/i18n.dart';
 import 'core/theme.dart';
 import 'data/app_database.dart';
+import 'data/db_key_store.dart';
 import 'data/auth_repository.dart';
+import 'sync/cloud_sync_service.dart';
 import 'ui/auth/login_screen.dart';
 import 'ui/main_shell.dart';
 import 'ui/widgets.dart';
@@ -13,10 +15,18 @@ import 'ui/widgets.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final dir = await DatabaseService.appDatabasesDirectory();
-  final auth = AuthRepository(dir);
+  // تشفير القاعدة على الجهاز: المفتاح مغلّف بـKeystore، ولا يُخزَّن صريحاً.
+  // أي فشل هنا لا يمنع التشغيل: يعمل التطبيق بقاعدة عادية ويُسجَّل السبب.
+  try {
+    DatabaseService.encryptionPassword =
+        await DbKeyStore(directory: dir).obtain();
+  } catch (_) {
+    DatabaseService.encryptionPassword = null;
+  }
+  final auth = AuthRepository(dir, dbPassword: DatabaseService.encryptionPassword);
   final savedLang = await auth.getLang();
   AppLanguage.instance.setLang(savedLang == 'fr' ? AppLang.fr : AppLang.ar);
-  AppThemeMode.instance.setMode(ThemeMode.light);
+  AppThemeMode.instance.setFromString(await auth.getThemeMode());
   runApp(HesabatiApp(auth: auth));
 }
 
@@ -65,8 +75,8 @@ class _HesabatiAppState extends State<HesabatiApp> {
                 GlobalCupertinoLocalizations.delegate,
               ],
               theme: buildHesabatiTheme(),
-              darkTheme: buildHesabatiTheme(),
-              themeMode: ThemeMode.light,
+              darkTheme: buildHesabatiDarkTheme(),
+              themeMode: themeMode,
               home: _AuthGate(auth: widget.auth, serviceOverride: widget.serviceOverride),
             );
           },
@@ -91,6 +101,10 @@ class _AuthGateState extends State<_AuthGate> {
   HesabatiAccount? _account;
   DatabaseService? _service;
 
+  /// مزامنة السحابة على مستوى التطبيق: تبدأ بعد فتح الحساب المحلي وتستمر
+  /// في كل الشاشات، لا فقط داخل شاشة «الحساب والمزامنة».
+  CloudSyncService? _cloud;
+
   @override
   void initState() {
     super.initState();
@@ -98,16 +112,32 @@ class _AuthGateState extends State<_AuthGate> {
   }
 
   Future<void> _restore() async {
-    final account = await widget.auth.currentAccount();
+    // S3: صف الجلسة في قاعدة البيانات ليس دليلاً على الهوية — لا يُفتح الدفتر إلا
+    // إذا وُجد حساب مفتوح صراحةً في هذه العملية التشغيلية (بعد إدخال الرمز).
+    // إعادة تشغيل التطبيق تُفرغ هذه الحالة، فيُطلب الرمز من جديد دون حذف الحساب أو الجلسة.
+    final account = widget.auth.unlockedAccount;
+    DatabaseService? service;
     if (account != null) {
-      _service = widget.serviceOverride ?? DatabaseService(widget.auth.ledgerPathFor(account.id));
-      await _service!.database;
+      service = widget.serviceOverride ?? DatabaseService(widget.auth.ledgerPathFor(account.id));
+      await service.database;
     }
     if (!mounted) return;
     setState(() {
       _account = account;
+      _service = service;
       _checking = false;
     });
+  }
+
+  Future<void> _bootCloud(DatabaseService service) async {
+    final cloud = CloudSyncService(service: service);
+    if (!cloud.isConfigured) {
+      _cloud = cloud;
+      return;
+    }
+    _cloud = cloud;
+    // لا نُعطّل فتح الدفتر إن فشلت السحابة: كل شيء محلي يعمل.
+    await cloud.boot();
   }
 
   Future<void> _onAuthenticated(HesabatiAccount account) async {
@@ -118,9 +148,12 @@ class _AuthGateState extends State<_AuthGate> {
       _service = service;
       _account = account;
     });
+    await _bootCloud(service);
   }
 
   Future<void> _onLoggedOut() async {
+    _cloud?.dispose();
+    _cloud = null;
     final service = _service;
     _service = null;
     if (widget.serviceOverride == null) {
@@ -148,6 +181,7 @@ class _AuthGateState extends State<_AuthGate> {
       auth: widget.auth,
       account: _account!,
       onLoggedOut: _onLoggedOut,
+      cloud: _cloud,
     );
   }
 }

@@ -59,7 +59,7 @@ void main() {
 
     // 1) الخلفية العامة كريمية فاتحة وليست خضراء داكنة
     final shopScaffold = tester.widget<Scaffold>(find.byType(Scaffold).first);
-    expect(shopScaffold.backgroundColor, equals(const Color(0xFFF5F0E3)));
+    expect(shopScaffold.backgroundColor, equals(kIvory));
 
     // 2) جميع بطاقات صفحة المحل المطلوبة ظاهرة فعلاً
     expect(find.text('مجموع لاكيس اليوم'), findsOneWidget);

@@ -3,6 +3,12 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
+import 'package:sqflite_sqlcipher/sqflite.dart' as sqlcipher;
+
+import 'db_migrator.dart';
+import 'encrypted_open.dart';
+import 'schema_v1.dart';
+import 'schema_v2.dart';
 
 /// خطأ منطقي من طبقة البيانات — الرسالة جاهزة للعرض
 class HesabatiException implements Exception {
@@ -15,6 +21,13 @@ class HesabatiException implements Exception {
 /// خدمة قاعدة البيانات المحلية — ملف واحد لكل مستخدم على الجهاز
 /// المخطط additive-only: لا نحذف ولا نغيّر أي جدول أو عمود موجود، فقط نضيف ما ينقص.
 class DatabaseService {
+  /// إصدار المخطط الحالي. الترقية إضافية محضة: لا حذف ولا تعديل لأي جدول أو عمود.
+  static const int schemaVersion = SchemaV2.version;
+
+  /// جداول المزامنة المساعدة (v2) — ليست جداول مالية ولا تدخل في أي حساب أو تقرير،
+  /// ولا تُمسح مع `wipeAll` في هذه المرحلة حفاظاً على عدم تغيير السلوك.
+  static const List<String> syncTables = SchemaV2.syncTables;
+
   /// جميع جداول دفتر الحسابات المالي بالترتيب المعتمد للتصدير والاسترجاع والمسح
   static const List<String> ledgerTables = <String>[
     'shop_days',
@@ -50,6 +63,77 @@ class DatabaseService {
   int _lifecycleOps = 0;
 
   DatabaseService(this.dbPath);
+
+  /// مفتاح تشفير القاعدة على هذا الجهاز (يُضبط مرة عند بدء التطبيق من Keystore).
+  /// `null` ⇒ قاعدة عادية (اختبارات/سطح مكتب/جهاز بلا Keystore).
+  static String? encryptionPassword;
+
+  /// هل تعذّر التشفير رغم توفّر المفتاح؟ (يُعرض للمستخدم، ويُفتح الأصل بدل التعطيل)
+  static String? encryptionDegradedReason;
+
+  /// وصف مقروء لحالة التشفير على هذا الجهاز (للإعدادات).
+  Future<String> encryptionStatusLabel() async {
+    final reason = encryptionDegradedReason;
+    if (reason != null) return 'تعذّر التشفير — $reason';
+    if (encryptionPassword == null) {
+      return 'قاعدة البيانات غير مشفّرة على هذا الجهاز '
+          '(لا Keystore متاحاً، أو لم يُفعّل التشفير)';
+    }
+    final file = File(dbPath);
+    if (!await file.exists() || await file.length() == 0) {
+      return 'قاعدة جديدة — ستُنشأ مشفّرة (SQLCipher) عند أول استخدام';
+    }
+    final plain = await isPlainSqliteFile(dbPath);
+    return plain
+        ? 'تحذير: الملف ما زال صريحاً على القرص'
+        : 'قاعدة البيانات مشفّرة (SQLCipher) والمفتاح محفوظ في Keystore';
+  }
+
+  /// نسخ الاسترداد الصريحة الموجودة على القرص (نسخ ما قبل الترحيل + نسخ الأمان).
+  /// تُعرض للمستخدم كي يقرر حذفها — لا تُحذف تلقائياً أبداً.
+  Future<List<String>> plainRecoveryCopies() async {
+    final out = <String>[];
+    final dir = Directory(p.dirname(dbPath));
+    if (!await dir.exists()) return out;
+    await for (final entity in dir.list()) {
+      if (entity is File && entity.path.startsWith('$dbPath.plain.bak.')) {
+        out.add(entity.path);
+      }
+    }
+    final safetyDir = Directory(p.join(p.dirname(dbPath), 'safety_backups'));
+    if (await safetyDir.exists()) {
+      await for (final entity in safetyDir.list()) {
+        if (entity is File && (entity.path.endsWith('.db') || entity.path.endsWith('.sqlite'))) {
+          out.add(entity.path);
+        }
+      }
+    }
+    out.sort();
+    return out;
+  }
+
+  /// يحذف نسخ الاسترداد الصريحة بعد موافقة صريحة من المستخدم، ويسجّل الحذف.
+  Future<int> deletePlainRecoveryCopies() async {
+    var deleted = 0;
+    for (final path in await plainRecoveryCopies()) {
+      if (_samePath(path, dbPath)) continue; // حماية مطلقة للقاعدة النشطة
+      try {
+        await File(path).delete();
+        deleted++;
+      } catch (_) {}
+    }
+    if (deleted > 0) {
+      final db = await database;
+      await audit(db, 'meta', 'delete_plain_recovery', '$deleted files');
+    }
+    return deleted;
+  }
+
+  /// فتح خام بلا مخطط — يستخدمه المُهاجِر فقط (مصدر صريح / هدف مشفّر).
+  static Future<Database> _openRaw(String path, String? password) {
+    if (password == null) return openDatabase(path);
+    return sqlcipher.openDatabase(path, password: password);
+  }
 
   /// تنفيذ متسلسل يمنع تداخل فتح القاعدة مع الإغلاق أو الاستبدال أو التصدير
   Future<T> _synchronized<T>(Future<T> Function() action) {
@@ -94,19 +178,48 @@ class DatabaseService {
     }
     final dir = Directory(p.dirname(dbPath));
     await dir.create(recursive: true);
-    final db = await openDatabase(
-      dbPath,
-      version: 1,
-      onConfigure: (db) async {
-        await db.rawQuery('PRAGMA foreign_keys = ON');
-      },
-      onCreate: (db, version) => _ensureSchema(db),
-      onUpgrade: (db, oldVersion, newVersion) => _ensureSchema(db),
-      onDowngrade: (db, oldVersion, newVersion) => _ensureSchema(db),
-      onOpen: (db) => _ensureSchema(db),
+
+    final onConfigure = (Database db) async {
+      await db.rawQuery('PRAGMA foreign_keys = ON');
+    };
+    final onCreate = (Database db, int version) => _ensureAll(db);
+    final onUpgrade = (Database db, int oldVersion, int newVersion) => _ensureAll(db);
+    final onDowngrade = (Database db, int oldVersion, int newVersion) => _ensureSchema(db);
+    // onOpen أيضاً: ملف مستورد قد يحمل user_version=2 بلا جداول v2 (نسخة قديمة
+    // أو استرجاع)، فنتأكد من اكتمال المخطط عند كل فتح. كل خطوة عديمة الأثر إن وُجدت.
+    final onOpen = (Database db) => _ensureAll(db, backfillUuids: false);
+
+    Future<Database> openPlain() => openDatabase(
+          dbPath,
+          version: schemaVersion,
+          onConfigure: onConfigure,
+          onCreate: onCreate,
+          onUpgrade: onUpgrade,
+          onDowngrade: onDowngrade,
+          onOpen: onOpen,
+        );
+
+    Future<Database> openCipher(String password) => sqlcipher.openDatabase(
+          dbPath,
+          password: password,
+          version: schemaVersion,
+          onConfigure: onConfigure,
+          onCreate: onCreate,
+          onUpgrade: onUpgrade,
+          onDowngrade: onDowngrade,
+          onOpen: onOpen,
+        );
+
+    final outcome = await EncryptedOpen.open(
+      path: dbPath,
+      password: encryptionPassword,
+      openPlainLive: openPlain,
+      openCipherLive: openCipher,
+      rawOpen: _openRaw,
     );
-    _db = db;
-    return db;
+    encryptionDegradedReason = outcome.degradedReason;
+    _db = outcome.db;
+    return outcome.db;
   }
 
   Future<void> _closeUnlocked() async {
@@ -126,94 +239,21 @@ class DatabaseService {
     }
   }
 
-  /// مخطط إضافي فقط — كل جدول يُنشأ إن لم يوجد، ولا يُحذف أو يُعدّل شيء
+  /// مخطط الإصدار الأول — إضافي فقط: كل جدول يُنشأ إن لم يوجد، ولا يُحذف أو يُعدّل شيء
   Future<void> _ensureSchema(Database db) async {
-    const statements = <String>[
-      '''CREATE TABLE IF NOT EXISTS shop_days (
-        date TEXT PRIMARY KEY,
-        lacis REAL NOT NULL DEFAULT 0,
-        worker REAL NOT NULL DEFAULT 0,
-        daily_profit REAL NOT NULL DEFAULT 0,
-        created_at TEXT,
-        updated_at TEXT
-      )''',
-      '''CREATE TABLE IF NOT EXISTS shop_expenses (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        date TEXT NOT NULL,
-        amount REAL NOT NULL,
-        note TEXT,
-        created_at TEXT NOT NULL
-      )''',
-      '''CREATE TABLE IF NOT EXISTS shop_goods (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        date TEXT NOT NULL,
-        amount REAL NOT NULL,
-        note TEXT,
-        created_at TEXT NOT NULL
-      )''',
-      '''CREATE TABLE IF NOT EXISTS home_income (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        date TEXT NOT NULL,
-        amount REAL NOT NULL,
-        note TEXT,
-        created_at TEXT NOT NULL
-      )''',
-      '''CREATE TABLE IF NOT EXISTS home_expenses (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        date TEXT NOT NULL,
-        amount REAL NOT NULL,
-        note TEXT,
-        created_at TEXT NOT NULL
-      )''',
-      '''CREATE TABLE IF NOT EXISTS home_purchases (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        date TEXT NOT NULL,
-        amount REAL NOT NULL,
-        note TEXT,
-        created_at TEXT NOT NULL
-      )''',
-      '''CREATE TABLE IF NOT EXISTS home_goods (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        date TEXT NOT NULL,
-        amount REAL NOT NULL,
-        note TEXT,
-        created_at TEXT NOT NULL
-      )''',
-      '''CREATE TABLE IF NOT EXISTS transfers (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        kind TEXT NOT NULL,
-        date TEXT NOT NULL,
-        amount REAL NOT NULL,
-        note TEXT,
-        created_at TEXT NOT NULL
-      )''',
-      '''CREATE TABLE IF NOT EXISTS openings (
-        box TEXT PRIMARY KEY,
-        amount REAL NOT NULL DEFAULT 0
-      )''',
-      '''CREATE TABLE IF NOT EXISTS audit_log (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        entity TEXT NOT NULL,
-        action TEXT NOT NULL,
-        details TEXT,
-        created_at TEXT NOT NULL
-      )''',
-      '''CREATE TABLE IF NOT EXISTS meta (
-        key TEXT PRIMARY KEY,
-        value TEXT
-      )''',
-      'CREATE INDEX IF NOT EXISTS idx_shop_expenses_date ON shop_expenses(date)',
-      'CREATE INDEX IF NOT EXISTS idx_shop_goods_date ON shop_goods(date)',
-      'CREATE INDEX IF NOT EXISTS idx_home_income_date ON home_income(date)',
-      'CREATE INDEX IF NOT EXISTS idx_home_expenses_date ON home_expenses(date)',
-      'CREATE INDEX IF NOT EXISTS idx_home_purchases_date ON home_purchases(date)',
-      'CREATE INDEX IF NOT EXISTS idx_home_goods_date ON home_goods(date)',
-      'CREATE INDEX IF NOT EXISTS idx_transfers_kind_date ON transfers(kind, date)',
-      'CREATE INDEX IF NOT EXISTS idx_transfers_date ON transfers(date)',
-    ];
-    for (final sql in statements) {
+    for (final sql in schemaV1Statements) {
       await db.execute(sql);
     }
+  }
+
+  /// كل ما يلزم لفتح قاعدة على أحدث إصدار: v1 إن نقص شيء، ثم إضافات v2.
+  /// الاستدعاء آمن ومتكرر: كل خطوة تتحقق من وجودها قبل التنفيذ.
+  /// [backfillUuids] صحيح عند إنشاء/ترقية (تغيير إصدار حقيقي)، وخطأ عند الفتح
+  /// العادي: عند الفتح نكمل البنية فقط ولا نكتب بيانات، حتى يبقى التصدير
+  /// والاسترجاع ثابتين تماماً.
+  Future<void> _ensureAll(Database db, {bool backfillUuids = true}) async {
+    await _ensureSchema(db);
+    await SchemaV2.migrate(db, backfillUuids: backfillUuids);
   }
 
   /// جدول التدقيق — كل عملية مالية تترك أثراً
@@ -421,6 +461,23 @@ class DatabaseService {
 
           await _deleteSidecars(dbPath);
           await _moveReplace(incomingTmp, dbPath);
+
+          // 2.5) القاعدة المستوردة صريحة دائماً (نسخ المستخدم)؛ إن كان التشفير
+          // مفعّلاً نشرّفها الآن قبل الفتح، ونحذف الأصل الصريح (توجد نسخة أمان
+          // أُخذت قبل الاسترجاع، فلا حاجة لنسخة صريحة إضافية).
+          final key = encryptionPassword;
+          if (key != null) {
+            final enc = await DbMigrator(open: _openRaw).encryptInPlace(
+              dbPath,
+              key: key,
+              keepRecoveryCopy: false,
+            );
+            if (!enc.migrated) {
+              throw HesabatiException(
+                'تعذّر تشفير النسخة المسترجعة: ${enc.error ?? 'سبب غير معروف'}',
+              );
+            }
+          }
 
           // 3) فتح القاعدة المستبدلة لتطبيق أي جداول إضافية ناقصة (مثل home_goods للنسخ القديمة) والتأكد من سلامتها
           try {

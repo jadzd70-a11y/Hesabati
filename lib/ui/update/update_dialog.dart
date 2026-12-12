@@ -6,6 +6,7 @@ import '../../core/formatters.dart';
 import '../../core/i18n.dart';
 import '../../core/theme.dart';
 import '../../services/app_update_service.dart';
+import '../design/adaptive.dart';
 
 /// منسّق واجهة التحديثات المباشرة (الفحص التلقائي الصامت عند الفتح + الفحص اليدوي من الإعدادات)
 class AppUpdateCoordinator {
@@ -69,10 +70,10 @@ class AppUpdateCoordinator {
                 Expanded(
                   child: Text(
                     S.checkingForUpdates,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontWeight: FontWeight.w700,
                       fontSize: 13.5,
-                      color: kEmeraldDark,
+                      color: appText(context),
                     ),
                   ),
                 ),
@@ -192,10 +193,10 @@ class AppUpdateCoordinator {
               Text(
                 title,
                 textAlign: TextAlign.center,
-                style: const TextStyle(
+                style: TextStyle(
                   fontWeight: FontWeight.w900,
                   fontSize: 16.5,
-                  color: kEmeraldDark,
+                  color: appText(context),
                 ),
               ),
               const SizedBox(height: 8),
@@ -220,10 +221,10 @@ class AppUpdateCoordinator {
                     Text(
                       installed.formattedVersion,
                       textDirection: TextDirection.ltr,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w900,
-                        color: kEmeraldDark,
+                        color: appText(context),
                       ),
                     ),
                   ],
@@ -588,10 +589,10 @@ class _UpdateAvailableDialogState extends State<UpdateAvailableDialog> {
                     if (notes.isNotEmpty) ...[
                       Text(
                         S.whatsNewHeader,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontWeight: FontWeight.w800,
                           fontSize: 13.5,
-                          color: kEmeraldDark,
+                          color: appText(context),
                         ),
                       ),
                       const SizedBox(height: 8),
@@ -622,10 +623,10 @@ class _UpdateAvailableDialogState extends State<UpdateAvailableDialog> {
                                   Expanded(
                                     child: Text(
                                       toWesternDigits(notes[i]),
-                                      style: const TextStyle(
+                                      style: TextStyle(
                                         fontSize: 12.5,
                                         height: 1.4,
-                                        color: kEmeraldDark,
+                                        color: appText(context),
                                         fontWeight: FontWeight.w600,
                                       ),
                                     ),
@@ -656,10 +657,10 @@ class _UpdateAvailableDialogState extends State<UpdateAvailableDialog> {
                               Expanded(
                                 child: Text(
                                   S.dataSafeUpdateNote,
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                     fontSize: 11.5,
                                     fontWeight: FontWeight.w800,
-                                    color: kEmeraldDark,
+                                    color: appText(context),
                                   ),
                                 ),
                               ),
@@ -777,10 +778,10 @@ class _UpdateAvailableDialogState extends State<UpdateAvailableDialog> {
               children: [
                 Text(
                   S.downloadingUpdateLabel,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w800,
-                    color: kEmeraldDark,
+                    color: appText(context),
                   ),
                 ),
                 Text(
@@ -846,10 +847,10 @@ class _UpdateAvailableDialogState extends State<UpdateAvailableDialog> {
             Expanded(
               child: Text(
                 S.verifyingUpdateLabel,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w800,
-                  color: kEmeraldDark,
+                  color: appText(context),
                 ),
               ),
             ),
@@ -869,10 +870,10 @@ class _UpdateAvailableDialogState extends State<UpdateAvailableDialog> {
             children: [
               Text(
                 S.grantInstallPermTitle,
-                style: const TextStyle(
+                style: TextStyle(
                   fontWeight: FontWeight.w900,
                   fontSize: 13.5,
-                  color: kEmeraldDark,
+                  color: appText(context),
                 ),
               ),
               const SizedBox(height: 5),
@@ -929,10 +930,10 @@ class _UpdateAvailableDialogState extends State<UpdateAvailableDialog> {
                   Expanded(
                     child: Text(
                       S.installerOpenedTitle,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontWeight: FontWeight.w900,
                         fontSize: 13.5,
-                        color: kEmeraldDark,
+                        color: appText(context),
                       ),
                     ),
                   ),
@@ -941,10 +942,10 @@ class _UpdateAvailableDialogState extends State<UpdateAvailableDialog> {
               const SizedBox(height: 6),
               Text(
                 S.installerOpenedExplain,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 12,
                   height: 1.4,
-                  color: kEmeraldDark,
+                  color: appText(context),
                 ),
               ),
               const SizedBox(height: 10),

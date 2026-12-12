@@ -4,14 +4,17 @@ import '../../core/formatters.dart';
 import '../../core/i18n.dart';
 import '../../core/theme.dart';
 import '../../data/auth_repository.dart';
-import '../../data/otp_service.dart';
 import '../widgets.dart';
 import 'auth_scaffold.dart';
 
-/// استرجاع الحساب عبر WhatsApp — OTP حقيقي، ولا يُعرض «تم الإرسال» إلا عند نجاح الخادم
+/// استعادة حساب قديم محمي — بلا شبكة وبلا OTP.
+///
+/// لا تُغيّر أي رمز تلقائياً: تكتب تجزئة جديدة فقط بعد كود إثبات ملكية
+/// موقَّع ومقيَّد بالحساب والوقت ويُستعمل مرة واحدة.
 class RecoverScreen extends StatefulWidget {
   final AuthRepository auth;
-  const RecoverScreen({super.key, required this.auth});
+  final String? initialPhone;
+  const RecoverScreen({super.key, required this.auth, this.initialPhone});
 
   @override
   State<RecoverScreen> createState() => _RecoverScreenState();
@@ -19,111 +22,147 @@ class RecoverScreen extends StatefulWidget {
 
 class _RecoverScreenState extends State<RecoverScreen> {
   final _phone = TextEditingController();
-  final _token = TextEditingController();
+  final _code = TextEditingController();
   final _newPin = TextEditingController();
   final _confirmPin = TextEditingController();
-  final _url = TextEditingController();
-  final _anonKey = TextEditingController();
-
-  late final OtpService _otp;
-  bool _configured = false;
   bool _busy = false;
-  bool _sent = false;
   String? _error;
-  String? _info;
 
   @override
   void initState() {
     super.initState();
-    _otp = OtpService(widget.auth);
-    _loadConfig();
-  }
-
-  Future<void> _loadConfig() async {
-    final cfg = await widget.auth.getOtpConfig();
-    final configured = await widget.auth.isOtpConfigured();
-    if (!mounted) return;
-    setState(() {
-      _configured = configured;
-      _url.text = cfg.url;
-      _anonKey.text = cfg.anonKey;
-    });
+    if (widget.initialPhone != null && widget.initialPhone!.isNotEmpty) {
+      _phone.text = widget.initialPhone!;
+    }
   }
 
   @override
   void dispose() {
     _phone.dispose();
-    _token.dispose();
+    _code.dispose();
     _newPin.dispose();
     _confirmPin.dispose();
-    _url.dispose();
-    _anonKey.dispose();
     super.dispose();
   }
 
-  Future<void> _saveConfig() async {
-    await widget.auth.setOtpConfig(url: _url.text, anonKey: _anonKey.text);
-    final configured = await widget.auth.isOtpConfigured();
+  /// يعرض تقريراً محلياً للقراءة فقط: لا يفتح الحساب ولا يكتب شيئاً.
+  Future<void> _showDiagnostics() async {
+    final report = await widget.auth.localDiagnosticReport();
     if (!mounted) return;
-    setState(() {
-      _configured = configured;
-      _info = S.otpSetupSaved;
-      _error = null;
-    });
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('تقرير تشخيصي محلي'),
+        content: SingleChildScrollView(
+          child: SelectableText(
+            report,
+            style: const TextStyle(fontSize: 12.5, height: 1.6),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: Text(S.close)),
+        ],
+      ),
+    );
   }
 
-  Future<void> _send() async {
+  String _messageFor(ClaimStatus status) {
+    switch (status) {
+      case ClaimStatus.ok:
+        return S.claimOk;
+      case ClaimStatus.notFound:
+        return S.accountNotFound;
+      case ClaimStatus.notLegacy:
+        return S.claimNotNeeded;
+      case ClaimStatus.expired:
+        return S.claimExpired;
+      case ClaimStatus.proofUsed:
+        return S.claimUsed;
+      case ClaimStatus.pinTooShort:
+        return S.claimPinTooShort;
+      case ClaimStatus.invalidProof:
+        return S.claimInvalid;
+      case ClaimStatus.generic:
+        return S.errorGeneric;
+    }
+  }
+
+  Future<void> _submit() async {
+    if (_busy) return;
     setState(() {
       _busy = true;
       _error = null;
-      _info = null;
     });
-    final result = await _otp.sendOtp(_phone.text);
-    if (!mounted) return;
-    setState(() {
-      _busy = false;
-      if (result.ok) {
-        _sent = true;
-        _info = S.otpSent; // لا تظهر إلا عند نجاح الخادم فعلاً
-      } else {
-        _error = result.error == 'not_configured'
-            ? S.otpNotConfiguredTitle
-            : '${S.otpSendFailed}\n(${result.error ?? result.statusCode ?? ''})';
+    try {
+      if (_newPin.text != _confirmPin.text) {
+        setState(() {
+          _busy = false;
+          _error = S.pinMismatch;
+        });
+        return;
       }
-    });
+      final result = await widget.auth.claimLegacyAccount(
+        phone: _phone.text,
+        proofCode: _code.text,
+        newPin: _newPin.text,
+      );
+      if (!mounted) return;
+      if (result.ok) {
+        await showHesabatiSuccessDialog(
+          context,
+          title: S.claimSuccessTitle,
+          subtitle: S.claimOk,
+        );
+        if (!mounted) return;
+        Navigator.of(context).pop();
+        return;
+      }
+      setState(() {
+        _busy = false;
+        _error = _messageFor(result.status);
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = S.errorGeneric;
+      });
+    }
   }
 
-  Future<void> _reset() async {
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    if (_newPin.text != _confirmPin.text) {
-      setState(() {
-        _busy = false;
-        _error = S.pinMismatch;
-      });
-      return;
-    }
-    final verify = await _otp.verifyOtp(_phone.text, _token.text);
-    if (!verify.ok) {
-      setState(() {
-        _busy = false;
-        _error = '${S.otpVerifyFailed}${verify.error != null ? '\n(${verify.error})' : ''}';
-      });
-      return;
-    }
-    final ok = await widget.auth.resetPinAfterOtp(phone: _phone.text, newPin: _newPin.text);
+  Future<void> _showAccountRef() async {
+    final ref = await widget.auth.accountRefForPhone(_phone.text);
     if (!mounted) return;
-    if (ok) {
-      Navigator.of(context).pop();
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(S.otpResetOk)));
-    } else {
-      setState(() {
-        _busy = false;
-        _error = S.accountNotFound;
-      });
-    }
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Text(S.recoveryRefTitle, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+        content: Text(
+          ref == null ? S.accountNotFound : '${S.recoveryRefBody}\n\n$ref',
+          style: const TextStyle(fontSize: 13.5, height: 1.6),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: Text(S.close)),
+        ],
+      ),
+    );
+  }
+
+  Widget _field(TextEditingController controller, String label, {bool obscure = false, TextInputType? type, int? maxLength}) {
+    return TextField(
+      controller: controller,
+      obscureText: obscure,
+      keyboardType: type ?? TextInputType.text,
+      textDirection: type == null ? null : TextDirection.ltr,
+      maxLength: maxLength,
+      inputFormatters: type == null ? null : const [westernDigitsInputFormatter],
+      decoration: InputDecoration(
+        labelText: label,
+        counterText: '',
+        isDense: true,
+      ),
+    );
   }
 
   @override
@@ -137,168 +176,67 @@ class _RecoverScreenState extends State<RecoverScreen> {
           borderRadius: BorderRadius.circular(24),
           boxShadow: const [BoxShadow(color: Color(0x55000000), blurRadius: 30, offset: Offset(0, 14))],
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Container(
-                  width: 40,
-                  height: 40,
-                  decoration: BoxDecoration(color: const Color(0xFF25D366).withValues(alpha: 0.18), borderRadius: BorderRadius.circular(12)),
-                  child: const Icon(Icons.message_rounded, color: Color(0xFF1FA855)),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    S.recoverTitle,
-                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5, color: kEmeraldDark),
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Icon(Icons.verified_user_rounded, color: kEmerald, size: 34),
+              const SizedBox(height: 8),
+              Text(
+                S.recoveryTitle,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17, color: kEmeraldDark),
+              ),
+              const SizedBox(height: 4),
+              Center(
+                child: TextButton.icon(
+                  onPressed: _busy ? null : _showDiagnostics,
+                  icon: const Icon(Icons.fact_check_outlined, size: 18, color: kEmerald),
+                  label: const Text(
+                    'تقرير تشخيصي (قراءة فقط)',
+                    style: TextStyle(color: kEmerald, fontWeight: FontWeight.w700, fontSize: 12.5),
                   ),
                 ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                S.recoveryIntro,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 12.5, height: 1.6, color: kMuted),
+              ),
+              const SizedBox(height: 16),
+              _field(_phone, S.phoneLabel, type: TextInputType.phone, maxLength: 15),
+              const SizedBox(height: 10),
+              _field(_code, S.recoveryCodeLabel),
+              const SizedBox(height: 10),
+              _field(_newPin, S.newPinLabel, obscure: true, type: TextInputType.number, maxLength: 12),
+              const SizedBox(height: 10),
+              _field(_confirmPin, S.confirmPin, obscure: true, type: TextInputType.number, maxLength: 12),
+              if (_error != null) ...[
+                const SizedBox(height: 10),
+                Text(
+                  _error!,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: kBad, fontWeight: FontWeight.w700, fontSize: 12.5, height: 1.5),
+                ),
               ],
-            ),
-            const SizedBox(height: 8),
-            Text(S.recoverHint, style: const TextStyle(fontSize: 12, color: kMuted)),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _phone,
-              inputFormatters: const [westernDigitsInputFormatter],
-              keyboardType: TextInputType.phone,
-              textDirection: TextDirection.ltr,
-              enabled: !_sent,
-              decoration: InputDecoration(
-                labelText: S.phoneLabel,
-                hintText: S.phoneHint,
-                prefixIcon: const Icon(Icons.phone_iphone_rounded, color: kEmerald),
-              ),
-            ),
-            const SizedBox(height: 10),
-
-            if (!_configured)
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: kGoldSoft.withValues(alpha: 0.45),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: kGold),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      children: [
-                        const Icon(Icons.warning_amber_rounded, color: Color(0xFF8A6D1B)),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            S.otpNotConfiguredTitle,
-                            style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFF6B5410), fontSize: 12.5),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    Text(S.otpNotConfiguredBody, style: const TextStyle(fontSize: 11, color: Color(0xFF6B5410), height: 1.5)),
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: _url,
-                      textDirection: TextDirection.ltr,
-                      decoration: InputDecoration(
-                        labelText: S.supabaseUrl,
-                        hintText: 'https://xxxx.supabase.co',
-                        prefixIcon: const Icon(Icons.link_rounded, color: kEmerald),
-                        isDense: true,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    TextField(
-                      controller: _anonKey,
-                      textDirection: TextDirection.ltr,
-                      decoration: InputDecoration(
-                        labelText: S.anonKey,
-                        hintText: 'eyJhbGciOi...',
-                        prefixIcon: const Icon(Icons.key_rounded, color: kEmerald),
-                        isDense: true,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    SecondaryButton(label: S.saveOtpSetup, icon: Icons.save_rounded, onPressed: _saveConfig),
-                  ],
-                ),
-              ),
-
-            if (_sent) ...[
-              TextField(
-                controller: _token,
-                inputFormatters: const [westernDigitsInputFormatter],
-                keyboardType: TextInputType.number,
-                textDirection: TextDirection.ltr,
-                maxLength: 8,
-                decoration: InputDecoration(
-                  labelText: S.otpCode,
-                  counterText: '',
-                  prefixIcon: const Icon(Icons.password_rounded, color: kEmerald),
-                ),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: _newPin,
-                inputFormatters: const [westernDigitsInputFormatter],
-                obscureText: true,
-                keyboardType: TextInputType.number,
-                textDirection: TextDirection.ltr,
-                maxLength: 12,
-                decoration: InputDecoration(
-                  labelText: S.newPin,
-                  counterText: '',
-                  prefixIcon: const Icon(Icons.lock_rounded, color: kEmerald),
-                ),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: _confirmPin,
-                inputFormatters: const [westernDigitsInputFormatter],
-                obscureText: true,
-                keyboardType: TextInputType.number,
-                textDirection: TextDirection.ltr,
-                maxLength: 12,
-                decoration: InputDecoration(
-                  labelText: S.confirmPin,
-                  counterText: '',
-                  prefixIcon: const Icon(Icons.lock_outline_rounded, color: kEmerald),
-                ),
-              ),
-            ],
-
-            if (_error != null) ...[
-              const SizedBox(height: 6),
-              Text(
-                _error!,
-                textAlign: TextAlign.center,
-                style: const TextStyle(color: kBad, fontWeight: FontWeight.w700, fontSize: 12),
-              ),
-            ],
-            if (_info != null) ...[
-              const SizedBox(height: 6),
-              Text(
-                _info!,
-                textAlign: TextAlign.center,
-                style: const TextStyle(color: kGood, fontWeight: FontWeight.w700, fontSize: 12),
-              ),
-            ],
-            const SizedBox(height: 10),
-            if (!_sent)
+              const SizedBox(height: 14),
               PrimaryButton(
-                label: _configured ? S.sendOtp : S.otpNotConfiguredTitle,
-                icon: Icons.send_rounded,
-                onPressed: (_busy || !_configured) ? null : _send,
-              )
-            else ...[
-              PrimaryButton(label: S.resetPin, icon: Icons.lock_open_rounded, onPressed: _busy ? null : _reset),
+                label: S.recoverySubmit,
+                icon: Icons.lock_open_rounded,
+                gold: true,
+                onPressed: _busy ? null : _submit,
+              ),
               const SizedBox(height: 6),
-              TextButton(onPressed: _busy ? null : _send, child: Text(S.resendOtp, style: const TextStyle(color: kEmerald, fontWeight: FontWeight.w700))),
+              TextButton(
+                onPressed: _busy ? null : _showAccountRef,
+                child: Text(
+                  S.recoveryShowRef,
+                  style: const TextStyle(color: kEmerald, fontWeight: FontWeight.w700, fontSize: 12.5),
+                ),
+              ),
             ],
-          ],
+          ),
         ),
       ),
     );

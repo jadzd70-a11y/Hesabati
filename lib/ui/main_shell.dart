@@ -10,6 +10,7 @@ import '../data/auth_repository.dart';
 import '../data/ledger_repository.dart';
 import '../data/shop_repository.dart';
 import '../services/app_update_service.dart';
+import '../sync/cloud_sync_service.dart';
 import '../services/backup_export_service.dart';
 import 'backup/backup_options_sheet.dart';
 import 'bank/bank_screen.dart';
@@ -55,6 +56,12 @@ class MainShell extends StatefulWidget {
   final BackupExportService? backupExportService;
   final bool? autoCheckUpdatesOnStartup;
 
+  /// خدمة المزامنة المشتركة (تعيش أطول من أي شاشة).
+  final CloudSyncService? cloud;
+
+  /// التبويب الابتدائي: 0 المحل (افتراضي)، -1 لوحة القيادة، 1 البيت، 2 البنك، 3 التقارير
+  final int initialTab;
+
   const MainShell({
     super.key,
     required this.service,
@@ -64,6 +71,8 @@ class MainShell extends StatefulWidget {
     this.updateService,
     this.backupExportService,
     this.autoCheckUpdatesOnStartup,
+    this.initialTab = 0,
+    this.cloud,
   });
 
   @override
@@ -72,7 +81,7 @@ class MainShell extends StatefulWidget {
 
 class _MainShellState extends State<MainShell> {
   /// يفتح مباشرةً على صفحة المحل (0) بدلاً من اللوحة القديمة (-1)
-  int _tab = 0;
+  late int _tab = widget.initialTab;
 
   final _shopKey = GlobalKey<ShopScreenState>();
   final _homeKey = GlobalKey<HomeBoxScreenState>();
@@ -192,6 +201,7 @@ class _MainShellState extends State<MainShell> {
           onDataChanged: _reloadAllTabs,
           updateService: widget.updateService,
           backupExportService: widget.backupExportService,
+          cloud: widget.cloud,
         ),
       ),
     );

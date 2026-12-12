@@ -1,22 +1,15 @@
 {
+  "_note": "قالب توثيقي فقط — لا يُنشر ولا يُقرأ من التطبيق. ملف version.json الحقيقي يُولَّد تلقائياً داخل workflow النشر (build-android.yml) من بصمة APK الفعلية وشهادة التوقيع الفعلية. الحقول الفارغة أدناه مقصودة: لا روابط ولا بصمات ولا شهادات وهمية، وأي محاولة نشر لهذا الملف كما هو سترفضها طبقة التحقق في التطبيق.",
   "appName": "Hesabati",
   "packageId": "ma.hesabati.app",
   "versionName": "1.1.0",
   "versionCode": 6,
   "minSupportedVersionCode": 1,
-  "releaseDate": "2026-12-04",
-  "apkUrl": "https://github.com/jadzd70-a11y/Hesabati/releases/download/v1.1.0%2B6/hesabati-v1.1.0+6-arm64-release.apk",
-  "apkSizeBytes": 20150000,
-  "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
-  "signingCertSha256": "0000000000000000000000000000000000000000000000000000000000000000",
-  "changelogAr": [
-    "إضافة نظام التحديث المباشر الآمن من داخل التطبيق عبر HTTPS دون Play Store",
-    "التحقق الصارم من بصمة SHA-256 وتطابق التوقيع الرقمي ومعرّف الحزمة قبل فتح المثبّت",
-    "تطوير قسم التقارير المالية الشاملة وتوحيد الأرقام اللاتينية 0123456789"
-  ],
-  "changelogFr": [
-    "Ajout du système de mise à jour directe sécurisée via HTTPS sans Play Store",
-    "Vérification stricte SHA-256, Package ID et certificat de signature avant installation",
-    "Rapports financiers complets et chiffres unifiés 0123456789"
-  ]
+  "releaseDate": "",
+  "apkUrl": "",
+  "apkSizeBytes": 0,
+  "sha256": "",
+  "signingCertSha256": "",
+  "changelogAr": [],
+  "changelogFr": []
 }

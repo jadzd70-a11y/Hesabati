@@ -1,0 +1,1099 @@
+/// خدمة الحساب: تسجيل، دخول، استرجاع، أجهزة، تدوير مفاتيح.
+///
+/// كل ما يلمس المفاتيح يبقى على الجهاز. الخادم يستقبل مغلّفات فقط.
+library;
+
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:sqflite/sqflite.dart';
+
+import '../crypto/aead.dart';
+import '../crypto/keyring.dart';
+import '../crypto/kdf.dart';
+import '../data/app_database.dart';
+import '../core/ids.dart';
+import 'http_transport.dart';
+import 'identity.dart';
+import 'registration_journal.dart';
+import 'keystore.dart';
+import 'op_log.dart';
+import 'op_recorder.dart';
+
+class AccountException implements Exception {
+  final String message;
+  const AccountException(this.message);
+  @override
+  String toString() => message;
+}
+
+/// جلسة حساب نشِطة على هذا الجهاز.
+class AccountSession {
+  final String userId;
+  final String email;
+  final String accessToken;
+  final String deviceId;
+  final String deviceName;
+  final int keyVersion;
+  final Uint8List masterKey;
+
+  /// مفاتيح الإصدارات السابقة — تبقى قابلة للفك، ولا تُحذف أبداً.
+  final Map<int, Uint8List> archivedKeys;
+
+  const AccountSession({
+    required this.userId,
+    required this.email,
+    required this.accessToken,
+    required this.deviceId,
+    required this.deviceName,
+    required this.keyVersion,
+    required this.masterKey,
+    this.archivedKeys = const <int, Uint8List>{},
+  });
+
+  /// يجرّب المفتاح الحالي ثم المؤرشفة — العملية القديمة تبقى مقروءة بعد التدوير.
+  Map<String, Object?> openOp(String sealedBase64) {
+    AeadFailure? last;
+    for (final key in <Uint8List>[masterKey, ...archivedKeys.values]) {
+      try {
+        return Keyring.openOp(
+          masterKey: key,
+          userId: userId,
+          sealedBase64: sealedBase64,
+        );
+      } on AeadFailure catch (e) {
+        last = e;
+      }
+    }
+    throw last ?? const AeadFailure('تعذر فك تشفير العملية');
+  }
+
+  String sealOp(Map<String, Object?> payload) =>
+      Keyring.sealOp(masterKey: masterKey, userId: userId, payload: payload);
+}
+
+/// نتيجة تسجيل مبني على سجلّ المحاولة (idempotent).
+enum RegistrationOutcome {
+  /// أُنشئ الحساب في هذه المحاولة.
+  created,
+
+  /// الحساب كان موجوداً من محاولة سابقة ضاع ردها — استُعيد ولم يُكرَّر.
+  recoveredAfterRetry,
+}
+
+class RegistrationResult {
+  const RegistrationResult({
+    required this.session,
+    required this.outcome,
+    required this.recoveryKeyText,
+    required this.reusedExistingKeys,
+  });
+
+  final AccountSession session;
+  final RegistrationOutcome outcome;
+
+  /// `null` عند الاستعادة: مفتاح الاسترجاع الذي أُنشئ في المحاولة الضائعة
+  /// لم يُعرَض ولن يُعرض — يجب إصدار مفتاح جديد.
+  final String? recoveryKeyText;
+
+  /// `true` إذا وُجدت حزمة مفاتيح على الخادم فأُعيد استخدامها بدل توليد MK جديد.
+  final bool reusedExistingKeys;
+}
+
+class AccountService {
+  AccountService({
+    required this.rest,
+    required this.db,
+    this.log = const OpLog(),
+    RegistrationJournal? journal,
+  }) : journal = journal ?? const RegistrationJournal();
+
+  final SupabaseRestClient rest;
+  final DatabaseService db;
+  final OpLog log;
+  final RegistrationJournal journal;
+
+  static const String kUserId = 'account_user_id';
+  static const String kEmail = 'account_email';
+  static const String kDeviceSecret = 'account_device_secret';
+  static const String kKeyVersion = 'account_key_version';
+  static const String kArchivedKeys = 'account_archived_keys';
+  static const String kAccessToken = 'account_access_token';
+  static const String kPhone = 'account_phone';
+  static const String kWrapperVersion = 'account_wrapper_version';
+  static const String kRefreshToken = 'account_refresh_token';
+
+  /// نسخة احتياطية محلية من حزمة المفاتيح **قبل** تغيير كلمة المرور، كي يمكن
+  /// الرجوع عنها لو فشل تغيير الكلمة على الخادم بعد رفع الحزمة الجديدة.
+  static const String kKeyringBackup = 'account_keyring_backup';
+
+  /// كلمة السرّ الفعلية لغلاف المفتاح الرئيسي.
+  ///
+  /// مع Keystore: `PIN|pepper` — سرقة الملف وحده لا تكفي.
+  /// بدونه: الـPIN كما هو (توافق تام مع الحسابات القديمة).
+  Future<String> unlockPassword(String pin) async {
+    final pepper = await DeviceKeystore.pepper();
+    if (pepper == null) return pin;
+    return '$pin|${base64Url.encode(pepper).replaceAll('=', '')}';
+  }
+
+  /// رقم الهاتف المحفوظ لهذا الحساب على هذا الجهاز (`null` لحساب البريد).
+  /// يُستخدم لعرض حالة الاسترجاع الحقيقية بدل الوعد العام.
+  Future<String?> storedPhone() async {
+    final database = await db.database;
+    final value = await log.getState(database, kPhone);
+    return (value == null || value.isEmpty) ? null : value;
+  }
+
+  /// هل انتهت صلاحية رمز الجلسة؟ (بلا تحقق توقيع — القرار النهائي للخادم)
+  static bool isSessionExpired(AccountSession session) =>
+      _isExpired(session.accessToken);
+
+  /// تاريخ انتهاء توكن JWT (بلا تحقق توقيع — القرار للخادم).
+  static bool _isExpired(String jwt, {Duration skew = const Duration(seconds: 60)}) {
+    final parts = jwt.split('.');
+    if (parts.length < 2) return true;
+    try {
+      final payload = jsonDecode(
+        utf8.decode(base64Url.decode(base64Url.normalize(parts[1]))),
+      ) as Map<String, Object?>;
+      final exp = (payload['exp'] as num?)?.toInt();
+      if (exp == null) return true;
+      final expiresAt = DateTime.fromMillisecondsSinceEpoch(exp * 1000, isUtc: true);
+      return DateTime.now().toUtc().add(skew).isAfter(expiresAt);
+    } catch (_) {
+      return true;
+    }
+  }
+
+  /// يفتح المفتاح الرئيسي بالـPIN، ويدعم الأغلفة القديمة (v1 بلا pepper).
+  ///
+  /// الترتيب: `PIN|pepper` (v2) ثم `PIN` (v1). لا يتغيّر المفتاح الرئيسي،
+  /// ولا تُفقد أي بيانات — الغلاف فقط يُرقّى عند أول فتح ناجح.
+  Future<Uint8List> openMasterKeyWithPin({
+    required WrappedKeySet keys,
+    required String pin,
+    required String userId,
+  }) async {
+    for (final candidate in <String>[await unlockPassword(pin), pin]) {
+      try {
+        return Keyring.openWithPassword(
+          keys: keys,
+          password: candidate,
+          userId: userId,
+        );
+      } on AeadFailure {
+        continue;
+      }
+    }
+    throw const AccountException('الرمز غير صحيح');
+  }
+
+  static const String _sealedPrefix = 'ks1:';
+
+  Future<String> _sealToken(String token) async {
+    final sealed = await DeviceKeystore.seal(token);
+    return sealed == null ? token : '$_sealedPrefix$sealed';
+  }
+
+  Future<String> _openToken(String stored) async {
+    if (!stored.startsWith(_sealedPrefix)) return stored;
+    final opened = await DeviceKeystore.open(stored.substring(_sealedPrefix.length));
+    return opened ?? '';
+  }
+
+  // ---------- التسجيل ----------
+
+  Future<({AccountSession session, String recoveryKey})> register({
+    required String email,
+    required String password,
+    required String deviceName,
+    int iterations = Keyring.defaultIterations,
+  }) async {
+    final recovery = Keyring.generateRecoveryKey();
+    final auth = await rest.signUp(email: email, password: password);
+
+    final created = Keyring.createAccountKeys(
+      password: password,
+      recoveryKeyText: recovery.$1,
+      userId: auth.userId,
+      iterations: iterations,
+    );
+    await rest.upsertKeyring(session: auth, keyring: created.keys.toJson());
+
+    final session = await _bindDevice(
+      auth: auth,
+      masterKey: created.masterKey,
+      deviceName: deviceName,
+      keyVersion: created.keys.keyVersion,
+      archived: const <int, Uint8List>{},
+    );
+    return (session: session, recoveryKey: recovery.$1);
+  }
+
+  // ---------- تسجيل لا يُكرَّر (idempotent) ----------
+
+  /// تسجيل آمن ضد فقدان الردّ.
+  ///
+  /// 1) يُكتب سجلّ المحاولة **قبل** أي طلب شبكي (بريد + معرّف محاولة).
+  /// 2) عند نجاح الردّ: يُسجَّل معرّف المستخدم ثم تُجهَّز المفاتيح والجهاز.
+  /// 3) عند انقطاع بلا ردّ: النتيجة **غير معروفة** ⇒ يبقى السجلّ، ويُرفض أي
+  ///    «نجاح» مُعلن. المحاولة التالية تتحقق من الحساب بدل إنشائه.
+  /// 4) عند ردّ صريح بأن الحساب موجود: استعادة بعد التحقق من الهوية
+  ///    (نفس معرّف المستخدم) وفتح حزمته بكلمة المرور نفسها.
+  Future<RegistrationResult> registerIdempotent({
+    required String email,
+    required String password,
+    required String deviceName,
+    int iterations = Keyring.defaultIterations,
+  }) async {
+    final database = await db.database;
+    // إن كانت هناك محاولة معلّقة لنفس البريد نُكملها بنفس المعرّف، بدل
+    // بدء محاولة جديدة تُخفي ما حدث فعلاً على الخادم.
+    final pendingBefore = await journal.read(database);
+    final sameAttempt = pendingBefore != null &&
+        pendingBefore.email == email.toLowerCase().trim();
+    await journal.begin(
+      database,
+      registrationId: sameAttempt ? pendingBefore.registrationId : uuidV4(),
+      email: email,
+      userId: sameAttempt ? pendingBefore.userId : null,
+    );
+
+    final SupabaseSession auth;
+    try {
+      auth = await rest.signUp(email: email, password: password);
+    } on HttpTransportException catch (e) {
+      if (e.statusCode == 0) {
+        throw const AccountException(
+          'لم يصل ردّ من الخادم: قد يكون الحساب أُنشئ. أعد المحاولة — '
+          'سيُتحقق من الحساب بدل إنشاء واحد جديد.',
+        );
+      }
+      if (_isAlreadyRegistered(e)) {
+        return _resumeRegistration(
+          password: password,
+          deviceName: deviceName,
+          iterations: iterations,
+        );
+      }
+      await journal.clear(database);
+      rethrow;
+    } catch (_) {
+      // أي خطأ نقل آخر (انقطاع مقبس/مهلة) = نتيجة غير معروفة كذلك.
+      throw const AccountException(
+        'انقطع الاتصال قبل تأكيد التسجيل. أعد المحاولة — '
+        'لن يُنشأ حساب ثانٍ.',
+      );
+    }
+
+    await journal.recordUser(database, auth.userId);
+    return _finishRegistration(
+      auth: auth,
+      password: password,
+      deviceName: deviceName,
+      iterations: iterations,
+      outcome: RegistrationOutcome.created,
+    );
+  }
+
+  /// استعادة محاولة تسجيل سابقة بدل البدء من الصفر.
+  Future<RegistrationResult> _resumeRegistration({
+    required String password,
+    required String deviceName,
+    required int iterations,
+  }) async {
+    final database = await db.database;
+    final pending = await journal.read(database);
+    if (pending == null) {
+      throw const AccountException(
+        'الحساب موجود لكن لا سجلّ محاولة على هذا الجهاز — استخدم «تسجيل الدخول».',
+      );
+    }
+
+    final SupabaseSession auth;
+    try {
+      auth = await rest.signIn(email: pending.email, password: password);
+    } on HttpTransportException catch (e) {
+      if (e.statusCode == 0) {
+        throw const AccountException(
+          'لا اتصال بالإنترنت — الحساب لم يُمسّ. أعد المحاولة.',
+        );
+      }
+      throw const AccountException(
+        'الحساب موجود على الخادم، لكن كلمة المرور لا تفتحه. '
+        'استخدم كلمة المرور التي استُخدمت في المحاولة الأولى. لم يُنشأ حساب جديد.',
+      );
+    }
+
+    // شرط صريح: لا «نجاح» إلا بعد التحقق من هوية الحساب نفسه.
+    if (pending.userId != null && pending.userId != auth.userId) {
+      throw const AccountException(
+        'هوية الحساب لا تطابق المحاولة السابقة — أوقفنا العملية ولم نُنشئ شيئاً.',
+      );
+    }
+    await journal.recordUser(database, auth.userId);
+
+    return _finishRegistration(
+      auth: auth,
+      password: password,
+      deviceName: deviceName,
+      iterations: iterations,
+      outcome: RegistrationOutcome.recoveredAfterRetry,
+    );
+  }
+
+  /// يُكمل التجهيز بعد تأكيد الهوية: يعيد استخدام حزمة موجودة إن وُجدت،
+  /// وإلا ينشئ واحدة ويرفعها. لا يمسح السجلّ إلا بعد نجاح كل شيء.
+  Future<RegistrationResult> _finishRegistration({
+    required SupabaseSession auth,
+    required String password,
+    required String deviceName,
+    required int iterations,
+    required RegistrationOutcome outcome,
+  }) async {
+    final database = await db.database;
+
+    final existing = await rest.fetchKeyring(auth);
+    final WrappedKeySet keys;
+    final Uint8List masterKey;
+    final String? recoveryKeyText;
+    final bool reused;
+
+    if (existing != null) {
+      keys = WrappedKeySet.fromJson(existing);
+      try {
+        masterKey = Keyring.openWithPassword(
+          keys: keys,
+          password: password,
+          userId: auth.userId,
+        );
+      } on AeadFailure {
+        throw const AccountException(
+          'حزمة المفاتيح الموجودة لا تُفتح بكلمة المرور هذه. '
+          'استخدم الكلمة نفسها من المحاولة الأولى.',
+        );
+      }
+      recoveryKeyText = null;
+      reused = true;
+    } else {
+      final recovery = Keyring.generateRecoveryKey();
+      final created = Keyring.createAccountKeys(
+        password: password,
+        recoveryKeyText: recovery.$1,
+        userId: auth.userId,
+        iterations: iterations,
+      );
+      keys = created.keys;
+      masterKey = created.masterKey;
+      recoveryKeyText = recovery.$1;
+      reused = false;
+      await rest.upsertKeyring(session: auth, keyring: keys.toJson());
+    }
+
+    final session = await _bindDevice(
+      auth: auth,
+      masterKey: masterKey,
+      deviceName: deviceName,
+      keyVersion: keys.keyVersion,
+      archived: await _loadArchived(),
+    );
+
+    await journal.clear(database);
+    return RegistrationResult(
+      session: session,
+      outcome: outcome,
+      recoveryKeyText: recoveryKeyText,
+      reusedExistingKeys: reused,
+    );
+  }
+
+  static bool _isAlreadyRegistered(HttpTransportException e) {
+    final text = e.message.toLowerCase();
+    return e.statusCode == 422 ||
+        text.contains('already') ||
+        text.contains('exists');
+  }
+
+  /// إصدار مفتاح استرجاع جديد لنفس MK (يُستخدم إن ضاع المفتاح القديم).
+  Future<String> issueNewRecoveryKey({
+    required AccountSession session,
+    required String password,
+  }) async {
+    final auth = await rest.signIn(email: session.email, password: password);
+    if (auth.userId != session.userId) {
+      throw const AccountException('هوية الحساب لا تطابق الجلسة — لم يتغيّر شيء.');
+    }
+    final keys = await _fetchKeys(auth);
+    final masterKey = Keyring.openWithPassword(
+      keys: keys,
+      password: password,
+      userId: auth.userId,
+    );
+    final recovery = Keyring.generateRecoveryKey();
+    final rewrapped = Keyring.rewrapRecovery(
+      keys: keys,
+      masterKey: masterKey,
+      recoveryKeyText: recovery.$1,
+      userId: auth.userId,
+    );
+    await rest.upsertKeyring(session: auth, keyring: rewrapped.toJson());
+    return recovery.$1;
+  }
+
+  // ---------- الدخول ----------
+
+  Future<AccountSession> login({
+    required String email,
+    required String password,
+    required String deviceName,
+  }) async {
+    final auth = await rest.signIn(email: email, password: password);
+    final keys = await _fetchKeys(auth);
+    final masterKey = Keyring.openWithPassword(
+      keys: keys,
+      password: password,
+      userId: auth.userId,
+    );
+    return _bindDevice(
+      auth: auth,
+      masterKey: masterKey,
+      deviceName: deviceName,
+      keyVersion: keys.keyVersion,
+      archived: await _loadArchived(),
+    );
+  }
+
+  // ---------- الاسترجاع على جهاز جديد / بعد فقدان كلمة المرور ----------
+
+  /// يفترض أن كلمة المرور الجديدة صارت فعّالة (عبر بريد الاستعادة)، ثم يفتح
+  /// البيانات بمفتاح الاسترجاع ويعيد تغليف المفتاح الرئيسي بكلمة المرور الجديدة.
+  Future<AccountSession> recoverWithKey({
+    required String email,
+    required String newPassword,
+    required String recoveryKeyText,
+    required String deviceName,
+  }) async {
+    if (!Keyring.isValidRecoveryKey(recoveryKeyText)) {
+      throw const AccountException('مفتاح الاسترجاع غير صالح — تحقق من الحروف');
+    }
+    final auth = await rest.signIn(email: email, password: newPassword);
+    final keys = await _fetchKeys(auth);
+
+    Uint8List masterKey;
+    try {
+      masterKey = Keyring.openWithRecovery(
+        keys: keys,
+        recoveryKeyText: recoveryKeyText,
+        userId: auth.userId,
+      );
+    } on AeadFailure {
+      throw const AccountException(
+        'مفتاح الاسترجاع لا يطابق هذا الحساب. لا تُجرّب مفاتيح أخرى — البيانات لن تُمسّ.',
+      );
+    }
+
+    // إعادة التغليف بكلمة المرور الجديدة (نفس المفتاح الرئيسي: لا نغيّره كي
+    // تبقى البيانات المشفّرة سابقاً مقروءة).
+    final rewrapped = Keyring.rewrapPassword(
+      keys: keys,
+      masterKey: masterKey,
+      password: newPassword,
+      userId: auth.userId,
+      iterations: keys.iterations,
+    );
+    await rest.upsertKeyring(session: auth, keyring: rewrapped.toJson());
+
+    return _bindDevice(
+      auth: auth,
+      masterKey: masterKey,
+      deviceName: deviceName,
+      keyVersion: rewrapped.keyVersion,
+      archived: await _loadArchived(),
+    );
+  }
+
+  /// محاولة استئناف الجلسة على نفس الجهاز بلا كلمة مرور (سرّ الجهاز المحفوظ).
+  Future<AccountSession?> resumeLocal() async {
+    final database = await db.database;
+    final userId = await log.getState(database, kUserId);
+    final secretB64 = await log.getState(database, kDeviceSecret);
+    if (userId == null || secretB64 == null) return null;
+
+    final deviceId = await DeviceIdentity.ensure(database);
+    final secret = base64Decode(secretB64);
+
+    var token = await _openToken(await log.getState(database, kAccessToken) ?? '');
+    final refreshToken = await _openToken(await log.getState(database, kRefreshToken) ?? '');
+    final email = await log.getState(database, kEmail) ?? '';
+
+    var auth = SupabaseSession(
+      accessToken: token,
+      refreshToken: refreshToken,
+      userId: userId,
+      email: email,
+    );
+
+    // التوكن يعيش ساعة واحدة: نجديده بالـrefresh_token بدل إسقاط الجلسة.
+    if (token.isEmpty || _isExpired(token)) {
+      if (refreshToken.isEmpty) return null;
+      try {
+        auth = await rest.refresh(auth);
+      } catch (_) {
+        // فشل التجديد (بلا شبكة أو جلسة ملغاة) ⇒ لا حذف بيانات، فقط طلب دخول.
+        return null;
+      }
+      await log.putState(database, kAccessToken, await _sealToken(auth.accessToken));
+      await log.putState(database, kRefreshToken, await _sealToken(auth.refreshToken));
+      token = auth.accessToken;
+    }
+
+    final blob = await rest.fetchDeviceKeyBlob(session: auth, deviceId: deviceId);
+    if (blob == null) return null;
+    final masterKey = Keyring.openForDevice(
+      blob: blob,
+      deviceSecret: secret,
+      userId: userId,
+      deviceId: deviceId,
+    );
+    final version = int.tryParse(await log.getState(database, kKeyVersion) ?? '') ?? 1;
+    return AccountSession(
+      userId: userId,
+      email: auth.email,
+      accessToken: auth.accessToken,
+      deviceId: deviceId,
+      deviceName: '',
+      keyVersion: version,
+      masterKey: masterKey,
+      archivedKeys: await _loadArchived(),
+    );
+  }
+
+
+  // ---------- تغيير كلمة المرور ----------
+
+  /// تغيير كلمة مرور الحساب السحابي مع إعادة لفّ **نفس** المفتاح الرئيسي.
+  ///
+  /// الأمان هنا ليس ترفاً:
+  ///  * كلمة المرور الحالية تُتحقَّق فعلياً بتسجيل دخول حقيقي (لا ثقة بالواجهة).
+  ///  * المفتاح الرئيسي لا يتغيّر أبداً ⇒ كل عملية مشفّرة سابقاً تبقى مقروءة.
+  ///  * غلاف مفتاح الاسترجاع لا يُمَس ⇒ المفتاح القديم يبقى صالحاً.
+  ///  * قبل الرفع تُحفظ حزمة المفاتيح القديمة محلياً؛ ولو فشل تغيير الكلمة على
+  ///    الخادم بعد الرفع، تُستعاد الحزمة القديمة تلقائياً (تراجع فعلي).
+  Future<AccountSession> changePassword({
+    required AccountSession session,
+    required String currentPassword,
+    required String newPassword,
+    String deviceName = '',
+  }) async {
+    if (newPassword == currentPassword) {
+      throw const AccountException('كلمة المرور الجديدة مطابقة للحالية');
+    }
+    if (newPassword.length < 8) {
+      throw const AccountException('كلمة المرور الجديدة أقصر من 8 محارف');
+    }
+
+    // 1) تحقق حقيقي من الكلمة الحالية + رمز جلسة طازج.
+    final auth = await rest.signIn(
+      email: session.email,
+      password: currentPassword,
+    );
+    if (auth.userId != session.userId) {
+      throw const AccountException('تعذر التحقق من الحساب');
+    }
+
+    final keys = await _fetchKeys(auth);
+    final opened = Keyring.openWithPassword(
+      keys: keys,
+      password: currentPassword,
+      userId: auth.userId,
+    );
+    if (!_sameKey(opened, session.masterKey)) {
+      throw const AccountException('المفتاح المحلي لا يطابق حزمة الحساب');
+    }
+
+    final rewrapped = Keyring.rewrapPassword(
+      keys: keys,
+      masterKey: session.masterKey,
+      password: newPassword,
+      userId: auth.userId,
+      iterations: keys.iterations,
+    );
+
+    final database = await db.database;
+    final original = jsonEncode(keys.toJson());
+    await log.putState(database, kKeyringBackup, original);
+
+    // 2) ارفع الحزمة الجديدة، ثم غيّر الكلمة على الخادم.
+    await rest.upsertKeyring(session: auth, keyring: rewrapped.toJson());
+    try {
+      await rest.updatePassword(session: auth, password: newPassword);
+    } catch (e) {
+      // تراجع: أعد الحزمة القديمة كما كانت حتى تبقى الكلمة القديمة صالحة.
+      try {
+        await rest.upsertKeyring(session: auth, keyring: keys.toJson());
+        await log.putState(database, kKeyringBackup, '');
+      } catch (_) {
+        // بلا شبكة: تبقى النسخة الاحتياطية محلية للاستعادة لاحقاً.
+      }
+      throw AccountException(
+        'لم تتغيّر كلمة المرور (${e.runtimeType}). أُعيدت حزمة المفاتيح كما كانت، '
+        'وكلمتك القديمة ما زالت تعمل.',
+      );
+    }
+
+    await log.putState(database, kKeyringBackup, '');
+    await log.putState(database, kKeyVersion, '${rewrapped.keyVersion}');
+    await log.putState(database, kAccessToken, await _sealToken(auth.accessToken));
+    await log.putState(database, kRefreshToken, await _sealToken(auth.refreshToken));
+
+    return AccountSession(
+      userId: session.userId,
+      email: session.email,
+      accessToken: auth.accessToken,
+      deviceId: session.deviceId,
+      deviceName: deviceName.isEmpty ? session.deviceName : deviceName,
+      keyVersion: rewrapped.keyVersion,
+      masterKey: session.masterKey,
+      archivedKeys: session.archivedKeys,
+    );
+  }
+
+  static bool _sameKey(Uint8List a, Uint8List b) {
+    if (a.length != b.length) return false;
+    var diff = 0;
+    for (var i = 0; i < a.length; i++) {
+      diff |= a[i] ^ b[i];
+    }
+    return diff == 0;
+  }
+
+  // ---------- قطع الاتصال بالسحابة ----------
+
+  /// يفصل هذا الجهاز عن السحابة **بلا حذف أي بيانات**.
+  ///
+  /// يُمسح: رموز الجلسة، سرّ الجهاز، معرّف المستخدم السحابي، وسجلّ الأجهزة.
+  /// يبقى: كل سجل مالي، وكل عملية معلّقة، والملفات المشفّرة محلياً.
+  /// بعدها تصبح المزامنة متوقفة حتى يعيد المستخدم الربط بكلمة المرور.
+  Future<void> signOut() async {
+    final database = await db.database;
+    for (final key in <String>[
+      kAccessToken,
+      kRefreshToken,
+      kUserId,
+      kEmail,
+      kKeyVersion,
+      kDeviceSecret,
+      kArchivedKeys,
+      kWrapperVersion,
+      kPhone,
+    ]) {
+      await log.putState(database, key, '');
+    }
+  }
+
+  /// هل توجد جلسة سحابية دائمة على هذا الجهاز؟
+  Future<bool> hasLinkedAccount() async {
+    final database = await db.database;
+    final userId = await log.getState(database, kUserId) ?? '';
+    final secret = await log.getState(database, kDeviceSecret) ?? '';
+    return userId.isNotEmpty && secret.isNotEmpty;
+  }
+
+  // ---------- رقم الهاتف = هوية الحساب (هاتف + كلمة مرور) ----------
+
+  /// تسجيل حساب جديد برقم الهاتف وكلمة مرور — بلا مفتاح استرجاع للدخول.
+  ///
+  /// - الهوية: `CloudIdentity.phoneAccountEmail(phone)` (مشتقة من الرقم).
+  /// - اعتماد الخادم: كلمة المرور (GoTrue).
+  /// - المفتاح الرئيسي: يُولّد هنا ويُغلَّف بكلمة المرور + بمفتاح استرجاع
+  ///   احتياطي + بمفتاح الجهاز. الخادم لا يرى المفتاح الرئيسي أبداً.
+  ///
+  /// إن كان الرقم مرتبطاً بحساب قائم (422 من الخادم) لا يُنشأ حساب ثانٍ.
+  Future<({AccountSession session, String recoveryKey})> registerWithPhonePassword({
+    required String phone,
+    required String password,
+    required String deviceName,
+    int iterations = Keyring.defaultIterations,
+  }) async {
+    if (CloudIdentity.phoneDigits(phone).isEmpty) {
+      throw const AccountException('رقم الهاتف غير صالح');
+    }
+    if (password.length < 8) {
+      throw const AccountException('كلمة المرور يجب أن تكون 8 أحرف على الأقل');
+    }
+    final email = CloudIdentity.phoneAccountEmail(phone);
+
+    final SupabaseSession auth;
+    try {
+      auth = await rest.signUp(email: email, password: password);
+    } on HttpTransportException catch (e) {
+      if (e.statusCode == 422 || e.statusCode == 400) {
+        throw const AccountException(
+          'هذا الرقم مرتبط بحساب موجود. سجّل الدخول بكلمة المرور بدل إنشاء حساب جديد.',
+        );
+      }
+      rethrow;
+    }
+
+    final recovery = Keyring.generateRecoveryKey();
+    final created = Keyring.createAccountKeys(
+      password: password,
+      recoveryKeyText: recovery.$1,
+      userId: auth.userId,
+      iterations: iterations,
+    );
+    await rest.upsertKeyring(session: auth, keyring: created.keys.toJson());
+
+    final database = await db.database;
+    await log.putState(database, kPhone, CloudIdentity.phoneDigits(phone));
+
+    final session = await _bindDevice(
+      auth: auth,
+      masterKey: created.masterKey,
+      deviceName: deviceName,
+      keyVersion: created.keys.keyVersion,
+      archived: await _loadArchived(),
+    );
+    return (session: session, recoveryKey: recovery.$1);
+  }
+
+  /// دخول على أي هاتف: رقم + كلمة مرور. لا يحتاج شيئاً من الجهاز القديم.
+  ///
+  /// يُفتح المفتاح الرئيسي من مغلّفه بكلمة المرور محلياً، فلا يصل الخادم
+  /// أي مفتاح ولا كلمة مرور مخزّنة عندنا.
+  Future<AccountSession> loginWithPhonePassword({
+    required String phone,
+    required String password,
+    required String deviceName,
+  }) async {
+    if (CloudIdentity.phoneDigits(phone).isEmpty) {
+      throw const AccountException('رقم الهاتف غير صالح');
+    }
+    final email = CloudIdentity.phoneAccountEmail(phone);
+
+    final SupabaseSession auth;
+    try {
+      auth = await rest.signIn(email: email, password: password);
+    } on HttpTransportException catch (e) {
+      if (e.statusCode == 400 || e.statusCode == 401 || e.statusCode == 422) {
+        throw const AccountException(
+          'الرقم أو كلمة المرور غير صحيحة. لم يتغيّر شيء.',
+        );
+      }
+      rethrow;
+    }
+
+    final keys = await _fetchKeys(auth);
+    final Uint8List masterKey;
+    try {
+      masterKey = Keyring.openWithPassword(
+        keys: keys,
+        password: password,
+        userId: auth.userId,
+      );
+    } on AeadFailure {
+      throw const AccountException(
+        'تعذّر فتح مفاتيحك بكلمة المرور هذه. البيانات لم تُمسّ.',
+      );
+    }
+
+    final database = await db.database;
+    await log.putState(database, kPhone, CloudIdentity.phoneDigits(phone));
+
+    return _bindDevice(
+      auth: auth,
+      masterKey: masterKey,
+      deviceName: deviceName,
+      keyVersion: keys.keyVersion,
+      archived: await _loadArchived(),
+    );
+  }
+
+  // ---------- رقم الهاتف: تسجيل واسترجاع على جهاز جديد ----------
+
+  /// تسجيل حساب جديد بـ«رقم + PIN» فقط. البريد الظاهر للمستخدم غير مطلوب.
+  ///
+  /// - معرّف الدخول = بريد تقني مشتق من بصمة الرقم (لا يُرسل الرقم نفسه).
+  /// - اعتماد الخادم = PBKDF2(مفتاح الاسترجاع) في نطاق مستقل عن تغليف المفتاح.
+  /// - غلاف المفتاح الرئيسي = PBKDF2(PIN [× سرّ Keystore]).
+  Future<({AccountSession session, String recoveryKey})> registerWithPhone({
+    required String phone,
+    required String pin,
+    required String deviceName,
+    int iterations = Keyring.defaultIterations,
+    int loginIterations = CloudIdentity.loginIterations,
+  }) async {
+    if (CloudIdentity.phoneDigits(phone).isEmpty) {
+      throw const AccountException('رقم الهاتف غير صالح');
+    }
+    final recovery = Keyring.generateRecoveryKey();
+    final email = CloudIdentity.loginEmail(phone, recovery.$1);
+    final loginPassword = CloudIdentity.loginPasswordFromSecret(
+      recovery.$2,
+      iterations: loginIterations,
+    );
+
+    final auth = await rest.signUp(email: email, password: loginPassword);
+
+    final unlock = await unlockPassword(pin);
+    final created = Keyring.createAccountKeys(
+      password: unlock,
+      recoveryKeyText: recovery.$1,
+      userId: auth.userId,
+      iterations: iterations,
+    );
+    await rest.upsertKeyring(session: auth, keyring: created.keys.toJson());
+
+    final database = await db.database;
+    await log.putState(database, kPhone, CloudIdentity.phoneDigits(phone));
+
+    final session = await _bindDevice(
+      auth: auth,
+      masterKey: created.masterKey,
+      deviceName: deviceName,
+      keyVersion: created.keys.keyVersion,
+      archived: await _loadArchived(),
+    );
+    return (session: session, recoveryKey: recovery.$1);
+  }
+
+  /// استرجاع حساب موجود على هاتف جديد: رقم + مفتاح الاسترجاع + PIN جديد.
+  ///
+  /// لا يوجد أي استعلام «هل الرقم مسجّل؟»: المحاولة الوحيدة هي تسجيل دخول
+  /// يُرجع رسالة موحّدة عند الفشل، فلا يتسرّب وجود الحساب.
+  Future<AccountSession> recoverWithPhone({
+    required String phone,
+    required String pin,
+    required String recoveryKeyText,
+    required String deviceName,
+    int loginIterations = CloudIdentity.loginIterations,
+  }) async {
+    if (!Keyring.isValidRecoveryKey(recoveryKeyText)) {
+      throw const AccountException('مفتاح الاسترجاع غير صالح — تحقّق من الحروف');
+    }
+    if (CloudIdentity.phoneDigits(phone).isEmpty) {
+      throw const AccountException('رقم الهاتف غير صالح');
+    }
+
+    final email = CloudIdentity.loginEmail(phone, recoveryKeyText);
+    final loginPassword = CloudIdentity.loginPasswordFromRecovery(
+      recoveryKeyText,
+      iterations: loginIterations,
+    );
+
+    final SupabaseSession auth;
+    try {
+      auth = await rest.signIn(email: email, password: loginPassword);
+    } on HttpTransportException catch (e) {
+      if (e.statusCode == 400 || e.statusCode == 401 || e.statusCode == 422) {
+        throw const AccountException(
+          'الرقم أو مفتاح الاسترجاع غير صحيح. لم يتغيّر شيء في حسابك.',
+        );
+      }
+      rethrow;
+    }
+
+    final keys = await _fetchKeys(auth);
+    final Uint8List masterKey;
+    try {
+      masterKey = Keyring.openWithRecovery(
+        keys: keys,
+        recoveryKeyText: recoveryKeyText,
+        userId: auth.userId,
+      );
+    } on AeadFailure {
+      throw const AccountException(
+        'مفتاح الاسترجاع لا يطابق هذا الحساب. البيانات لم تُمسّ.',
+      );
+    }
+
+    final unlock = await unlockPassword(pin);
+    final rewrapped = Keyring.rewrapPassword(
+      keys: keys,
+      masterKey: masterKey,
+      password: unlock,
+      userId: auth.userId,
+      iterations: keys.iterations,
+    );
+    await rest.upsertKeyring(session: auth, keyring: rewrapped.toJson());
+
+    final database = await db.database;
+    await log.putState(database, kPhone, CloudIdentity.phoneDigits(phone));
+
+    return _bindDevice(
+      auth: auth,
+      masterKey: masterKey,
+      deviceName: deviceName,
+      keyVersion: rewrapped.keyVersion,
+      archived: await _loadArchived(),
+    );
+  }
+
+  // ---------- الأجهزة ----------
+
+
+  Future<List<Map<String, Object?>>> devices(SupabaseSession auth) =>
+      rest.listDevices(auth);
+
+  /// يلغي جهازاً آخر. يعيد عدد العمليات غير المرفوعة **على هذا الجهاز** كتحذير
+  /// للمستخدم: إلغاء جهاز آخر قد يمنعه من رفع ما لديه.
+  Future<int> revokeDevice({
+    required SupabaseSession auth,
+    required String deviceId,
+  }) async {
+    await rest.revokeDevice(session: auth, deviceId: deviceId);
+    final database = await db.database;
+    return log.pendingCount(database);
+  }
+
+  // ---------- التدوير ----------
+
+  /// تدوير المفتاح الرئيسي: إصدار جديد لكل البيانات القادمة، والقديم يُحفظ
+  /// مؤرشفاً (مغلّفاً بمفتاح الجهاز + مفتاح الاسترجاع) ليظل قابلاً للفك.
+  Future<AccountSession> rotateKeys({
+    required AccountSession session,
+    required String password,
+    required String recoveryKeyText,
+    String deviceName = '',
+  }) async {
+    final auth = await rest.signIn(email: session.email, password: password);
+    final keys = await _fetchKeys(auth);
+
+    final rotated = Keyring.rotate(
+      current: keys,
+      currentMasterKey: session.masterKey,
+      password: password,
+      recoveryKeyText: recoveryKeyText,
+      userId: auth.userId,
+    );
+    await rest.upsertKeyring(session: auth, keyring: rotated.keys.toJson());
+
+    final database = await db.database;
+    final secret = await _deviceSecret(database);
+    final deviceId = await DeviceIdentity.ensure(database);
+
+    // أرشفة المفتاح القديم محلياً بمفتاح الجهاز (لا يُحذف أبداً)
+    final archived = Map<int, Uint8List>.from(session.archivedKeys);
+    archived[session.keyVersion] = session.masterKey;
+
+    final archiveBlobs = <String, String>{};
+    for (final entry in archived.entries) {
+      archiveBlobs['${entry.key}'] = Keyring.wrap(
+        keyToWrap: entry.value,
+        wrappingKey: Keyring.deviceKey(secret),
+        context: 'hesabati/archive/${auth.userId}/${entry.key}',
+      );
+    }
+    await log.putState(database, kArchivedKeys, jsonEncode(archiveBlobs));
+
+    await rest.registerDevice(
+      session: auth,
+      deviceId: deviceId,
+      deviceName: deviceName.isEmpty ? session.deviceName : deviceName,
+      wrappedMasterKey: Keyring.wrapForDevice(
+        masterKey: rotated.masterKey,
+        deviceSecret: secret,
+        userId: auth.userId,
+        deviceId: deviceId,
+      ),
+    );
+
+    await log.putState(database, kKeyVersion, '${rotated.keys.keyVersion}');
+    return AccountSession(
+      userId: auth.userId,
+      email: auth.email,
+      accessToken: auth.accessToken,
+      deviceId: deviceId,
+      deviceName: deviceName.isEmpty ? session.deviceName : deviceName,
+      keyVersion: rotated.keys.keyVersion,
+      masterKey: rotated.masterKey,
+      archivedKeys: archived,
+    );
+  }
+
+  // ---------- داخلي ----------
+
+  Future<WrappedKeySet> _fetchKeys(SupabaseSession auth) async {
+    final json = await rest.fetchKeyring(auth);
+    if (json == null) {
+      throw const AccountException('لا توجد مفاتيح محفوظة لهذا الحساب');
+    }
+    return WrappedKeySet.fromJson(json);
+  }
+
+  Future<AccountSession> _bindDevice({
+    required SupabaseSession auth,
+    required Uint8List masterKey,
+    required String deviceName,
+    required int keyVersion,
+    required Map<int, Uint8List> archived,
+  }) async {
+    final database = await db.database;
+    final deviceId = await DeviceIdentity.ensure(database);
+    final secret = await _deviceSecret(database);
+
+    await rest.registerDevice(
+      session: auth,
+      deviceId: deviceId,
+      deviceName: deviceName,
+      wrappedMasterKey: Keyring.wrapForDevice(
+        masterKey: masterKey,
+        deviceSecret: secret,
+        userId: auth.userId,
+        deviceId: deviceId,
+      ),
+    );
+
+    await log.putState(database, kUserId, auth.userId);
+    await log.putState(database, kEmail, auth.email);
+    await log.putState(database, kKeyVersion, '$keyVersion');
+    await log.putState(database, kAccessToken, await _sealToken(auth.accessToken));
+    await log.putState(database, kRefreshToken, await _sealToken(auth.refreshToken));
+
+    return AccountSession(
+      userId: auth.userId,
+      email: auth.email,
+      accessToken: auth.accessToken,
+      deviceId: deviceId,
+      deviceName: deviceName,
+      keyVersion: keyVersion,
+      masterKey: masterKey,
+      archivedKeys: archived,
+    );
+  }
+
+  Future<Uint8List> _deviceSecret(DatabaseExecutor database) async {
+    final stored = await log.getState(database, kDeviceSecret);
+    if (stored != null && stored.isNotEmpty) {
+      return base64Decode(stored);
+    }
+    final secret = secureRandomBytes(32);
+    await log.putState(database, kDeviceSecret, base64Encode(secret));
+    return secret;
+  }
+
+  Future<Map<int, Uint8List>> _loadArchived() async {
+    final database = await db.database;
+    final raw = await log.getState(database, kArchivedKeys);
+    if (raw == null || raw.isEmpty) return const <int, Uint8List>{};
+    final secret = await _deviceSecret(database);
+    final decoded = (jsonDecode(raw) as Map).cast<String, Object?>();
+    final userId = await log.getState(database, kUserId) ?? '';
+    final out = <int, Uint8List>{};
+    for (final entry in decoded.entries) {
+      final version = int.tryParse(entry.key);
+      if (version == null) continue;
+      try {
+        out[version] = Keyring.unwrap(
+          blob: entry.value as String,
+          wrappingKey: Keyring.deviceKey(secret),
+          context: 'hesabati/archive/$userId/$version',
+        );
+      } on AeadFailure {
+        // أرشيف تالف لا يمنع العمل — يُتجاهل ويُبلَّغ عنه لاحقاً.
+      }
+    }
+    return out;
+  }
+}

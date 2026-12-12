@@ -5,6 +5,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
 import 'app_database.dart';
+import 'backup_crypto.dart';
 
 /// حصيلة الاسترجاع — نوع المصدر ومسار نسخة الأمان الحقيقية القابلة للاسترجاع
 class RestoreResult {
@@ -119,16 +120,99 @@ class BackupRepository {
     );
   }
 
+  /// تصدير JSON مشفّر بكلمة مرور المستخدم (الملف الناتج يُفكّ بهذه الكلمة فقط).
+  Future<void> exportEncryptedJsonTo(
+    String path, {
+    required String password,
+    int iterations = BackupCrypto.defaultIterations,
+  }) async {
+    final tmp = '$path.plain.${DateTime.now().microsecondsSinceEpoch}';
+    try {
+      await exportJsonTo(tmp);
+      await BackupCrypto.encryptFile(
+        sourcePath: tmp,
+        targetPath: path,
+        password: password,
+        iterations: iterations,
+      );
+    } finally {
+      final f = File(tmp);
+      if (await f.exists()) await f.delete();
+    }
+  }
+
+  /// تصدير قاعدة SQLite كاملة مشفّرة: تُؤخذ لقطة متسقة، تُشفّر، ثم تُمحى اللقطة الصريحة.
+  Future<void> exportEncryptedDatabaseTo(
+    String path, {
+    required String password,
+    int iterations = BackupCrypto.defaultIterations,
+  }) async {
+    final tmp = '$path.plain.${DateTime.now().microsecondsSinceEpoch}';
+    try {
+      await exportDatabaseTo(tmp);
+      await DatabaseService.validateSqliteFile(tmp, requireLedgerTables: true);
+      await BackupCrypto.encryptFile(
+        sourcePath: tmp,
+        targetPath: path,
+        password: password,
+        iterations: iterations,
+      );
+    } finally {
+      final f = File(tmp);
+      if (await f.exists()) await f.delete();
+    }
+  }
+
   /// استرجاع من ملف (.db / .sqlite / .json) — ينشئ نسخة أمان حقيقية أولاً، ويتحقق بالكامل قبل الاستبدال،
   /// ويتراجع تلقائياً لنسخة الأمان عند وقوع أي خطأ أثناء التنفيذ.
   Future<RestoreResult> restoreFromFile(
     String path, {
     String? safetyDir,
+    String? password,
   }) async {
-    final source = File(path);
+    var source = File(path);
     if (!await source.exists()) {
       throw HesabatiException('الملف غير موجود: $path');
     }
+
+    // ملف مشفّر: يُفكّ إلى ملف مؤقت أولاً، ثم يمضي المسار العادي كما هو.
+    File? decrypted;
+    if (await BackupCrypto.isEncryptedFile(path)) {
+      if (password == null || password.isEmpty) {
+        throw const HesabatiException('هذه نسخة مشفّرة — أدخل كلمة المرور لفكّها');
+      }
+      final tmp = File(
+        '${Directory.systemTemp.path}/hesabati_restore_'
+        '${DateTime.now().microsecondsSinceEpoch}.tmp',
+      );
+      try {
+        await BackupCrypto.decryptFile(
+          sourcePath: path,
+          targetPath: tmp.path,
+          password: password,
+        );
+      } catch (e) {
+        if (await tmp.exists()) await tmp.delete();
+        throw HesabatiException('$e');
+      }
+      decrypted = tmp;
+      source = tmp;
+      path = tmp.path;
+    }
+    try {
+      return await _restoreFromPlainFile(source, path, safetyDir: safetyDir);
+    } finally {
+      if (decrypted != null && await decrypted.exists()) {
+        await decrypted.delete();
+      }
+    }
+  }
+
+  Future<RestoreResult> _restoreFromPlainFile(
+    File source,
+    String path, {
+    String? safetyDir,
+  }) async {
     final length = await source.length();
     if (length == 0) {
       throw const HesabatiException('ملف النسخة الاحتياطية فارغ');
