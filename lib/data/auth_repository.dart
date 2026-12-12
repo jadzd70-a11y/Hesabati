@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 import 'package:sqflite_sqlcipher/sqflite.dart' as sqlcipher;
 
+import 'app_database.dart';
 import 'encrypted_open.dart';
 import 'ownership_proof.dart';
 import 'local_diagnostics.dart';
