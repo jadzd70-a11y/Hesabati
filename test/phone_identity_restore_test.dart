@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -191,15 +192,17 @@ void main() {
     await newService.close();
   });
 
-  test('كلمة مرور خاطئة: رفض واضح وبلا جلسة محفوظة', () async {
+  test('كلمة مرور خاطئة: لا تفتح الحساب، ولا تُغيّر المفتاح ولا مغلّفاته', () async {
     final d = device('a.db');
     final account = AccountService(rest: rest(), db: d);
-    await account.registerWithPhonePassword(
+    final created = await account.registerWithPhonePassword(
       phone: '+212661000111',
       password: 'CorrectPass123',
       deviceName: 'هاتف',
       iterations: 200,
     );
+    final keyringBefore = jsonEncode(server.keyrings);
+    final masterKeyBefore = created.session.masterKey;
     await d.close();
 
     final d2 = device('b.db');
@@ -214,6 +217,64 @@ void main() {
     );
     expect(await second.hasLinkedAccount(), isFalse,
         reason: 'لا تُحفظ جلسة بعد فشل الدخول');
+    expect(jsonEncode(server.keyrings), keyringBefore,
+        reason: 'محاولة فاشلة عدّلت مغلّفات المفاتيح على الخادم');
+
+    // والدخول الصحيح بعده يعيد المفتاح نفسه حرفياً — لا تدوير ولا تغيير.
+    final session = await second.loginWithPhonePassword(
+      phone: '+212661000111',
+      password: 'CorrectPass123',
+      deviceName: 'هاتف آخر',
+    );
+    expect(session.masterKey, masterKeyBefore,
+        reason: 'المفتاح تغيّر بعد محاولة فاشلة');
+    expect(session.userId, created.session.userId);
+    await d2.close();
+  });
+
+  test('تسجيل انقطع بعد إنشاء المستخدم على الخادم: الإعادة تُكمل بلا حساب ثانٍ',
+      () async {
+    const phone = '+212661777999';
+    const pass = 'PartialPass123';
+    final d = device('p.db');
+    final account = AccountService(rest: rest(), db: d);
+
+    // الخادم ينشئ المستخدم ثم ينقطع الرد ⇒ الواجهة ترى فشلاً ولا مفاتيح.
+    server.dropAfterPath = '/auth/v1/signup';
+    await expectLater(
+      account.registerWithPhonePassword(
+        phone: phone,
+        password: pass,
+        deviceName: 'هاتف',
+        iterations: 200,
+      ),
+      throwsA(anything),
+    );
+    expect(server.usersByEmail, hasLength(1));
+    expect(server.keyrings, isEmpty);
+
+    // إعادة المحاولة: 422 «موجود» ⇒ يكمل على نفس المستخدم بدل حساب جديد.
+    server.dropAfterPath = null;
+    final created = await account.registerWithPhonePassword(
+      phone: phone,
+      password: pass,
+      deviceName: 'هاتف',
+      iterations: 200,
+    );
+    expect(created.recoveryKey, isNotEmpty);
+    expect(server.usersByEmail, hasLength(1), reason: 'أُنشئ حساب ثانٍ');
+    expect(server.keyrings, hasLength(1), reason: 'لم تُرفع المفاتيح');
+    await d.close();
+
+    // وجهاز آخر يدخل ويتأكد أن المفتاح نفسه.
+    final d2 = device('p2.db');
+    final other = AccountService(rest: rest(), db: d2);
+    final session = await other.loginWithPhonePassword(
+      phone: phone,
+      password: pass,
+      deviceName: 'هاتف آخر',
+    );
+    expect(session.masterKey, created.session.masterKey);
     await d2.close();
   });
 

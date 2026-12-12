@@ -724,16 +724,39 @@ class AccountService {
     }
     final email = CloudIdentity.phoneAccountEmail(phone);
 
-    final SupabaseSession auth;
+    SupabaseSession auth;
     try {
       auth = await rest.signUp(email: email, password: password);
     } on HttpTransportException catch (e) {
-      if (e.statusCode == 422 || e.statusCode == 400) {
+      final body = e.message.toLowerCase();
+      final duplicate = (e.statusCode == 422 || e.statusCode == 400) &&
+          (body.contains('already') || body.contains('exists'));
+      if (!duplicate) {
+        if (e.statusCode == 422 || e.statusCode == 400) {
+          throw AccountException(
+            'تعذّر إنشاء الحساب (${e.statusCode}). تحقّق من كلمة المرور '
+            '(8 أحرف على الأقل) وأعد المحاولة. لم يتغيّر شيء.',
+          );
+        }
+        rethrow;
+      }
+      // الرقم له مستخدم على الخادم: إمّا حساب قائم فعلاً، وإمّا تسجيل سابق
+      // انقطع قبل رفع المفاتيح. لا نُنشئ حساباً ثانياً في الحالتين.
+      try {
+        auth = await rest.signIn(email: email, password: password);
+      } on HttpTransportException {
         throw const AccountException(
           'هذا الرقم مرتبط بحساب موجود. سجّل الدخول بكلمة المرور بدل إنشاء حساب جديد.',
         );
       }
-      rethrow;
+      final existing = await rest.fetchKeyring(auth);
+      if (existing != null) {
+        // حساب مكتمل بمفاتيحه: لا نلمسها إطلاقاً.
+        throw const AccountException(
+          'هذا الرقم مرتبط بحساب موجود. سجّل الدخول بكلمة المرور بدل إنشاء حساب جديد.',
+        );
+      }
+      // لا مفاتيح بعد ⇒ نكمل التسجيل لنفس المستخدم (بلا أي حساب جديد).
     }
 
     final recovery = Keyring.generateRecoveryKey();
@@ -776,7 +799,12 @@ class AccountService {
     try {
       auth = await rest.signIn(email: email, password: password);
     } on HttpTransportException catch (e) {
-      if (e.statusCode == 400 || e.statusCode == 401 || e.statusCode == 422) {
+      final body = e.message.toLowerCase();
+      final badCredentials = e.statusCode == 400 ||
+          e.statusCode == 401 ||
+          (e.statusCode == 422 &&
+              (body.contains('invalid') || body.contains('credentials')));
+      if (badCredentials) {
         throw const AccountException(
           'الرقم أو كلمة المرور غير صحيحة. لم يتغيّر شيء.',
         );

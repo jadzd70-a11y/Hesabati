@@ -12,8 +12,15 @@ import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hesabati/crypto/keyring.dart';
+import 'package:hesabati/data/app_database.dart';
+import 'package:hesabati/sync/account_service.dart';
 import 'package:hesabati/sync/http_transport.dart';
 import 'package:hesabati/sync/identity.dart';
+import 'package:hesabati/sync/op_log.dart';
+import 'package:hesabati/sync/op_recorder.dart';
+import 'package:hesabati/sync/sync_coordinator.dart';
+import 'package:path/path.dart' as p;
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 String? _env(String key) {
   final value = Platform.environment[key];
@@ -73,8 +80,14 @@ void main() {
 
     // تقرير بلا أي سرّ — حالة فقط.
     // ignore: avoid_print
+    final phoneProvider = external['phone'] == true;
+    final smsTwilioConfigured =
+        settings['sms_twilio_account_sid'] != null &&
+            '${settings['sms_twilio_account_sid']}'.isNotEmpty;
+    // حالة فقط — لا قيم ولا أسرار.
     print('AUTH SETTINGS: email_provider=$emailEnabled '
-        'autoconfirm=$autoconfirm signup_disabled=$signupDisabled');
+        'autoconfirm=$autoconfirm signup_disabled=$signupDisabled '
+        'phone_provider=$phoneProvider sms_twilio_configured=$smsTwilioConfigured');
 
     if (!emailEnabled) {
       fail(
@@ -573,5 +586,154 @@ void main() {
       ),
       throwsA(anything),
     );
+  }, skip: missing);
+
+  test('10) حساب حقيقي (رقم + كلمة مرور): تسجيل ← رفع كل البيانات ← هاتف جديد ← استرجاع',
+      () async {
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfi;
+
+    final root = await Directory.systemTemp.createTemp('hesabati_live_acct_');
+    addTearDown(() {
+      try {
+        root.deleteSync(recursive: true);
+      } catch (_) {}
+    });
+
+    final digits = '${DateTime.now().millisecondsSinceEpoch}'.substring(3);
+    final phone = '+2126$digits';
+    const accountPassword = 'Hesabati-Live-Phone-2027';
+
+    // ---- الجهاز الأول: تسجيل حقيقي على مشروع Supabase الفعلي ----
+    final devA = DatabaseService(p.join(root.path, 'device_a.db'));
+    final svcA = AccountService(rest: rest!, db: devA);
+    final created = await svcA.registerWithPhonePassword(
+      phone: phone,
+      password: accountPassword,
+      deviceName: 'جهاز اختبار أ',
+      iterations: 200,
+    );
+    expect(created.recoveryKey, isNotEmpty);
+    expect(created.session.userId, isNotEmpty);
+
+    final dbA = await devA.database;
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    final rows = <(String, String, Map<String, Object?>)>[
+      (
+        'shop_days',
+        '2026-12-12',
+        <String, Object?>{
+          'date': '2026-12-12', 'lacis': 300.0, 'worker': 30.0,
+          'daily_profit': 270.0, 'created_at': nowIso, 'updated_at': nowIso,
+        }
+      ),
+      (
+        'home_expenses',
+        'live-hx-$stamp',
+        <String, Object?>{
+          'uuid': 'live-hx-$stamp', 'date': '2026-12-12', 'amount': 45.5,
+          'note': 'خبز', 'created_at': nowIso,
+        }
+      ),
+      (
+        'openings',
+        'bank',
+        <String, Object?>{'box': 'bank', 'amount': 5000.0}
+      ),
+      (
+        'audit_log',
+        'live-au-$stamp',
+        <String, Object?>{
+          'uuid': 'live-au-$stamp', 'entity': 'home_expenses',
+          'action': 'create', 'details': 'إضافة مصروف', 'created_at': nowIso,
+        }
+      ),
+    ];
+    for (final (entity, key, after) in rows) {
+      await dbA.insert(entity, after);
+      await OpRecorder().record(
+        dbA,
+        entity: entity,
+        entityKey: key,
+        type: OpType.insert,
+        after: after,
+      );
+    }
+
+    final push = SyncCoordinator(service: devA, account: created.session, rest: rest!);
+    await push.syncNow();
+    push.dispose();
+
+    expect(await const OpLog().pendingCount(dbA), 0,
+        reason: 'بقيت عمليات دون رفع');
+    final localIds = (await dbA.query('_ops', columns: <String>['op_id']))
+        .map((r) => '${r['op_id']}')
+        .toSet();
+    expect(localIds, hasLength(4));
+
+    // الخادم الحقيقي استلم نفس العمليات، مشفّرة فقط.
+    final serverRows = await rest!.pullOps(session: created.session);
+    final serverIds = serverRows.map((r) => '${r['op_id']}').toSet();
+    for (final id in localIds) {
+      expect(serverIds, contains(id), reason: 'عملية لم تصل للخادم: $id');
+    }
+    expect('$serverRows', isNot(contains('270.0')),
+        reason: 'قيمة مالية ظاهرة على الخادم');
+    expect('$serverRows', isNot(contains('خبز')),
+        reason: 'نص عربي ظاهر على الخادم');
+
+    // مغلّفات المفاتيح على الخادم لا تحتوي المفتاح الرئيسي نفسه.
+    final keyringRow = await rest.fetchKeyring(created.session);
+    expect(keyringRow, isNotNull, reason: 'لم تُرفع حزمة المفاتيح');
+    expect(jsonEncode(keyringRow), isNot(contains(base64Encode(created.session.masterKey))),
+        reason: 'المفتاح الرئيسي مخزّن صريحاً على الخادم');
+    await devA.close();
+
+    // ---- «هاتف جديد»: قاعدة بيانات فارغة، لا شيء من الجهاز الأول ----
+    final devB = DatabaseService(p.join(root.path, 'device_b.db'));
+    final svcB = AccountService(rest: rest!, db: devB);
+    final sessionB = await svcB.loginWithPhonePassword(
+      phone: phone,
+      password: accountPassword,
+      deviceName: 'جهاز اختبار ب',
+    );
+    expect(sessionB.userId, created.session.userId, reason: 'حساب مختلف');
+    expect(sessionB.masterKey, created.session.masterKey,
+        reason: 'المفتاح الرئيسي لم يُستعد بعد الدخول');
+    expect(sessionB.deviceId, isNot(created.session.deviceId));
+
+    final pull = SyncCoordinator(service: devB, account: sessionB, rest: rest!);
+    await pull.syncNow();
+    pull.dispose();
+
+    final dbB = await devB.database;
+    expect(await const OpLog().pendingCount(dbB), 0);
+    final shop = await dbB.query('shop_days');
+    expect(shop, hasLength(1), reason: 'المحل لم يُستعد');
+    expect((shop.first['daily_profit'] as num).toDouble(), 270.0);
+    expect(await dbB.query('home_expenses'), hasLength(1), reason: 'البيت لم يُستعد');
+    final bank = await dbB.query('openings', where: 'box = ?', whereArgs: <Object?>['bank']);
+    expect(bank, hasLength(1), reason: 'البنك لم يُستعد');
+    expect((bank.first['amount'] as num).toDouble(), 5000.0);
+    expect(await dbB.query('audit_log'), hasLength(1), reason: 'سجل التعديلات لم يُستعد');
+
+    // ---- كلمة مرور خاطئة على جهاز ثالث: لا وصول ولا تغيير ----
+    final devC = DatabaseService(p.join(root.path, 'device_c.db'));
+    final svcC = AccountService(rest: rest!, db: devC);
+    await expectLater(
+      svcC.loginWithPhonePassword(
+        phone: phone,
+        password: '$accountPassword-x',
+        deviceName: 'جهاز مهاجم',
+      ),
+      throwsA(isA<AccountException>()),
+    );
+    expect(await svcC.hasLinkedAccount(), isFalse);
+    final keyringAfterWrong = await rest.fetchKeyring(created.session);
+    expect(jsonEncode(keyringAfterWrong), jsonEncode(keyringRow),
+        reason: 'محاولة فاشلة عدّلت مغلّفات المفاتيح على الخادم');
+
+    await devB.close();
+    await devC.close();
   }, skip: missing);
 }
