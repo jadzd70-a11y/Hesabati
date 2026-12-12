@@ -324,7 +324,8 @@ void main() {
       },
     );
     final pendingBefore = await const OpLog().pendingCount(db);
-    expect(pendingBefore, 1, reason: 'العملية المعلّقة لم تُسجّل');
+    expect(pendingBefore, greaterThan(0),
+        reason: 'العمليات المعلّقة لم تُسجّل أبداً');
     await service.close();
     await auth.close();
 

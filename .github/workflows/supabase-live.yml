@@ -23,6 +23,8 @@ jobs:
     name: Real connection, RLS and E2EE against Supabase
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    permissions:
+      contents: write
 
     steps:
       - uses: actions/checkout@v4
@@ -97,6 +99,7 @@ jobs:
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           # تقرير لكل اختبار (PASS/FAIL/BLOCKED) لا مجرد نجاح/فشل.
           flutter test test/live/supabase_live_test.dart --reporter json > live.json 2>&1 || true
@@ -106,6 +109,16 @@ jobs:
           # إعلان واحد يجمع نتيجة كل اختبار (GitHub يقصّ الإعلانات بعد 10).
           LIST="$(grep -aE '^(PASS|FAIL|BLOCKED)' live_report.txt | sed 's/\t/ -- /' | tr '\n' '|' | cut -c1-900)"
           echo "::notice title=Per-test results::${LIST}"
+          # نشر النتيجة كتعليق على الـcommit حتى تُقرأ من خارج الواجهة.
+          {
+            echo '### Live Supabase (real project)'
+            echo '```'
+            head -n 80 live_report.txt || true
+            echo '```'
+          } > live_comment.md
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/comments" \
+            -F body=@live_comment.md > /dev/null 2>&1 || true
+
           if grep -q '^FAIL' live_report.txt; then
             SUMMARY="$(grep -aE '^(FAIL|BLOCKED)' live_report.txt | tr '\n' ' ' | cut -c1-2500)"
             echo "::error title=Live Supabase tests failed::${SUMMARY:-unknown}"
