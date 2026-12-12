@@ -224,6 +224,14 @@ class _CloudPhoneAccountScreenState extends State<CloudPhoneAccountScreen> {
             ),
           ],
           if (_recoveryKey != null) _keyCard(theme),
+          if (_recoveryKey == null) ...[
+            const SizedBox(height: 8),
+            const Text(
+              'ملاحظة أمان: لا يوجد تحقّق برسالة SMS بعد؛ ملكية الرقم تُثبت بكلمة '
+              'المرور وحدها. اختر كلمة مرور قوية ولا تشاركها.',
+              style: TextStyle(fontSize: 11, height: 1.6),
+            ),
+          ],
           if (_recoveryKey != null && _syncState != null)
             Padding(
               padding: const EdgeInsets.only(top: 12),

@@ -272,6 +272,12 @@ class _CloudRestoreScreenState extends State<CloudRestoreScreen> {
             'لا يراه الخادم ولا يمكنه قراءته.',
             style: TextStyle(fontSize: 12, height: 1.6),
           ),
+          const SizedBox(height: 6),
+          const Text(
+            'ملاحظة أمان: لا يوجد تحقّق برسالة SMS بعد؛ من يعرف رقمك وكلمة مرورك '
+            'يستطيع الدخول. اختر كلمة مرور قوية ولا تشاركها.',
+            style: TextStyle(fontSize: 11, height: 1.6, color: kMuted),
+          ),
         ],
         ),
       ),
