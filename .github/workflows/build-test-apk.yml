@@ -210,23 +210,21 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libsqlite3-dev
           TEST_LOG="$(mktemp)"
-          if ! flutter test test/hesabati_test.dart test/auth_test.dart test/savings_test.dart test/ledger_redesign_test.dart test/shop_screen_test.dart test/backup_safety_test.dart test/auth_and_shop_cash_test.dart test/reports_and_numerals_test.dart test/update_service_test.dart test/backup_save_and_restore_test.dart test/upgrade_preserves_data_test.dart test/ed25519_test.dart test/auth_security_test.dart test/ledger_integrity_test.dart test/session_gate_test.dart test/design_system_test.dart test/ui_navigation_test.dart test/ui_screens_smoke_test.dart test/ui_dark_theme_test.dart 2>&1 | tee "${TEST_LOG}"; then
-            # استخراج موضع الفشل فقط (بلا سطور ✅) كي يظهر في التعليق التوضيحي.
-            tr '\r' '\n' < "${TEST_LOG}" > /tmp/test_crlf.log 2>/dev/null || true
-            { awk '/\[E\]/{show=1} show{print} /^$/{show=0}' /tmp/test_crlf.log | head -n 40
-              echo '--- FAILING ---'
-              sed -n '/Failing tests:/,$p' /tmp/test_crlf.log | head -n 20
-              echo '--- TAIL ---'
-              tail -n 20 /tmp/test_crlf.log
-            } > /tmp/fail.txt 2>/dev/null || true
+          # تقرير JSON: يسمح باستخراج اسم الاختبار الفاشل ونص الخطأ بدقة بدل تخمينه.
+          set +e
+          flutter test test/hesabati_test.dart test/auth_test.dart test/savings_test.dart test/ledger_redesign_test.dart test/shop_screen_test.dart test/backup_safety_test.dart test/auth_and_shop_cash_test.dart test/reports_and_numerals_test.dart test/update_service_test.dart test/backup_save_and_restore_test.dart test/upgrade_preserves_data_test.dart test/ed25519_test.dart test/auth_security_test.dart test/ledger_integrity_test.dart test/session_gate_test.dart test/design_system_test.dart test/ui_navigation_test.dart test/ui_screens_smoke_test.dart test/ui_dark_theme_test.dart --reporter json > "${TEST_LOG}" 2>&1
+          rc=$?
+          set -e
+          python3 tool/test_fail_report.py "${TEST_LOG}" > /tmp/fail.txt 2>/dev/null || true
+          if [ $rc -ne 0 ]; then
             SUMMARY="$(head -c 3000 /tmp/fail.txt | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g')"
             echo "::error title=flutter test failed::${SUMMARY}"
             { echo '### UI test failure (build gate)'; echo '```'; cat /tmp/fail.txt; echo '```'; } > /tmp/uibody.md
             gh api -X POST "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/comments" -F body=@/tmp/uibody.md > /dev/null || true
             exit 1
           fi
-          PASS_LINE="$(grep -E 'tests passed|All tests passed' "${TEST_LOG}" | tail -n 1 | sed 's/%/%25/g;s/\r//g' || true)"
-          echo "::notice title=Flutter Tests Passed::${PASS_LINE:-All tests passed}"
+          # ignore: avoid_print
+          echo "::notice title=Flutter Tests Passed::$(tail -n 1 /tmp/fail.txt)"
 
       - name: Write cloud config from secrets (values never printed)
         env:
