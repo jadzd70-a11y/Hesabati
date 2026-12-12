@@ -131,6 +131,21 @@ class SupabaseRestClient {
           'data': <String, Object?>{'full_name': fullName.trim()},
       },
     );
+    // مشروع يطلب تأكيد البريد: يُعيد GoTrue هوية المستخدم بلا رمز وصول.
+    // نعيد جلسة بلا رمز (لا استثناء) كي يتعامل المستدعي مع حالة «بانتظار التأكيد».
+    final token = result['access_token'] as String?;
+    if (token == null || token.isEmpty) {
+      final user = (result['user'] as Map?)?.cast<String, Object?>();
+      final pendingId = user?['id'] as String? ?? result['id'] as String?;
+      if (pendingId != null) {
+        return SupabaseSession(
+          accessToken: '',
+          refreshToken: '',
+          userId: pendingId,
+          email: (user?['email'] as String?) ?? email,
+        );
+      }
+    }
     return _sessionFrom(result, email);
   }
 

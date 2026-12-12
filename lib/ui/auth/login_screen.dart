@@ -16,6 +16,8 @@ import 'forgot_password_screen.dart';
 /// - الحساب مرتبط بالسحابة؛ الجهاز مجرّد بوابة.
 /// - لا مفتاح استرداد ولا رموز إضافية في الدخول العادي.
 /// - بعد نجاح الدخول تُفتح جلسة محلية فلا يُطلب الكود عند كل فتح للتطبيق.
+/// - من كان له حساب قديم بالهاتف (محلي فقط) يدخل برقمه ورمزه كما كان؛
+///   لا شيء من بياناته يُحذف أو يُغيَّر.
 class LoginScreen extends StatefulWidget {
   final AuthRepository auth;
   final Future<void> Function(HesabatiAccount account) onAuthenticated;
@@ -47,13 +49,19 @@ class _LoginScreenState extends State<LoginScreen> {
     super.dispose();
   }
 
-  String get _email => _identity.text.trim().toLowerCase();
-  bool get _isPhone => !_email.contains('@');
+  String get _identityText => _identity.text.trim();
+  String get _email => _identityText.toLowerCase();
+  bool get _isEmail => _email.contains('@');
 
   Future<void> _submit() async {
     if (_busy) return;
-    if (_email.isEmpty || _password.text.isEmpty) {
+    if (_identityText.isEmpty || _password.text.isEmpty) {
       setState(() => _error = 'أدخل البريد والكود السري');
+      return;
+    }
+    if (!_isEmail) {
+      // حساب قديم محلي (هاتف + رمز): يبقى يعمل كما هو، بلا أي تغيير في بياناته.
+      await _legacyLocalLogin();
       return;
     }
     setState(() {
@@ -67,55 +75,33 @@ class _LoginScreenState extends State<LoginScreen> {
       rest = SupabaseRestClient(config: widget.config);
 
       // 1) تحقق سحابي أولاً — لا شيء محلي قبل التأكد من بيانات الحساب.
-      final pre = _isPhone
-          ? await rest.signIn(
-              email: CloudIdentity.phoneAccountEmail(_email),
-              password: _password.text,
-            )
-          : await rest.signIn(email: _email, password: _password.text);
+      final pre = await rest.signIn(email: _email, password: _password.text);
 
       if (!mounted) return;
 
       // 2) ملف محلي بسيط (يحفظ مسار قاعدة البيانات) بلا طلب PIN.
-      HesabatiAccount? local;
-      if (_isPhone) {
-        local = await widget.auth.findByPhone(_email);
-      } else {
-        local = await widget.auth.findByEmail(_email);
-      }
+      var local = await widget.auth.findByEmail(_email);
       if (local == null) {
-        final created = _isPhone
-            ? await widget.auth.register(
-                name: _displayName(pre.email),
-                phone: _email,
-                pin: _randomPin(),
-              )
-            : await widget.auth.registerWithEmail(
-                name: _displayName(pre.email),
-                email: _email,
-                pin: _randomPin(),
-              );
+        final created = await widget.auth.registerWithEmail(
+          name: _displayName(pre.email),
+          email: _email,
+          pin: _randomPin(),
+        );
         local = created.account;
       }
       if (local == null) {
         throw const AccountException('تعذّر إنشاء الملف المحلي على هذا الهاتف');
       }
-      await widget.auth.openSessionFor(local.id);
 
       // 3) الدخول الكامل: فتح المفتاح الرئيسي محلياً بكلمة المرور.
       service = DatabaseService(widget.auth.ledgerPathFor(local.id));
       final cloud = AccountService(rest: rest, db: service);
-      final AccountSession session = _isPhone
-          ? await cloud.loginWithPhonePassword(
-              phone: _email,
-              password: _password.text,
-              deviceName: 'هاتف',
-            )
-          : await cloud.loginWithEmailPassword(
-              email: _email,
-              password: _password.text,
-              deviceName: 'هاتف',
-            );
+      final session = await cloud.loginWithEmailPassword(
+        email: _email,
+        password: _password.text,
+        deviceName: 'هاتف',
+      );
+      await widget.auth.openSessionFor(local.id);
       await widget.auth.bindCloudLink(
         accountId: local.id,
         cloudUserId: session.userId,
@@ -142,6 +128,41 @@ class _LoginScreenState extends State<LoginScreen> {
       coordinator?.dispose();
       await service?.close();
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _legacyLocalLogin() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final result = await widget.auth.login(
+        phone: _identityText,
+        pin: _password.text,
+      );
+      if (!mounted) return;
+      if (result.ok && result.account != null) {
+        await widget.onAuthenticated(result.account!);
+        return;
+      }
+      setState(() {
+        _busy = false;
+        _error = switch (result.errorCode) {
+          AuthErrorCode.invalidPhone => 'رقم الهاتف غير صالح',
+          AuthErrorCode.notFound => 'لا يوجد حساب بهذا الرقم على هذا الهاتف',
+          AuthErrorCode.wrongPin => 'الرمز غير صحيح. حاول مرة أخرى.',
+          AuthErrorCode.locked =>
+            'الحساب مقفل مؤقتاً بعد محاولات خاطئة. انتظر ثم أعد المحاولة.',
+          _ => 'تعذّر فتح الحساب. لم يتغيّر شيء.',
+        };
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = 'تعذّر فتح الحساب. لم يتغيّر شيء.';
+      });
     }
   }
 
@@ -244,6 +265,12 @@ class _LoginScreenState extends State<LoginScreen> {
             TextButton(
               onPressed: _busy ? null : _openRegister,
               child: const Text('إنشاء حساب جديد'),
+            ),
+            const SizedBox(height: 4),
+            const Text(
+              'حساب قديم بالهاتف؟ اكتب رقمك بدل البريد ورمزه القديم — بياناتك تبقى كما هي.',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 10.5, color: kMuted, height: 1.6),
             ),
           ],
         ),
