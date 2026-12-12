@@ -11,8 +11,9 @@ import 'package:hesabati/data/ledger_repository.dart';
 import 'package:hesabati/data/shop_repository.dart';
 import 'package:hesabati/services/profit_calculator.dart';
 import 'package:hesabati/ui/auth/login_screen.dart';
-import 'package:hesabati/ui/auth/register_screen.dart';
+import 'package:hesabati/ui/auth/email_register_screen.dart';
 import 'package:hesabati/ui/shop/shop_screen.dart';
+import 'package:hesabati/ui/widgets.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 /// ضخّ متناوب بين الوقت الحقيقي (لعمليات SQLite FFI متعددة الخطوات) وFakeAsync في اختبارات الواجهة
@@ -36,17 +37,27 @@ void main() {
   databaseFactory = databaseFactoryFfi;
 
   testWidgets(
-    '1 & 2) إنشاء الحساب يحفظ في القاعدة وينتقل مباشرةً لصفحة تسجيل الدخول مع رسالة النجاح ثم يسمح بالدخول فوراً',
+    '1 & 2) شاشة الدخول المبسّطة: ثلاث نقاط فقط، والحساب القديم بالهاتف يدخل كما كان',
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(412, 915));
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
       late AuthRepository auth;
       HesabatiAccount? loggedInAccount;
+      late HesabatiAccount seeded;
 
       await tester.runAsync(() async {
         final dir = await Directory.systemTemp.createTemp('hesabati_reg_flow_');
         auth = AuthRepository(dir.path);
+        // حساب محلي قديم (هاتف + رمز) — نتحقق أنه يبقى قابلاً للدخول بلا تغيير.
+        final created = await auth.register(
+          name: 'أنس التاجر',
+          phone: '0612345678',
+          pin: '2580',
+          autoLogin: false,
+        );
+        expect(created.ok, isTrue);
+        seeded = created.account!;
       });
 
       AppLanguage.instance.setLang(AppLang.ar);
@@ -68,62 +79,40 @@ void main() {
       );
       await tester.pump();
 
-      // فتح صفحة إنشاء حساب جديد من صفحة تسجيل الدخول
-      await tester.ensureVisible(find.text(S.createAccount));
-      await tester.tap(find.text(S.createAccount));
+      // 1) الواجهة المبسّطة: بريد + كود + «نسيت الكود السري؟» + «إنشاء حساب جديد».
+      expect(find.text('نسيت الكود السري؟'), findsOneWidget);
+      expect(find.text('إنشاء حساب جديد'), findsOneWidget);
+      expect(find.byType(TextField), findsNWidgets(2));
+      expect(find.text('مفتاح الاسترداد'), findsNothing,
+          reason: 'مفتاح الاسترداد لا يُطلب في الدخول العادي');
+      expect(find.text('لدي حساب Hesabati'), findsNothing);
+
+      // 2) «إنشاء حساب جديد» يفتح واجهة البريد: اسم + بريد + كود + تأكيد.
+      await tester.ensureVisible(find.text('إنشاء حساب جديد'));
+      await tester.tap(find.text('إنشاء حساب جديد'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
-      expect(find.byType(RegisterScreen), findsOneWidget);
-
-      // إدخال بيانات الحساب الجديد
-      final regFields = find.descendant(
-        of: find.byType(RegisterScreen),
-        matching: find.byType(TextField),
+      expect(find.byType(EmailRegisterScreen), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(EmailRegisterScreen),
+          matching: find.byType(TextField),
+        ),
+        findsNWidgets(4),
       );
-      expect(regFields, findsNWidgets(4));
-      await tester.enterText(regFields.at(0), 'أنس التاجر');
-      await tester.enterText(regFields.at(1), '0612345678');
-      await tester.enterText(regFields.at(2), '2580');
-      await tester.enterText(regFields.at(3), '2580');
-
-      // النقر على زر إنشاء الحساب وضخّ الخطوات غير المتزامنة لـ SQLite FFI + PBKDF2
-      await tester.ensureVisible(find.text(S.register));
-      await tester.tap(find.text(S.register));
+      Navigator.of(tester.element(find.byType(EmailRegisterScreen))).pop();
       await tester.pump();
-      await _pumpRealAsync(
-        tester,
-        maxSteps: 35,
-        until: () => find.byType(RegisterScreen).evaluate().isEmpty,
-      );
-
-      // التحقق 1: لم يبقَ عالقاً في RegisterScreen وعاد مباشرةً إلى LoginScreen
-      expect(find.byType(RegisterScreen), findsNothing);
+      await tester.pump(const Duration(milliseconds: 400));
       expect(find.byType(LoginScreen), findsOneWidget);
 
-      // التحقق 2: ظهور رسالة التأكيد الحرفية المطلوبة على صفحة تسجيل الدخول
-      expect(
-        find.text('تم إنشاء حسابك بنجاح، يمكنك الآن تسجيل الدخول'),
-        findsOneWidget,
-      );
-
-      // التحقق 3: لم يتم فتح الجلسة قبل تسجيل الدخول الفعلي من صفحة الدخول، وملف القاعدة حُفظ فعلياً
-      await tester.runAsync(() async {
-        expect(await auth.currentAccount(), isNull);
-        expect(await File(auth.accountsPath).exists(), isTrue);
-      });
-      expect(loggedInAccount, isNull);
-
-      // التحقق 4: رقم الهاتف مُعبّأ مسبقاً، وإدخال الرمز السري المسجّل ينجح في تسجيل الدخول فوراً
+      // 3) الحساب القديم: الرقم + الرمز يفتحان نفس الحساب بلا أي تغيير في بياناته.
       final loginFields = find.descendant(
         of: find.byType(LoginScreen),
         matching: find.byType(TextField),
       );
-      final phoneCtrl = tester.widget<TextField>(loginFields.at(0)).controller!;
-      expect(phoneCtrl.text, equals('0612345678'));
-
+      await tester.enterText(loginFields.at(0), '0612345678');
       await tester.enterText(loginFields.at(1), '2580');
-      await tester.ensureVisible(find.text(S.login));
-      await tester.tap(find.text(S.login));
+      await tester.tap(find.byType(PrimaryButton));
       await tester.pump();
       await _pumpRealAsync(
         tester,
@@ -134,6 +123,7 @@ void main() {
       expect(loggedInAccount, isNotNull);
       expect(loggedInAccount!.name, equals('أنس التاجر'));
       expect(loggedInAccount!.phone, equals('0612345678'));
+      expect(loggedInAccount!.id, equals(seeded.id));
 
       await tester.runAsync(() async {
         final session = await auth.currentAccount();
