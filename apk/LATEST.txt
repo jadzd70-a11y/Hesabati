@@ -1,12 +1,12 @@
 Hesabati — أحدث حزمة معاينة
 ===========================
 file   : apk/hesabati-preview-v1.1.2+8-arm64.apk
-sha256 : 60cb377fd3dcc1a31fbc9044e1df106227fe4cbdc57004002bdd45a22cd87a8c
-size   : 26,507,148 bytes
-commit : b2891ee (recovery: device-bound reset + paste-link fallback)
-built  : GitHub Actions run 49087827924 · live Supabase 18/18 (run 49087451382) · gate analyze (b2891ee)
+sha256 : 7604aa4b03f70e20cc5ef9e940b4f2e5ecaec058b808baed880a7039ab56e006
+size   : 26,507,300 bytes
+commit : 31c6882 (recovery: https handoff link + device-bound reset)
+built  : GitHub Actions run 49101609140 · live Supabase 18/18 (run 49101272718) · gate analyze 164 tests
 package: ma.hesabati.preview (1.1.2+8, arm64-v8a, Android 9+)
 url    : https://github.com/jadzd70-a11y/Hesabati/raw/arena/a2fb9b3b-hesabati/apk/hesabati-preview-v1.1.2+8-arm64.apk
-guide  : docs/RECOVERY_LINK_2026-12-06_AR.md
+guide  : docs/RECOVERY_DEEPLINK_FIX_2026-12-13_AR.md
 account: email + secret code · signInWithPassword only (no magic link on login)
-limits : no numeric OTP · no recovery-key prompt · paste link if deep link blocked
+links  : https://ivdkenslvyvlzkggvpjq.supabase.co/functions/v1/hesabati-recovery (redirect_to) + custom scheme
