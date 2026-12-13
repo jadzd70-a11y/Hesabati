@@ -1,0 +1,118 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hesabati/data/auth_repository.dart';
+import 'package:hesabati/main.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+/// التحقق من مسار الاسترجاع بالرابط **داخل التطبيق**:
+/// قناة الأصل (Deep Link) تُرجع رابط Supabase، فيجب أن تظهر شاشة
+/// «كود سري جديد» — بلا أي حقل OTP رقمي.
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  sqfliteFfiInit();
+  databaseFactory = databaseFactoryFfi;
+
+  const channel = MethodChannel('hesabati/oauth');
+
+  String buildLink() {
+    final header =
+        base64Url.encode(utf8.encode('{"alg":"none"}')).replaceAll('=', '');
+    final payload = base64Url
+        .encode(utf8.encode(jsonEncode(<String, Object?>{
+          'sub': 'user-deep-link',
+          'email': 'deep@example.com',
+        })))
+        .replaceAll('=', '');
+    return 'ma.hesabati.preview://auth-callback'
+        '#access_token=$header.$payload.sig&refresh_token=r1&type=recovery';
+  }
+
+  tearDown(() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, null);
+  });
+
+  testWidgets('رابط الاسترجاع يفتح شاشة الكود الجديد (بلا OTP)', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(412, 915));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    late AuthRepository auth;
+    await tester.runAsync(() async {
+      final dir = await Directory.systemTemp.createTemp('hesabati_deeplink_');
+      addTearDown(() {
+        if (dir.existsSync()) dir.deleteSync(recursive: true);
+      });
+      auth = AuthRepository(dir.path);
+    });
+
+    var delivered = false;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      if (call.method != 'consume') return null;
+      if (delivered) return null;
+      delivered = true;
+      return buildLink();
+    });
+
+    await tester.pumpWidget(HesabatiApp(auth: auth));
+    await tester.pump();
+
+    // تظهر شاشة الدخول أولاً، ثم يلتقط المراقب الرابط.
+    expect(find.text('تسجيل الدخول'), findsWidgets);
+    await tester.pump(const Duration(milliseconds: 900));
+    await tester.pump();
+
+    expect(find.text('كود سري جديد'), findsOneWidget);
+    expect(find.text('تأكيد كلمة المرور الجديدة'), findsOneWidget);
+    expect(find.text('حفظ كلمة المرور'), findsOneWidget);
+    // لا رمز تحقق رقمي في الواجهة إطلاقاً.
+    expect(find.textContaining('رمز التحقق'), findsNothing);
+    expect(find.textContaining('OTP'), findsNothing);
+
+    // رجوع: يعود إلى تسجيل الدخول.
+    await tester.tap(find.text('رجوع لتسجيل الدخول'));
+    await tester.pump();
+    expect(find.text('كود سري جديد'), findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 2));
+  });
+
+  testWidgets('رابط منتهي يعرض رسالة واضحة ولا يفتح شاشة الكود', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(412, 915));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    late AuthRepository auth;
+    await tester.runAsync(() async {
+      final dir = await Directory.systemTemp.createTemp('hesabati_deeplink2_');
+      addTearDown(() {
+        if (dir.existsSync()) dir.deleteSync(recursive: true);
+      });
+      auth = AuthRepository(dir.path);
+    });
+
+    var delivered = false;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      if (call.method != 'consume') return null;
+      if (delivered) return null;
+      delivered = true;
+      return 'ma.hesabati.preview://auth-callback'
+          '#error=otp_expired&error_description=Invalid+or+has+expired&type=recovery';
+    });
+
+    await tester.pumpWidget(HesabatiApp(auth: auth));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 900));
+    await tester.pump();
+
+    expect(find.text('كود سري جديد'), findsNothing);
+    expect(find.textContaining('انتهت صلاحية'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 2));
+  });
+}
