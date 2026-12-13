@@ -111,6 +111,61 @@ void main() {
     );
   });
 
+  test('لصق رابط رسالة Supabase (بلا فتح تلقائي) يفتح جلسة استرجاع حقيقية', () async {
+    final a = await signUpOn('a.db');
+    final token = server.addRecoveryLinkToken(email);
+    final verifyUrl = Uri.parse(
+      '${server.url}/auth/v1/verify?token=$token&type=recovery'
+      '&redirect_to=ma.hesabati.preview%3A%2F%2Fauth-callback',
+    );
+
+    // قراءة الرابط: رابط رسالة (verify) وليس رابط العودة للتطبيق.
+    expect(RecoveryLink.isRecovery(verifyUrl), isFalse);
+    final parsedToken = RecoveryLink.verifyToken(verifyUrl);
+    expect(parsedToken, token);
+
+    // رمز رقمي قصير لا يُقبل كلصق رابط.
+    expect(
+      RecoveryLink.verifyToken(
+        Uri.parse('https://x.supabase.co/auth/v1/verify?token=12345678&type=recovery'),
+      ),
+      isNull,
+    );
+
+    final session = await rest().verifyTokenHash(
+      tokenHash: parsedToken!,
+      type: 'recovery',
+    );
+    expect(session.userId, a.session.userId);
+    expect(session.email, email);
+
+    // الجلسة المستخرجة من الرابط تكفي لتغيير الكود على نفس الجهاز.
+    final recovered = await AccountService(rest: rest(), db: a.db)
+        .completeRecoveryWithSession(
+      auth: session,
+      newPassword: 'PasteLinkPass1',
+      deviceName: 'هاتف أ',
+    );
+    expect(recovered.userId, a.session.userId);
+    expect(recovered.masterKey, a.session.masterKey);
+
+    final relogin = await AccountService(rest: rest(), db: device('z.db'))
+        .loginWithEmailPassword(
+      email: email,
+      password: 'PasteLinkPass1',
+      deviceName: 'هاتف ز',
+    );
+    expect(relogin.masterKey, a.session.masterKey);
+
+    // نفس الرمز لا يُستخدم مرتين.
+    await expectLater(
+      rest().verifyTokenHash(tokenHash: parsedToken, type: 'recovery'),
+      throwsA(isA<HttpTransportException>()),
+    );
+
+    await device('z.db').close();
+  });
+
   test('تسجيل بالبريد: جلسة + رفع المفاتيح + منع تكرار البريد', () async {
     final a = await signUpOn('a.db');
     expect(a.session.userId, isNotEmpty);

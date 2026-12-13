@@ -22,12 +22,16 @@ import 'forgot_password_screen.dart';
 class LoginScreen extends StatefulWidget {
   final AuthRepository auth;
   final Future<void> Function(HesabatiAccount account) onAuthenticated;
+
+  /// تمرير جلسة الاسترجاع إلى بوابة التطبيق لتفتح شاشة الكود الجديد.
+  final void Function(SupabaseSession session)? onRecoverySession;
   final SupabaseConfig config;
 
   const LoginScreen({
     super.key,
     required this.auth,
     required this.onAuthenticated,
+    this.onRecoverySession,
     this.config = SupabaseConfig.fromEnvironment,
   });
 
@@ -256,6 +260,7 @@ class _LoginScreenState extends State<LoginScreen> {
           auth: widget.auth,
           config: widget.config,
           onAuthenticated: widget.onAuthenticated,
+          onRecoverySession: widget.onRecoverySession,
         ),
       ),
     );

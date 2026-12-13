@@ -6,6 +6,7 @@ import '../../core/theme.dart';
 import '../../data/auth_repository.dart';
 import '../../sync/account_service.dart';
 import '../../sync/http_transport.dart';
+import '../../sync/recovery_link.dart';
 import '../widgets.dart';
 import 'auth_scaffold.dart';
 
@@ -18,11 +19,16 @@ class ForgotPasswordScreen extends StatefulWidget {
     super.key,
     required this.auth,
     required this.onAuthenticated,
+    this.onRecoverySession,
     this.config = SupabaseConfig.fromEnvironment,
   });
 
   final AuthRepository auth;
   final Future<void> Function(HesabatiAccount account) onAuthenticated;
+
+  /// يُنادى عند الحصول على جلسة استرجاع صالحة (من الرابط أو من لصق الرابط)،
+  /// فتفتح بوابة التطبيق شاشة «كود سري جديد» (كلمة المرور + التأكيد + الحفظ).
+  final void Function(SupabaseSession session)? onRecoverySession;
   final SupabaseConfig config;
 
   @override
@@ -31,6 +37,7 @@ class ForgotPasswordScreen extends StatefulWidget {
 
 class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   final _email = TextEditingController();
+  final _link = TextEditingController();
 
   bool _busy = false;
   bool _sent = false;
@@ -45,6 +52,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   void dispose() {
     _timer?.cancel();
     _email.dispose();
+    _link.dispose();
     super.dispose();
   }
 
@@ -103,6 +111,75 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       setState(() {
         _busy = false;
         _error = 'تعذّر إرسال الرابط: $e';
+      });
+    }
+  }
+
+  /// يقرأ الرابط الملصوق ويحوّله إلى جلسة، ثم يفتح شاشة الكود الجديد.
+  Future<void> _continueWithLink() async {
+    if (_busy) return;
+    final raw = _link.text.trim();
+    if (raw.isEmpty) {
+      setState(() => _error = 'الصق رابط الرسالة أولاً');
+      return;
+    }
+    final uri = Uri.tryParse(raw);
+    if (uri == null) {
+      setState(() => _error = 'الرابط غير صالح');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    SupabaseRestClient? rest;
+    try {
+      rest = SupabaseRestClient(config: widget.config);
+      SupabaseSession session;
+      if (RecoveryLink.isRecovery(uri)) {
+        // رابط يعود للتطبيق مباشرة: الرموز في الـfragment.
+        session = RecoveryLink.sessionFrom(uri);
+      } else {
+        final token = RecoveryLink.verifyToken(uri);
+        if (token == null) {
+          throw const AccountException(
+            'هذا ليس رابط استرجاع من رسالة «Reset password». انسخ الرابط '
+            'كاملاً من الرسالة والصقه هنا.',
+          );
+        }
+        // رابط رسالة Supabase: نستبدل رمزه بجلسة استرجاع.
+        session = await rest.verifyTokenHash(tokenHash: token, type: 'recovery');
+      }
+      if (!mounted) return;
+      final onSession = widget.onRecoverySession;
+      if (onSession == null) {
+        throw const AccountException('تعذّر فتح شاشة الكود الجديد');
+      }
+      setState(() => _busy = false);
+      onSession(session);
+      // نغلق هذه الشاشة لتظهر شاشة «كود سري جديد» من بوابة التطبيق.
+      if (mounted && Navigator.of(context).canPop()) {
+        Navigator.of(context).pop();
+      }
+    } on AccountException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = e.message;
+      });
+    } on HttpTransportException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = e.isOffline
+            ? 'لا يوجد اتصال بالإنترنت.'
+            : 'الرابط منتهٍ أو استُخدم سابقاً — اطلب رابطاً جديداً.';
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = 'تعذّر قراءة الرابط: $e';
       });
     }
   }
@@ -181,41 +258,59 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                     ),
                     SizedBox(height: 6),
                     Text(
-                      'افتح الرسالة واضغط «Reset password». سيفتح التطبيق '
-                      'تلقائياً على شاشة الكود الجديد.\n'
-                      'إن فُتح المتصفح فقط، عُد إلى التطبيق — سيكمل هو الخطوة.',
+                      'افتح الرسالة واضغط «Reset password» — إن فتح التطبيق '
+                      'تلقائياً فستجد شاشة الكود الجديد مباشرة.',
                       style: TextStyle(fontSize: 11.5, height: 1.7),
                     ),
                     SizedBox(height: 6),
                     Text(
-                      'الرابط صالح لمدة ساعة ويُستخدم مرة واحدة. '
-                      'إن لم تجد الرسالة، تحقّق من مجلد الرسائل غير المرغوب فيها.',
+                      'لم يُفتح التطبيق؟ في Gmail اضغط مطوّلاً على زر '
+                      '«Reset password» ثم «نسخ عنوان الرابط»، والصقه في '
+                      'الحقل أسفله.',
+                      style: TextStyle(fontSize: 11.5, height: 1.7),
+                    ),
+                    SizedBox(height: 6),
+                    Text(
+                      'الرابط صالح لمدة ساعة ويُستخدم مرة واحدة.',
                       style: TextStyle(fontSize: 11, height: 1.6, color: kMuted),
                     ),
                   ],
                 ),
               ),
-              const SizedBox(height: 10),
-              TextButton(
-                onPressed: (_busy || _cooldown > 0) ? null : _send,
-                child: Text(
-                  _cooldown > 0
-                      ? 'إعادة الإرسال بعد ${_cooldown}ث'
-                      : 'إعادة إرسال الرابط',
+              const SizedBox(height: 14),
+              TextField(
+                controller: _link,
+                textDirection: TextDirection.ltr,
+                maxLines: 2,
+                minLines: 1,
+                decoration: const InputDecoration(
+                  labelText: 'الصق رابط الرسالة هنا',
+                  hintText: 'https://…/auth/v1/verify?token=…',
                 ),
               ),
+              const SizedBox(height: 10),
+              PrimaryButton(
+                label: _busy ? '…' : 'متابعة إلى شاشة الكود الجديد',
+                icon: Icons.vpn_key_rounded,
+                onPressed: _busy ? null : _continueWithLink,
+              ),
+              const SizedBox(height: 6),
               TextButton(
                 onPressed: _busy ? null : () => setState(() => _sent = false),
                 child: const Text('تغيير البريد'),
               ),
+              if (_cooldown > 0)
+                Text(
+                  'إعادة الإرسال بعد ${_cooldown}ث',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 11, color: kMuted),
+                )
+              else
+                TextButton(
+                  onPressed: _busy ? null : _send,
+                  child: const Text('إعادة إرسال الرابط'),
+                ),
             ],
-            const SizedBox(height: 4),
-            const Text(
-              'ملاحظة: على هاتف جديد قد يلزم أيضاً **مفتاح الاسترداد** لفتح '
-              'بياناتك المشفّرة. البريد يعيد الحساب، ولا يفكّ التشفير وحده.',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 10.5, height: 1.6, color: kMuted),
-            ),
           ],
         ),
       ),

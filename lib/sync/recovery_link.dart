@@ -45,6 +45,21 @@ class RecoveryLink {
         (p.containsKey('access_token') || p.containsKey('error'));
   }
 
+  /// رمز رابط البريد كما يظهر في رسالة Supabase:
+  /// `https://<project>.supabase.co/auth/v1/verify?token=<hash>&type=recovery`.
+  ///
+  /// يُستعمل فقط عندما لا يفتح الرابط التطبيق (متصفح Gmail يمنع أحياناً
+  /// مخططات التطبيقات)، فيلصق المستخدم الرابط بنفسه. ليس رمزاً رقمياً:
+  /// نرفض أي قيمة قصيرة أو رقمية بحتة.
+  static String? verifyToken(Uri uri) {
+    final p = params(uri);
+    if (p['type'] != 'recovery') return null;
+    final token = p['token'] ?? p['token_hash'];
+    if (token == null || token.length < 20) return null;
+    if (RegExp(r'^[0-9]+$').hasMatch(token)) return null;
+    return token;
+  }
+
   /// يبني جلسة من رموز الرابط. يرمي [AccountException] برسالة عربية عند الفشل.
   static SupabaseSession sessionFrom(Uri uri) {
     final p = params(uri);

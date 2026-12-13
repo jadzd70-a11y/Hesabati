@@ -231,7 +231,11 @@ class _AuthGateState extends State<_AuthGate> {
       );
     }
     if (_account == null) {
-      final login = LoginScreen(auth: widget.auth, onAuthenticated: _onAuthenticated);
+      final login = LoginScreen(
+        auth: widget.auth,
+        onAuthenticated: _onAuthenticated,
+        onRecoverySession: (session) => setState(() => _recoverySession = session),
+      );
       final error = _linkError;
       if (error == null) return login;
       return Column(

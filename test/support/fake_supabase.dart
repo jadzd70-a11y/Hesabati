@@ -14,6 +14,17 @@ class FakeSupabase {
   late HttpServer _server;
   final List<Map<String, Object?>> ops = <Map<String, Object?>>[];
   final Map<String, Map<String, Object?>> keyrings = <String, Map<String, Object?>>{};
+
+  /// رموز روابط الاسترجاع (كما في رسالة Supabase: token=…&type=recovery).
+  final Map<String, String> linkTokens = <String, String>{};
+
+  /// يُصدر رمز رابط صالحاً لبريد ويعيده (لاختبار «لصق الرابط»).
+  String addRecoveryLinkToken(String email) {
+    final token = 'lk${linkTokens.length}${DateTime.now().microsecondsSinceEpoch}'
+        'abcdef0123456789abcdef';
+    linkTokens[token] = email.toLowerCase().trim();
+    return token;
+  }
   final List<Map<String, Object?>> devices = <Map<String, Object?>>[];
   final List<String> requestLog = <String>[];
   String userId = 'seed-user';
@@ -271,17 +282,27 @@ class FakeSupabase {
         await _json(request, <String, Object?>{'message': 'invalid type'}, status: 400);
         return;
       }
-      final expected = emailOtps[email];
-      if (expected == null || token != expected) {
+      // رمز رابط البريد: طويل، ويُربط بالبريد عبر جدول الروابط.
+      String? linkEmail;
+      if (type == 'recovery' && linkTokens.containsKey(token)) {
+        linkEmail = linkTokens.remove(token);
+      }
+      final resolvedEmail = email.isNotEmpty ? email : (linkEmail ?? '');
+      final expected = emailOtps[resolvedEmail];
+      final matchesOtp = expected != null && token == expected;
+      if (!matchesOtp && linkEmail == null) {
         await _json(request, <String, Object?>{'message': 'invalid token'}, status: 403);
         return;
       }
-      emailOtps.remove(email);
-      lastSessionEmail = email;
+      if (matchesOtp) emailOtps.remove(resolvedEmail);
+      lastSessionEmail = resolvedEmail;
       await _json(request, <String, Object?>{
-        'access_token': 'token-otp-$email',
-        'refresh_token': 'refresh-otp-$email',
-        'user': <String, Object?>{'id': usersByEmail[email], 'email': email},
+        'access_token': 'token-otp-$resolvedEmail',
+        'refresh_token': 'refresh-otp-$resolvedEmail',
+        'user': <String, Object?>{
+          'id': usersByEmail[resolvedEmail],
+          'email': resolvedEmail,
+        },
       });
       return;
     }
