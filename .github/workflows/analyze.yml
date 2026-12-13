@@ -128,9 +128,12 @@ jobs:
           put ""
           put "== auth-callback markers"
           curl -sS -m 25 "https://jadzd70-a11y.github.io/auth-callback/" 2>/dev/null > /tmp/cb.html || true
-          for m in "ma.hesabati.preview://auth-callback" "access_token" "code_challenge" "token_hash" "code="; do
+          for m in "ma.hesabati.preview://auth-callback" "access_token" "refresh_token" "type=recovery" "location.hash" "history.replaceState" "no-referrer" "code_challenge" "token_hash" "code="; do
             if grep -qF -- "$m" /tmp/cb.html 2>/dev/null; then put "   $m => yes"; else put "   $m => no"; fi
           done
+          put "== served page source (audit, max 4000 chars)"
+          head -c 4000 /tmp/cb.html >> "$OUT" || true
+          put ""
           cat "$OUT"
           { echo "### App Links hosts — read-only probe"; echo '```'; cat "$OUT"; echo '```'; } > /tmp/body.md
           gh api -X POST "repos/${{ github.repository }}/commits/${{ github.sha }}/comments" -F body=@/tmp/body.md > /dev/null 2>&1 || true
