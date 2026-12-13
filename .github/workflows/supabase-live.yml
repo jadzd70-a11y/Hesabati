@@ -109,6 +109,24 @@ jobs:
           check "ivdkenslvyvlzkggvpjq.supabase.co"
           check "jadzd70-a11y.github.io"
           check "jadzd70-a11y.github.io/Hesabati"
+          page() {
+            url="$1"
+            code=$(curl -sS -o /tmp/pg.html -w '%{http_code}' -m 25 "$url" || echo curl-failed)
+            ctype=$(curl -sS -o /dev/null -D - -m 25 "$url" 2>/dev/null | grep -i '^content-type:' | head -1 | tr -d '\r' || true)
+            hasbtn=no
+            grep -qi 'ma.hesabati.preview://auth-callback' /tmp/pg.html 2>/dev/null && hasbtn=yes
+            hasfrag=no
+            grep -q 'access_token' /tmp/pg.html 2>/dev/null && hasfrag=yes
+            hascode=no
+            grep -q 'code' /tmp/pg.html 2>/dev/null && hascode=yes
+            haspkce=no
+            grep -qi 'code_challenge\|token_hash' /tmp/pg.html 2>/dev/null && haspkce=yes
+            echo "[page] url=$url status=$code content-type=${ctype#*: } scheme=$hasbtn fragment-token=$hasfrag code-param=$hascode pkce=$haspkce" >> "$OUT"
+            echo "---" >> "$OUT"
+          }
+          page "https://jadzd70-a11y.github.io/auth-callback/"
+          page "https://jadzd70-a11y.github.io/auth-callback"
+          page "https://jadzd70-a11y.github.io/"
           cat "$OUT"
       - name: Publish results as commit comment
         if: always()
