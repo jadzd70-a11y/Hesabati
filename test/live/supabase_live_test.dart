@@ -1090,7 +1090,7 @@ void main() {
     await devC.close();
   }, skip: missing);
 
-  test('13) مسار التطبيق كاملاً بالبريد: تسجيل ← دخول جهاز جديد ← مزامنة ← إعادة فتح ← تغيير الكود', () async {
+  test('13) مسار التطبيق كاملاً بالبريد: تسجيل ← دخول جهاز جديد ← مزامنة ← إعادة فتح ← استرجاع بالرابط (بلا OTP)', () async {
     sqfliteFfiInit();
     databaseFactory = databaseFactoryFfi;
 
