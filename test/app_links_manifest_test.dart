@@ -65,6 +65,37 @@ void main() {
     expect(RegExp(r'^([0-9A-F]{2}:){31}[0-9A-F]{2}$').hasMatch(fps.first), isTrue);
   });
 
+  test('حزمة النشر (docs/applinks/site): الملفات الإلزامية موجودة وصحيحة', () {
+    final root = Directory('docs/applinks/site');
+    expect(root.existsSync(), isTrue);
+
+    // الملف الحاسم
+    final al = File('docs/applinks/site/.well-known/assetlinks.json');
+    expect(al.existsSync(), isTrue, reason: 'assetlinks.json غير موجود في المسار الصحيح');
+    final parsed = jsonDecode(al.readAsStringSync()) as List<dynamic>;
+    final target = (parsed.first as Map<String, dynamic>)['target'] as Map<String, dynamic>;
+    expect(target['package_name'], 'ma.hesabati.preview');
+    expect(
+      (target['sha256_cert_fingerprints'] as List<dynamic>).first,
+      '89:25:DC:7E:10:BA:55:74:43:E6:5C:1F:94:EA:47:CB:D6:F8:2B:D2:EB:55:9E:4B:61:AB:51:F1:FE:8F:04:51',
+    );
+
+    // بدون .nojekyll يتجاهل Jekyll مجلد .well-known ⇒ 404
+    expect(File('docs/applinks/site/.nojekyll').existsSync(), isTrue,
+        reason: '.nojekyll مطلوب ليُخدَم مجلد .well-known');
+
+    // صفحة الاحتياط تشير إلى مخطط التطبيق وتحفظ الـfragment
+    final page = File('docs/applinks/site/auth-callback/index.html').readAsStringSync();
+    expect(page.contains('ma.hesabati.preview://auth-callback'), isTrue);
+    expect(page.contains('access_token'), isTrue);
+    expect(page.contains('history.replaceState'), isTrue,
+        reason: 'يجب مسح الرموز من شريط العنوان');
+
+    // الملفات نفسها هي ما في الـZIP الجاهز
+    expect(File('docs/applinks/hesabati-applinks.zip').existsSync(), isTrue);
+    expect(File('docs/applinks/hesabati-applinks.zip').lengthSync(), greaterThan(1000));
+  });
+
   test('مسار التسليم المُعلن = المسار الذي نطلبه من Supabase', () {
     const config = SupabaseConfig(
       url: 'https://ivdkenslvyvlzkggvpjq.supabase.co',

@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer"><meta name="robots" content="noindex">
+<title>هسابتي — استعادة الكود</title>
+<style>
+body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px;
+background:linear-gradient(160deg,#12684d,#0B3D2E 55%,#072a20);font-family:system-ui,Tahoma,sans-serif}
+.c{max-width:420px;width:100%;background:#F6F7F2;border-radius:22px;padding:24px;text-align:center;
+box-shadow:0 16px 40px rgba(0,0,0,.35)}
+h1{margin:0 0 6px;font-size:19px;color:#0B3D2E}p{color:#41564d;font-size:13.5px;line-height:1.8;margin:8px 0}
+a.b{display:block;margin-top:16px;padding:15px;border-radius:14px;background:#0B3D2E;color:#fff;
+font-weight:700;text-decoration:none;font-size:16px}
+.e{background:#FDECEA;color:#8c1d18;border-radius:12px;padding:12px;font-size:13px;margin-top:12px}
+.h{display:none}
+</style></head><body><main class="c">
+<h1>هسابتي</h1>
+<p id="t">جارٍ فتح التطبيق لإكمال استعادة الكود السري…</p>
+<div id="e" class="e h"></div>
+<a id="b" class="b h" href="#">افتح Hesabati</a>
+<p style="font-size:11.5px;color:#6b7d74;margin-top:12px">إن لم يُفتح التطبيق تلقائياً فاضغط الزر.</p>
+</main><script>
+(function(){var h=(location.hash||"").replace(/^#/,""),p=new URLSearchParams(h),
+t=document.getElementById("t"),e=document.getElementById("e"),b=document.getElementById("b"),
+err=p.get("error_code")||p.get("error");
+if(err){e.textContent=err.indexOf("expired")>=0
+?"انتهت صلاحية الرابط أو استُخدم سابقاً. اطلب رابطاً جديداً من التطبيق."
+:"هذا الرابط غير صالح. اطلب رابطاً جديداً من التطبيق.";
+e.className="e";t.textContent="تعذّر إكمال الاستعادة";b.href="ma.hesabati.preview://auth-callback";
+b.textContent="رجوع إلى Hesabati";b.className="b";
+try{history.replaceState(null,"",location.pathname)}catch(x){}return}
+if(!p.get("access_token")){t.textContent="لا يوجد رمز في هذا الرابط";b.href="ma.hesabati.preview://auth-callback";
+b.textContent="فتح Hesabati";b.className="b";return}
+var u="ma.hesabati.preview://auth-callback#"+h;b.href=u;b.className="b";
+t.textContent="اضغط «افتح Hesabati» لإكمال الاستعادة";
+try{location.replace(u)}catch(x){}
+try{history.replaceState(null,"",location.pathname)}catch(x){}})();
+</script></body></html>
