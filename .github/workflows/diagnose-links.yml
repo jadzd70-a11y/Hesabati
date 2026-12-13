@@ -1,0 +1,63 @@
+name: Diagnose recovery redirect (read-only)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Probe GoTrue redirect handling (no secrets printed)
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          set -euo pipefail
+          OUT=/tmp/diag.txt
+          : > "$OUT"
+          if [ -z "${SUPABASE_URL:-}" ] || [ -z "${SUPABASE_ANON_KEY:-}" ]; then
+            echo "MISSING SECRETS" >> "$OUT"; exit 0
+          fi
+          BASE="${SUPABASE_URL%/}"
+
+          probe() {
+            local label="$1"; shift
+            local url="$1"
+            local code loc
+            code=$(curl -sS -o /tmp/body.txt -D /tmp/hdr.txt -w '%{http_code}' \
+              -H "apikey: ${SUPABASE_ANON_KEY}" "$url" || echo "curl-failed")
+            loc=$(grep -i '^location:' /tmp/hdr.txt | head -1 | sed 's/^[Ll]ocation: *//' | tr -d '\r' || true)
+            echo "[$label] status=$code" >> "$OUT"
+            echo "[$label] location=${loc}" >> "$OUT"
+            echo "[$label] body=$(head -c 200 /tmp/body.txt | tr '\n' ' ')" >> "$OUT"
+            echo "---" >> "$OUT"
+          }
+
+          # رمز غير صالح: GoTrue يقرر أولاً إن كان redirect_to مسموحاً ثم يعيد
+          # التوجيه مع error_code، أو يرفض بـ400 إن لم يكن مسموحاً.
+          probe "custom-scheme" \
+            "${BASE}/auth/v1/verify?token=0000000000000000000000000000000000000000&type=recovery&redirect_to=ma.hesabati.preview%3A%2F%2Fauth-callback"
+          probe "https-pages" \
+            "${BASE}/auth/v1/verify?token=0000000000000000000000000000000000000000&type=recovery&redirect_to=https%3A%2F%2Fjadzd70-a11y.github.io%2FHesabati%2Fauth-callback.html"
+          probe "https-supabase-fn" \
+            "${BASE}/auth/v1/verify?token=0000000000000000000000000000000000000000&type=recovery&redirect_to=https%3A%2F%2Fivdkenslvyvlzkggvpjq.supabase.co%2Ffunctions%2Fv1%2Fhesabati-recovery"
+          probe "localhost" \
+            "${BASE}/auth/v1/verify?token=0000000000000000000000000000000000000000&type=recovery&redirect_to=http%3A%2F%2Flocalhost%3A3000"
+
+          cat "$OUT"
+      - name: Publish results as commit comment
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          {
+            echo "### Recovery redirect diagnostic (read-only)"
+            echo '```'
+            cat /tmp/diag.txt 2>/dev/null || echo "no output"
+            echo '```'
+          } > /tmp/body.md
+          gh api -X POST "repos/${{ github.repository }}/commits/${{ github.sha }}/comments" -F body=@/tmp/body.md > /dev/null || true
