@@ -6,7 +6,7 @@ import '../../core/theme.dart';
 import '../../data/auth_repository.dart';
 import '../../sync/account_service.dart';
 import '../../sync/http_transport.dart';
-import '../../sync/recovery_link.dart';
+import '../../sync/recovery_gateway.dart';
 import '../widgets.dart';
 import 'auth_scaffold.dart';
 
@@ -21,6 +21,7 @@ class ForgotPasswordScreen extends StatefulWidget {
     required this.onAuthenticated,
     this.onRecoverySession,
     this.config = SupabaseConfig.fromEnvironment,
+    this.gateway,
   });
 
   final AuthRepository auth;
@@ -31,11 +32,17 @@ class ForgotPasswordScreen extends StatefulWidget {
   final void Function(SupabaseSession session)? onRecoverySession;
   final SupabaseConfig config;
 
+  /// يُحقن في الاختبارات لقناة شبكة مزيفة.
+  final RecoveryGateway? gateway;
+
   @override
   State<ForgotPasswordScreen> createState() => _ForgotPasswordScreenState();
 }
 
 class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
+  late final RecoveryGateway _gateway =
+      widget.gateway ?? RecoveryGateway(config: widget.config);
+
   final _email = TextEditingController();
   final _link = TextEditingController();
 
@@ -85,13 +92,8 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       _busy = true;
       _error = null;
     });
-    SupabaseRestClient? rest;
     try {
-      rest = SupabaseRestClient(config: widget.config);
-      await rest.sendPasswordRecovery(
-        email: email,
-        redirectTo: 'ma.hesabati.preview://auth-callback',
-      );
+      await _gateway.sendRecoveryLink(email);
       if (!mounted) return;
       setState(() {
         _busy = false;
@@ -132,24 +134,8 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       _busy = true;
       _error = null;
     });
-    SupabaseRestClient? rest;
     try {
-      rest = SupabaseRestClient(config: widget.config);
-      SupabaseSession session;
-      if (RecoveryLink.isRecovery(uri)) {
-        // رابط يعود للتطبيق مباشرة: الرموز في الـfragment.
-        session = RecoveryLink.sessionFrom(uri);
-      } else {
-        final token = RecoveryLink.verifyToken(uri);
-        if (token == null) {
-          throw const AccountException(
-            'هذا ليس رابط استرجاع من رسالة «Reset password». انسخ الرابط '
-            'كاملاً من الرسالة والصقه هنا.',
-          );
-        }
-        // رابط رسالة Supabase: نستبدل رمزه بجلسة استرجاع.
-        session = await rest.verifyTokenHash(tokenHash: token, type: 'recovery');
-      }
+      final session = await _gateway.sessionFromLink(uri);
       if (!mounted) return;
       final onSession = widget.onRecoverySession;
       if (onSession == null) {
