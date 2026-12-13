@@ -1245,14 +1245,23 @@ void main() {
       print('RECOVERY LINK REQUEST: server said: ${e.message}');
     }
 
-    // نبني رابط Deep Link كما يبنيه GoTrue (Implicit) من رموز جلسة حقيقية.
+    // الرابط الذي يستقبله التطبيق الآن: صفحة التسليم على HTTPS + الرموز في الـfragment
+    // (كما تعيدها GoTrue فعلياً)، مع إبقاء دعم المخطط المخصّص.
     final linkUri = Uri.parse(
-      'ma.hesabati.preview://auth-callback#access_token=${afterChange.accessToken}'
+      'https://ivdkenslvyvlzkggvpjq.supabase.co/functions/v1/hesabati-recovery'
+      '#access_token=${afterChange.accessToken}'
       '&refresh_token=${afterChange.accessToken}&type=recovery&expires_in=3600',
     );
     expect(RecoveryLink.isRecovery(linkUri), isTrue);
     final linkSession = RecoveryLink.sessionFrom(linkUri);
     expect(linkSession.userId, afterChange.userId);
+
+    // نفس الرموز عبر المخطط المخصّص (توافق الأجهزة القديمة).
+    final legacyUri = Uri.parse(
+      'ma.hesabati.preview://auth-callback#access_token=${afterChange.accessToken}'
+      '&refresh_token=${afterChange.accessToken}&type=recovery',
+    );
+    expect(RecoveryLink.sessionFrom(legacyUri).userId, afterChange.userId);
 
     // جهاز آخر لا يملك غلاف جهازك: رفض صريح، **ولا تغيير** في الكود ولا المفاتيح.
     final devD = DatabaseService(p.join(root.path, 'app_d.db'));
