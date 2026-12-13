@@ -1341,98 +1341,58 @@ class AccountService {
 
   /// يكمّل الاسترجاع بعد أن فتح المستخدم رابط البريد: يعيّن كوداً سرياً جديداً.
   ///
-  /// ترتيب آمن صارم (لا تغيير قبل إثبات القدرة على فكّ التشفير):
-  /// 1. نجلب حزمة المفاتيح.
-  /// 2. نفتح المفتاح الرئيسي بمفتاح الاسترداد أو بغلاف هذا الجهاز.
-  ///    فشل الفتح ⇒ استثناء واضح، **ولا يُلمس أي مفتاح ولا كلمة مرور**.
-  /// 3. نعيد لفّ **نفس** المفتاح بالكود الجديد ونرفعه (مع نسخة تراجع).
+  /// لا يُطلب أي مفتاح استرداد في هذه الشاشة، ولا يُنشأ مفتاح جديد:
+  /// 1. نجلب حزمة المفاتيح — **إن لم توجد، نتوقف** (لا إنشاء مفاتيح).
+  /// 2. نفتح المفتاح الرئيسي بغلاف **هذا الجهاز** فقط (سرّ الجهاز محفوظ داخل
+  ///    قاعدة مشفّرة بمفتاح Android Keystore). فشل الفتح ⇒ توقف كامل:
+  ///    لا تغيير في الكود ولا في أي مفتاح ولا في أي بيان.
+  /// 3. نلفّ **نفس** المفتاح الرئيسي بالكود الجديد ونرفعه (بنسخة تراجع محلية).
   /// 4. نغيّر الكلمة على الخادم؛ وأي فشل يعيد الحزمة القديمة.
   /// 5. نربط الجهاز ونعيد جلسة كاملة — نفس `user_id` ونفس `masterKey`.
+  ///
+  /// كل ما يُكتب في قاعدة الحساب هنا هو حقلان في جدول `app_state`
+  /// (`kKeyringBackup` المؤقت و`kEmail`) — لا صف واحد من بيانات المحل/البيت/
+  /// البنك/المدخرات يُحذف أو يُعدَّل أو يُصفَّر.
   Future<AccountSession> completeRecoveryWithSession({
     required SupabaseSession auth,
     required String newPassword,
     required String deviceName,
-    String? recoveryKey,
-    int iterations = Keyring.defaultIterations,
   }) async {
     if (newPassword.length < 8) {
       throw const AccountException('الكود السري الجديد 8 أحرف على الأقل');
     }
 
-    // 0) الحساب قد يكون جديداً بلا مفاتيح (لم يدخل قط) ⇒ ننشئها الآن بأمان.
+    final database = await db.database;
+
+    // 0) بصمة البيانات قبل أي خطوة — للمقارنة الصارمة في النهاية.
+    final before = await _dataFingerprint(database);
+
+    // 1) حزمة المفاتيح: موجودة أم لا. لا نُنشئ مفاتيح في مسار الاسترجاع.
     Map<String, Object?>? keysJson;
     try {
       keysJson = await rest.fetchKeyring(auth);
     } on HttpTransportException catch (e) {
-      throw AccountException('تعذّر جلب مفاتيح الحساب — ${friendlyAuthError(e)}');
+      throw AccountException('تعذّر جلب مفاتيح الحساب — ${friendlyAuthError(e)}. لم يتغيّر شيء.');
     }
-
     if (keysJson == null) {
-      final recovery = Keyring.generateRecoveryKey();
-      final created = Keyring.createAccountKeys(
-        password: newPassword,
-        recoveryKeyText: recovery.$1,
-        userId: auth.userId,
-        iterations: iterations,
-      );
-      try {
-        await rest.upsertKeyring(session: auth, keyring: created.keys.toJson());
-        await rest.updatePassword(session: auth, password: newPassword);
-      } on HttpTransportException catch (e) {
-        throw AccountException(
-          'تعذّر إتمام الاسترجاع — ${friendlyAuthError(e)}. لم يتغيّر شيء.',
-        );
-      }
-      final bound = await _bindDeviceOrExplain(
-        auth: auth,
-        masterKey: created.masterKey,
-        deviceName: deviceName,
-        keyVersion: created.keys.keyVersion,
-        archived: await _loadArchived(),
-      );
-      return AccountSession(
-        userId: bound.userId,
-        email: bound.email,
-        accessToken: bound.accessToken,
-        deviceId: bound.deviceId,
-        deviceName: bound.deviceName,
-        keyVersion: bound.keyVersion,
-        masterKey: bound.masterKey,
-        archivedKeys: bound.archivedKeys,
-        freshRecoveryKey: recovery.$1,
+      throw const AccountException(
+        'هذا الحساب لا يملك مفاتيح تشفير على الخادم بعد. لم يتغيّر شيء. '
+        'سجّل الدخول من التطبيق بكودك الحالي لتجهيز المفاتيح.',
       );
     }
-
     final keys = WrappedKeySet.fromJson(keysJson);
 
-    // 1) قدرة الفكّ: مفتاح الاسترداد أو غلاف هذا الجهاز — قبل أي تغيير.
-    Uint8List? masterKey;
-    final recovery = (recoveryKey ?? '').trim();
-    if (recovery.isNotEmpty) {
-      try {
-        masterKey = Keyring.openWithRecovery(
-          keys: keys,
-          recoveryKeyText: recovery,
-          userId: auth.userId,
-        );
-      } on AeadFailure {
-        throw const AccountException(
-          'مفتاح الاسترداد غير صحيح — لذلك لن نغيّر الكود. لم يُلمس أي مفتاح '
-          'ولا أي بيانات. تحقّق من الحروف وأعد المحاولة.',
-        );
-      }
-    } else {
-      masterKey = await _openWithThisDevice(auth);
-    }
+    // 2) الفتح بغلاف هذا الجهاز — قبل أي تعديل.
+    final masterKey = await _openWithThisDevice(auth);
     if (masterKey == null) {
       throw const AccountException(
-        'تم التحقق من الرابط، لكن فكّ تشفير بياناتك يحتاج **مفتاح الاسترداد** '
-        'الذي حصلت عليه عند إنشاء الحساب (يُعرض مرة واحدة). لن نغيّر الكود '
-        'ولن نمسح أو نستبدل أي مفتاح قبل إدخاله. الكود القديم ما زال يعمل.',
+        'تعذّر فتح مفتاح التشفير المحفوظ على هذا الجهاز، لذلك لم نغيّر كودك '
+        'ولم نمسح أي بيانات. الكود القديم ما زال يعمل. أكمل العملية من الهاتف '
+        'الذي تستعمله عادةً (حيث مفتاحك محفوظ)، أو استعد نسختك الاحتياطية.',
       );
     }
 
-    // 2) نفس المفتاح الرئيسي، مغلفاً بالكود الجديد.
+    // 3) نفس المفتاح الرئيسي، مغلفاً بالكود الجديد.
     final rewrapped = Keyring.rewrapPassword(
       keys: keys,
       masterKey: masterKey,
@@ -1440,7 +1400,6 @@ class AccountService {
       userId: auth.userId,
       iterations: keys.iterations,
     );
-    final database = await db.database;
     await log.putState(database, kKeyringBackup, jsonEncode(keys.toJson()));
     try {
       await rest.upsertKeyring(session: auth, keyring: rewrapped.toJson());
@@ -1451,30 +1410,73 @@ class AccountService {
       );
     }
 
-    // 3) تغيير الكلمة على الخادم، مع تراجع كامل عند الفشل.
+    // 4) تغيير الكلمة على الخادم، مع تراجع كامل عند الفشل.
     try {
       await rest.updatePassword(session: auth, password: newPassword);
     } catch (e) {
       try {
         await rest.upsertKeyring(session: auth, keyring: keys.toJson());
       } catch (_) {
-        // تعذّر التراجع — تبقى النسخة الاحتياطية المحلية للحزمة القديمة.
+        // تعذّر التراجع — النسخة الاحتياطية المحلية للحزمة القديمة باقية.
       }
       await log.putState(database, kKeyringBackup, '');
       throw AccountException(
-        'لم تتغيّر كلمة المرور (${e.runtimeType}). أُعيدت حزمة المفاتيح كما كانت.',
+        'لم تتغيّر كلمة المرور. أُعيدت حزمة المفاتيح كما كانت، وبياناتك لم تُمسّ.',
       );
     }
     await log.putState(database, kKeyringBackup, '');
     await log.putState(database, kEmail, auth.email);
 
-    return _bindDeviceOrExplain(
+    final session = await _bindDeviceOrExplain(
       auth: auth,
       masterKey: masterKey,
       deviceName: deviceName,
       keyVersion: rewrapped.keyVersion,
       archived: await _loadArchived(),
     );
+
+    // 5) تحقّق صريح: البيانات المحلية كما كانت بالضبط.
+    final after = await _dataFingerprint(database);
+    if (after != before) {
+      throw AccountException(
+        'تغيّر عدد صفوف بياناتك بعد التغيير ($before ← $after). كودك تغيّر على '
+        'الخادم، لكننا أوقفنا أي عمل إضافي. لا تحذف التطبيق — أبلغنا فوراً.',
+      );
+    }
+
+    return session;
+  }
+
+  /// بصمة عدد الصفوف في كل جداول بيانات المستخدم (بلا أي قيم خاصة).
+  ///
+  /// `_sync_state` مستثناة: هذه الخدمة نفسها تكتب فيها حقلين داخليين
+  /// (نسخة تراجع الحزمة + بريد الحساب) — ليست بيانات المستخدم.
+  Future<String> _dataFingerprint(DatabaseExecutor database) async {
+    const tables = <String>[
+      'shop_days',
+      'shop_expenses',
+      'shop_goods',
+      'home_income',
+      'home_expenses',
+      'home_purchases',
+      'home_goods',
+      'transfers',
+      'openings',
+      'audit_log',
+      'money_shadow',
+      '_ops',
+      '_history',
+    ];
+    final buffer = StringBuffer();
+    for (final table in tables) {
+      try {
+        final rows = await database.rawQuery('SELECT COUNT(*) AS c FROM $table');
+        buffer.write('$table=${rows.first['c']};');
+      } catch (_) {
+        // جدول غير موجود في هذا الإصدار — يُتجاهل.
+      }
+    }
+    return buffer.toString();
   }
 
   /// يفتح المفتاح الرئيسي بغلاف الجهاز إن كان هذا الجهاز قد استخدمه سابقاً.

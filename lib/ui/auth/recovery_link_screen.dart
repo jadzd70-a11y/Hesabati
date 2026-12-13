@@ -5,16 +5,17 @@ import '../../data/app_database.dart';
 import '../../data/auth_repository.dart';
 import '../../sync/account_service.dart';
 import '../../sync/http_transport.dart';
-import '../../sync/sync_coordinator.dart';
 import '../widgets.dart';
 import 'auth_scaffold.dart';
 
 /// الشاشة التي تُفتح من رابط الاسترجاع (Deep Link): كود سري جديد فقط.
 ///
-/// لا تُغيّر أي شيء قبل التأكد من القدرة على فتح المفتاح الرئيسي:
-/// - على الجهاز نفسه: يُفتح بغلاف الجهاز بلا أي إدخال إضافي.
-/// - على جهاز جديد: يلزم **مفتاح الاسترداد**، ويُوضَّح ذلك صراحةً.
-/// أي فشل = لا تغيير في الكود ولا في المفاتيح ولا في البيانات.
+/// الشاشة ثلاثة عناصر فقط: كلمة مرور جديدة، تأكيدها، وزر الحفظ.
+/// لا حقل مفتاح استرداد هنا إطلاقاً.
+///
+/// يُفتح المفتاح الرئيسي بغلاف **هذا الجهاز** (سرّ الجهاز داخل قاعدة مشفّرة
+/// بمفتاح Android Keystore)، ثم يُعاد لفّه بالكود الجديد. أي فشل ⇒ توقف كامل:
+/// لا تغيير في الكود، ولا مفتاح جديد، ولا مساس بأي بيان.
 class RecoveryLinkScreen extends StatefulWidget {
   const RecoveryLinkScreen({
     super.key,
@@ -38,18 +39,15 @@ class RecoveryLinkScreen extends StatefulWidget {
 class _RecoveryLinkScreenState extends State<RecoveryLinkScreen> {
   final _password = TextEditingController();
   final _confirm = TextEditingController();
-  final _recovery = TextEditingController();
 
   bool _busy = false;
   bool _obscure = true;
-  bool _needsRecoveryKey = false;
   String? _error;
 
   @override
   void dispose() {
     _password.dispose();
     _confirm.dispose();
-    _recovery.dispose();
     super.dispose();
   }
 
@@ -74,34 +72,30 @@ class _RecoveryLinkScreenState extends State<RecoveryLinkScreen> {
 
     SupabaseRestClient? rest;
     DatabaseService? service;
-    SyncCoordinator? coordinator;
+    var ok = false;
     try {
       rest = SupabaseRestClient(config: widget.config);
       final email = widget.session.email.trim().toLowerCase();
 
-      // ملف محلي (يعزل بيانات هذا الجهاز) بلا طلب PIN.
-      var local = email.isEmpty ? null : await widget.auth.findByEmail(email);
-      if (local == null && email.isNotEmpty) {
-        final created = await widget.auth.registerWithEmail(
-          name: email.split('@').first,
-          email: email,
-          pin: '${DateTime.now().microsecondsSinceEpoch % 900000 + 100000}',
-        );
-        local = created.account;
-      }
+      // لا إنشاء أي ملف/حساب جديد: نستعمل الملف المحلي القائم نفسه (نفس
+      // قاعدة البيانات = نفس بيانات المحل/البيت/البنك/المدخرات).
+      final local = email.isEmpty ? null : await widget.auth.findByEmail(email);
       if (local == null) {
         throw const AccountException(
-          'تعذّر تهيئة الملف المحلي على هذا الهاتف. لم يتغيّر شيء.',
+          'لا يوجد على هذا الهاتف ملف محلي بهذا البريد، لذلك لم نغيّر كودك '
+          'ولم نمسّ أي بيانات. أكمل من الهاتف الذي تستعمله عادةً (بياناتك '
+          'محفوظة عليه)، أو استعد نسختك الاحتياطية أولاً.',
         );
       }
 
       service = DatabaseService(widget.auth.ledgerPathFor(local.id));
       final cloud = AccountService(rest: rest, db: service);
+
+      // الفتح بغلاف هذا الجهاز ثم إعادة لفّ **نفس** المفتاح بالكود الجديد.
       final session = await cloud.completeRecoveryWithSession(
         auth: widget.session,
         newPassword: password,
         deviceName: 'هاتف',
-        recoveryKey: _recovery.text.trim().isEmpty ? null : _recovery.text.trim(),
       );
 
       await widget.auth.openSessionFor(local.id);
@@ -111,21 +105,15 @@ class _RecoveryLinkScreenState extends State<RecoveryLinkScreen> {
         cloudLoginEmail: session.email,
       );
 
-      coordinator = SyncCoordinator(service: service, account: session, rest: rest);
-      try {
-        await coordinator.syncNow();
-      } catch (_) {
-        // المزامنة تعود تلقائياً داخل التطبيق.
-      }
-
       if (!mounted) return;
+      ok = true;
+      // _AuthGate يفتح نفس القاعدة ويبدأ المزامنة تلقائياً.
       await widget.onAuthenticated(local);
     } on AccountException catch (e) {
       if (!mounted) return;
       setState(() {
         _busy = false;
         _error = e.message;
-        if (e.message.contains('مفتاح الاسترداد')) _needsRecoveryKey = true;
       });
     } on HttpTransportException catch (e) {
       if (!mounted) return;
@@ -142,8 +130,8 @@ class _RecoveryLinkScreenState extends State<RecoveryLinkScreen> {
         _error = 'تعذّر إتمام الاسترجاع: $e';
       });
     } finally {
-      coordinator?.dispose();
-      await service?.close();
+      // لا نُغلق القاعدة بعد النجاح: التطبيق صار يستعملها.
+      if (!ok) await service?.close();
     }
   }
 
@@ -201,24 +189,11 @@ class _RecoveryLinkScreenState extends State<RecoveryLinkScreen> {
                 labelText: 'تأكيد كلمة المرور الجديدة',
               ),
             ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _recovery,
-              textDirection: TextDirection.ltr,
-              decoration: InputDecoration(
-                labelText: _needsRecoveryKey
-                    ? 'مفتاح الاسترداد (مطلوب على هذا الجهاز)'
-                    : 'مفتاح الاسترداد (إن كنت على هاتف جديد)',
-                helperText: _needsRecoveryKey
-                    ? 'بدونه لا يمكن فتح بياناتك المشفّرة — لم يتغيّر شيء بعد'
-                    : 'اختياري إن كان هذا هو هاتفك نفسه',
-                helperMaxLines: 2,
-              ),
-            ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 10),
             const Text(
-              'لن نغيّر كودك ولا نمسح أو نستبدل أي مفتاح قبل التأكد من فتح '
-              'مفتاح التشفير الخاص بك. عند الفشل يبقى كل شيء كما هو.',
+              'سنستعمل مفتاح التشفير المحفوظ على هذا الهاتف لإعادة لفّ نفس '
+              'المفتاح بكودك الجديد. لا نُنشئ مفتاحاً جديداً ولا نمسح أي بيانات، '
+              'وإن تعذّر الفتح يتوقف كل شيء ويبقى كودك القديم صالحاً.',
               style: TextStyle(fontSize: 11, height: 1.6, color: kMuted),
             ),
             const SizedBox(height: 14),

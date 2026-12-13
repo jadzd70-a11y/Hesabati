@@ -174,63 +174,89 @@ void main() {
     await dbB.close();
   });
 
-  test('الاسترجاع بالرابط: بلا مفتاح استرداد لا يُلمس شيء، وبالمفتاح يبقى نفس masterKey', () async {
+  test('استرجاع بالرابط بلا مفتاح استرداد: يفتح مفتاح الجهاز، يحفظ كل البيانات، ونفس masterKey', () async {
     final a = await signUpOn('a.db');
-    await a.db.close();
+    // بيانات حقيقية داخل قاعدة الحساب قبل التغيير (محل + بيت + بنك + تحويل).
+    final dbA = await a.db.database;
+    await dbA.insert('openings', <String, Object?>{'box': 'cash', 'amount': 1200});
+    await dbA.insert('openings', <String, Object?>{'box': 'bank', 'amount': 4000});
+    await dbA.insert('transfers', <String, Object?>{
+      'kind': 'home_to_bank',
+      'date': '2026-12-01',
+      'amount': 300,
+      'note': 'إيداع',
+      'created_at': '2026-12-01T10:00:00Z',
+    });
+    await dbA.insert('transfers', <String, Object?>{
+      'kind': 'bank_to_home',
+      'date': '2026-12-02',
+      'amount': 50,
+      'note': 'سحب',
+      'created_at': '2026-12-02T10:00:00Z',
+    });
+    await dbA.insert('shop_days', <String, Object?>{
+      'date': '2026-12-02',
+      'cash_open': 100.0,
+      'cash_close': 250.0,
+      'lakis_open': 20.0,
+      'lakis_close': 60.0,
+      'created_at': '2026-12-02T21:00:00Z',
+    });
+    Future<String> snapshot() async {
+      final rows = <String>[];
+      for (final t in <String>['openings', 'transfers', 'shop_days']) {
+        final r = await dbA.rawQuery('SELECT COUNT(*) AS c FROM $t');
+        rows.add('$t=${r.first['c']}');
+      }
+      final sums = await dbA.rawQuery('SELECT SUM(amount) AS s FROM openings');
+      rows.add('openings_sum=${sums.first['s']}');
+      return rows.join(',');
+    }
 
-    // 1) طلب الرابط: /recover فقط — لا /otp ولا رمز رقمي.
-    final svcB = AccountService(rest: rest(), db: device('b.db'));
-    await svcB.requestPasswordResetLink(email);
+    final before = await snapshot();
+    expect(before, 'openings=2,transfers=2,shop_days=1,openings_sum=5200.0');
+
+    // 1) طلب الرابط: /recover فقط، بلا /otp ولا /verify.
+    await a.svc.requestPasswordResetLink(email);
     expect(server.usedRecoveryEndpoint, isTrue);
     expect(server.usedMagicLinkEndpoint, isFalse);
 
     // 2) جلسة الرابط (هنا من signIn لأننا لا نقرأ البريد في الاختبار).
     final linkSession = await rest().signIn(email: email, password: password);
-    final before = await rest().fetchKeyring(linkSession);
+    final keyringBefore = await rest().fetchKeyring(linkSession);
 
-    // بلا مفتاح استرداد على جهاز جديد: رفض صريح ولا تغيير في أي شيء.
+    // 3) جهاز آخر لا يملك غلاف الجهاز ⇒ رفض صريح بلا أي تغيير.
+    final otherDevice = AccountService(rest: rest(), db: device('other.db'));
     await expectLater(
-      svcB.completeRecoveryWithSession(
+      otherDevice.completeRecoveryWithSession(
         auth: linkSession,
         newPassword: 'NewStrongPass1',
-        deviceName: 'هاتف ب',
-      ),
-      throwsA(isA<AccountException>().having(
-        (e) => e.message,
-        'message',
-        contains('مفتاح الاسترداد'),
-      )),
-    );
-    final afterRefusal = await rest().fetchKeyring(linkSession);
-    expect(afterRefusal, before, reason: 'تغيّرت حزمة المفاتيح رغم الرفض');
-    // الكود القديم ما زال يعمل بعد الرفض.
-    final stillOld = await rest().signIn(email: email, password: password);
-    expect(stillOld.userId, a.session.userId);
-
-    // مفتاح استرداد خاطئ: رفض أيضاً بلا أي تغيير.
-    await expectLater(
-      svcB.completeRecoveryWithSession(
-        auth: linkSession,
-        newPassword: 'NewStrongPass1',
-        deviceName: 'هاتف ب',
-        recoveryKey: 'AAAA-BBBB-CCCC-DDDD-EEEE-FFFF-GG',
+        deviceName: 'جهاز آخر',
       ),
       throwsA(isA<AccountException>()),
     );
-    expect(await rest().fetchKeyring(linkSession), before);
+    expect(await rest().fetchKeyring(linkSession), keyringBefore,
+        reason: 'تغيّرت حزمة المفاتيح رغم الرفض');
+    final stillOld = await rest().signIn(email: email, password: password);
+    expect(stillOld.userId, a.session.userId);
 
-    // 3) بالمفتاح الصحيح: نفس user_id ونفس masterKey، والكود الجديد يعمل.
-    final session = await svcB.completeRecoveryWithSession(
+    // 4) على نفس الجهاز: بلا مفتاح استرداد إطلاقاً — يفتح بغلاف الجهاز.
+    final sameDevice = AccountService(rest: rest(), db: a.db);
+    final session = await sameDevice.completeRecoveryWithSession(
       auth: linkSession,
       newPassword: 'NewStrongPass1',
-      deviceName: 'هاتف ب',
-      recoveryKey: a.recovery,
+      deviceName: 'هاتف أ',
     );
-    expect(session.userId, a.session.userId);
+    expect(session.userId, a.session.userId, reason: 'تغيّر user_id');
     expect(session.masterKey, a.session.masterKey,
-        reason: 'تغيير الكود أفقد مفتاح التشفير');
+        reason: 'تغيير الكود أفقد مفتاح التشفير (masterKey جديد)');
 
-    // الكود القديم رُفض، والجديد يعمل ويحمل نفس المفتاح.
+    // 5) البيانات المحلية كما هي بالضبط، والمفتاح نفسه يفتحها.
+    expect(await snapshot(), before, reason: 'تغيّرت بيانات الحساب المحلي');
+    final rowsQuery = await dbA.rawQuery('SELECT COUNT(*) AS c FROM transfers');
+    expect((rowsQuery.first['c'] as num).toInt(), 2);
+
+    // 6) الكود القديم مرفوض، والجديد يعمل ويعطي نفس masterKey.
     await expectLater(
       rest().signIn(email: email, password: password),
       throwsA(isA<HttpTransportException>()),
@@ -241,18 +267,40 @@ void main() {
       password: 'NewStrongPass1',
       deviceName: 'هاتف ج',
     );
+    expect(fresh.userId, a.session.userId);
     expect(fresh.masterKey, a.session.masterKey);
-    expect(fresh.freshRecoveryKey, isNull);
 
-    // لا يُستدعى /verify في مسار الرابط إطلاقاً.
+    // 7) لا مسار OTP إطلاقاً.
     expect(
       server.requestLog.where((line) => line.contains('/auth/v1/verify')),
       isEmpty,
-      reason: 'استُخدم مسار OTP/verify رغم أن المسار رابط فقط',
+    );
+    expect(
+      server.requestLog.where((line) => line.contains('/auth/v1/otp')),
+      isEmpty,
     );
 
     await device('c.db').close();
-    await device('b.db').close();
+    await device('other.db').close();
+  });
+
+  test('حزمة مفاتيح غائبة: لا يُنشأ masterKey جديد ولا يتغيّر الكود', () async {
+    final a = await signUpOn('a.db');
+    // نحذف حزمة المفاتيح من الخادم الوهمي لنجعل الحالة «لا مفاتيح».
+    server.keyrings.clear();
+    final linkSession = await rest().signIn(email: email, password: password);
+    final svc = AccountService(rest: rest(), db: a.db);
+    await expectLater(
+      svc.completeRecoveryWithSession(
+        auth: linkSession,
+        newPassword: 'NewStrongPass1',
+        deviceName: 'هاتف أ',
+      ),
+      throwsA(isA<AccountException>()),
+    );
+    expect(server.keyrings, isEmpty, reason: 'أُنشئت مفاتيح رغم الرفض');
+    final mid = await rest().signIn(email: email, password: password);
+    expect(mid.userId, a.session.userId);
   });
 
   test('مشروع يطلب تأكيد البريد: لا مفتاح قبل التأكيد، وأول دخول بعد التأكيد ينشئ المفاتيح', () async {

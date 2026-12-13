@@ -69,7 +69,11 @@ void main() {
     expect(find.text('كود سري جديد'), findsOneWidget);
     expect(find.text('تأكيد كلمة المرور الجديدة'), findsOneWidget);
     expect(find.text('حفظ كلمة المرور'), findsOneWidget);
-    // لا رمز تحقق رقمي في الواجهة إطلاقاً.
+    // الواجهة: حقلان فقط + زر — بلا أي حقل مفتاح استرداد.
+    expect(find.byType(TextField), findsNWidgets(2));
+    expect(find.textContaining('مفتاح الاسترداد'), findsNothing);
+    expect(find.textContaining('مفتاح استرداد'), findsNothing);
+    // ولا رمز تحقق رقمي.
     expect(find.textContaining('رمز التحقق'), findsNothing);
     expect(find.textContaining('OTP'), findsNothing);
 
