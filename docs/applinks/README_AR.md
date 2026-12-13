@@ -117,3 +117,5 @@ adb shell pm get-app-links ma.hesabati.preview   # المتوقع: verified
 
 ⇒ App Links **غير موثّقة** حتى تنشر الملفات. ولا نعتبر استعادة كلمة المرور مكتملة قبل نجاح ضغط
 «Reset password» من Gmail وفتح Hesabati على هاتف حقيقي.
+
+<!-- audit 2026-12-13T17:54:50Z -->

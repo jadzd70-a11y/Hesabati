@@ -7,6 +7,8 @@ on:
       - 'lib/**'
       - 'test/**'
       - 'pubspec.yaml'
+      - 'docs/applinks/**'
+      - '.github/workflows/analyze.yml'
 
 permissions:
   contents: write
@@ -100,3 +102,20 @@ jobs:
             echo '```'
           } > /tmp/body.md
           gh api -X POST "repos/${{ github.repository }}/commits/${{ github.sha }}/comments" -F body=@/tmp/body.md > /dev/null || true
+
+      - name: App Links hosts — read-only HTTP probe (status + content-type)
+        run: |
+          set -uo pipefail
+          probe() {
+            url="$1"
+            read -r code ctype < <(curl -sS -o /tmp/p.bin -D /tmp/p.hdr -w '%{http_code} %{content_type}' -m 25 "$url" 2>/dev/null || echo "curl-failed -")
+            echo "== $url"
+            echo "   status=$code content-type=${ctype}"
+            grep -iE '^(server|x-served-by|x-cache|access-control-allow-origin):' /tmp/p.hdr 2>/dev/null | tr -d '\r' | sed 's/^/   /'
+          }
+          probe "https://jadzd70-a11y.github.io/.well-known/assetlinks.json"
+          probe "https://jadzd70-a11y.github.io/auth-callback/"
+          probe "https://jadzd70-a11y.github.io/auth-callback"
+          probe "https://jadzd70-a11y.github.io/"
+          echo "== assetlinks body (first 400 chars)"
+          curl -sS -m 25 "https://jadzd70-a11y.github.io/.well-known/assetlinks.json" | head -c 400
