@@ -11,6 +11,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import 'account_service.dart';
 import 'http_transport.dart';
 
 @immutable
