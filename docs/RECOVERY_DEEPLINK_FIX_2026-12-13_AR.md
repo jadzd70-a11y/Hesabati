@@ -102,6 +102,18 @@
 
 ---
 
+## 4b) Android App Links — الحالة الصريحة (لا ادعاء)
+
+| التحقق | النتيجة الفعلية (2026-12-13، قياس من CI) |
+|---|---|
+| `https://ivdkenslvyvlzkggvpjq.supabase.co/.well-known/assetlinks.json` | **404** · `{"error":"requested path is invalid"}` |
+| `https://jadzd70-a11y.github.io/.well-known/assetlinks.json` | **404** (لا مستودع `<user>.github.io`) |
+| `adb … pm get-app-links` على جهاز حقيقي | **لم يُنفَّذ** — لا يوجد جهاز Android ولا adb في بيئة العمل، ولن أدّعي نجاحه |
+
+⇒ **App Links غير موثّقة**، وما يعمل الآن هو: intent-filter لـhttps (يعرض «فتح في Hesabati») + صفحة تسليم + المخطط المخصّص.
+
+**الاقتراح الملموس:** نطاق مجاني نملكه: `https://jadzd70-a11y.github.io` (مستودع `<user>.github.io` + Pages). الجهاز جاهز للتوقيع: `docs/applinks/assetlinks.json` (بصمة APK الحقيقية) + `docs/applinks/auth-callback/index.html` + خطوات النشر وأوامر `adb` في `docs/applinks/README_AR.md`. حساب GitHub المتصل لا يملك صلاحية إنشاء ذلك المستودع (403)، فهي الخطوة الوحيدة المطلوبة منك. وبعد نشر الملف: أضبط `redirect_to` إلى `https://jadzd70-a11y.github.io/auth-callback` وأضيفه إلى `uri_allow_list` (بلا مساس بالبيانات أو المفاتيح)، ومع أول APK لاحق يصبح النطاق Verified ويُفتح التطبيق بصفر نقرات.
+
 ## 5) ملاحظات أمان
 
 - لا OTP رقمي، ولا مفتاح استرداد، ولا تغيير لـ`masterKey`، ولا إعادة إنشاء الحساب.
