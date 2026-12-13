@@ -31,6 +31,35 @@ class RecoveryGateway {
 
   SupabaseRestClient client() => SupabaseRestClient(config: config);
 
+  /// يتحقق من جلسة الاستعادة لدى الخادم **قبل** عرض شاشة الكود الجديد.
+  ///
+  /// الرابط يحمل رموزاً؛ لا نثق بها بلا سؤال الخادم: نطلب `/auth/v1/user`
+  /// ونتأكد أن الهوية نفسها. أي رفض ⇒ لا شاشة ولا تغيير كود.
+  Future<void> verifyRecoverySession(SupabaseSession session) async {
+    Map<String, Object?> user;
+    try {
+      user = await client().fetchUser(session: session);
+    } on HttpTransportException catch (e) {
+      if (e.statusCode == 401 || e.statusCode == 403) {
+        throw const AccountException(
+          'رابط الاستعادة غير صالح أو انتهت صلاحيته. اطلب رابطاً جديداً من '
+          'شاشة «نسيت الكود السري؟» — لم يُغيَّر كودك ولا أي بيان.',
+        );
+      }
+      throw AccountException(
+        'تعذّر التحقق من جلسة الاستعادة (${e.statusCode}). تحقّق من الاتصال '
+        'وأعد المحاولة — لم يُغيَّر كودك ولا أي بيان.',
+      );
+    }
+    final id = user['id'];
+    if (id is! String || id.isEmpty || id != session.userId) {
+      throw const AccountException(
+        'هوية الحساب في الرابط لا تطابق جلسة الاستعادة. لم يُغيَّر كودك ولا '
+        'أي بيان — اطلب رابطاً جديداً.',
+      );
+    }
+  }
+
   /// يطلب من Supabase إرسال رسالة «Reset password».
   Future<void> sendRecoveryLink(String email) async {
     await client().sendPasswordRecovery(email: email, redirectTo: redirectUri);

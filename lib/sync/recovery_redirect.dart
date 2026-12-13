@@ -9,14 +9,16 @@ library;
 class RecoveryRedirect {
   const RecoveryRedirect._();
 
-  /// نطاق نملكه ويخدم `/.well-known/assetlinks.json` (App Links موثّقة).
+  /// نطاق نملكه ويخدم `/.well-known/assetlinks.json` فقط — لا صفحة وسيط.
   static const String appLinkOrigin = 'https://jadzd70-a11y.github.io';
 
   /// مسار صفحة التسليم على النطاق المملوك.
   static const String appLinkPath = '/auth-callback';
 
-  /// العنوان الذي نطلبه من Supabase حرفياً — بشرطة نهائية مطابقة للملف المخدوم.
-  static const String appLinkUri = '$appLinkOrigin$appLinkPath/';
+  /// العنوان الذي نطلبه من Supabase حرفياً — بلا شرطة نهائية كي لا يحدث 301
+  /// قبل أن يلتقط النظام الرابط. هذا المسار **ليس صفحة ويب**: لا يوجد ملف
+  /// HTML يخدمه، فالطريق الوحيد هو التطبيق نفسه (Verified App Link).
+  static const String appLinkUri = '$appLinkOrigin$appLinkPath';
 
   /// صفحة التسليم القديمة على نطاق Supabase (لم يعد ممكناً توثيقها كـApp Link).
   /// تبقى مقبولة في التطبيق فقط لروابط أُرسلت قبل التحويل.

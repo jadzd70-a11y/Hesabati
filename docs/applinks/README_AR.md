@@ -1,121 +1,28 @@
-# تجهيز `jadzd70-a11y.github.io` — ملفات جاهزة وخطوات من الهاتف
+# `jadzd70-a11y.github.io` — مطلوب ملف واحد فقط
 
-**الهدف:** استضافة `/.well-known/assetlinks.json` على جذر نطاق نملكه، فيصبح رابط الاسترجاع
-**Android App Link موثّقاً** ويفتح Hesabati مباشرة بلا متصفح.
+**الهدف:** أن يفتح ضغط الرابط من Gmail تطبيق Hesabati مباشرة، بلا صفحة وسيط وبلا زر.
 
-| الملف | المحتوى | لماذا |
+القاعدة: المسار `https://jadzd70-a11y.github.io/auth-callback` **ليس صفحة ويب**.
+لا ننشر عليه أي HTML. أندرويد يتعرّف على الرابط من `assetlinks.json` ويسلّمه للتطبيق
+قبل أن يطلب أي صفحة.
+
+| الملف | مطلوب؟ | لماذا |
 |---|---|---|
-| `.well-known/assetlinks.json` | الحزمة `ma.hesabati.preview` + بصمة الشهادة | **إلزامي** — به تُصبح App Links Verified |
-| `.nojekyll` | سطر فارغ | **إلزامي** — بدونه GitHub Pages (Jekyll) يتجاهل مجلد `.well-known` فيرجع 404 |
-| `auth-callback/index.html` | صفحة عربية بسيطة | احتياطي: إن لم يفتح المتصفح التطبيق، يظهر زر واحد |
-| `index.html` | صفحة تعريفية | اختياري |
-| `README.md` | وصف قصير | اختياري |
+| `.well-known/assetlinks.json` | ✅ إلزامي | به يصبح النطاق موثّقاً (Verified App Link) |
+| `.nojekyll` | ✅ إلزامي | بدونه Jekyll يتجاهل مجلد `.well-known` فيرجع 404 |
+| `auth-callback/index.html` | ❌ **يجب حذفه** | أي صفحة = وسيط وزر = ممنوع في هذا التصميم |
+| `index.html` / `README.md` | اختياري | لا علاقة لهما بالمسار |
 
-> **تنبيه مهم:** رفع ملف ZIP إلى GitHub **لا يفكّ ضغطه**. الـZIP موجود لتنقل الملفات إلى هاتفك وتستخرجها؛
-> أما الرفع فيتم بإنشاء كل ملف **بمساره** (الشرح أدناه).
+## إن كنت نشرت الصفحة سابقاً — احذفها
 
----
+من الهاتف في مستودع `jadzd70-a11y.github.io`:
+1. افتح مجلد `auth-callback`.
+2. اضغط `index.html` ← أيقونة الحذف (سلة المهملات) ← **Delete file**.
+   GitHub يحذف المجلد الفارغ تلقائياً.
+3. انتظر دقيقة (إعادة نشر Pages).
 
-## الملفات (للنسخ المباشر)
-
-`assetlinks.json`:
-```json
-[
-  {
-    "relation": ["delegate_permission/common.handle_all_urls"],
-    "target": {
-      "namespace": "android_app",
-      "package_name": "ma.hesabati.preview",
-      "sha256_cert_fingerprints": [
-        "89:25:DC:7E:10:BA:55:74:43:E6:5C:1F:94:EA:47:CB:D6:F8:2B:D2:EB:55:9E:4B:61:AB:51:F1:FE:8F:04:51"
-      ]
-    }
-  }
-]
-```
-
-روابط جاهزة تفتحها من متصفح الهاتف وتنسخ منها:
-- `https://raw.githubusercontent.com/jadzd70-a11y/Hesabati/arena/a2fb9b3b-hesabati/docs/applinks/site/.well-known/assetlinks.json`
-- `https://raw.githubusercontent.com/jadzd70-a11y/Hesabati/arena/a2fb9b3b-hesabati/docs/applinks/site/auth-callback/index.html`
+لماذا؟ لأن وجود الصفحة يعني عرضها على أي جهاز لم يكتمل توثيقه — وهذا هو السلوك
+الذي نُلغيـه نهائياً.
 
 ---
 
-## الخطوات من الهاتف (GitHub على المتصفح)
-
-### 1) إنشاء المستودع
-1. افتح `github.com` وسجّل الدخول.
-2. زر **+** أعلى اليمين ← **New repository**.
-3. الاسم **بالضبط**: `jadzd70-a11y.github.io` (لاحظ النقطة قبل github).
-4. **Public** ← فعّل **Add a README file** ← **Create repository**.
-
-### 2) ملف `.nojekyll` (إلزامي)
-1. داخل المستودع: **Add file** ← **Create new file**.
-2. في خانة الاسم اكتب: `.nojekyll`
-3. في المحتوى اكتب سطراً واحداً فارغاً (اضغط Enter مرة).
-4. **Commit changes** ← **Commit changes** (على الفرع `main`).
-
-### 3) ملف `assetlinks.json` في مجلد `.well-known` (الملف الحاسم)
-1. **Add file** ← **Create new file**.
-2. في خانة الاسم اكتب بالضبط:
-   ```
-   .well-known/assetlinks.json
-   ```
-   (كتابة `/` داخل الاسم تُنشئ المجلد تلقائياً — لا تحتاج خطوة إضافية.)
-3. الصق محتوى JSON أعلاه كما هو.
-4. **Commit changes**.
-
-### 4) صفحة الاحتياط `auth-callback/index.html` (مستحسنة)
-1. **Add file** ← **Create new file**.
-2. الاسم: `auth-callback/index.html`
-3. الصق محتوى الملف من رابط raw أعلاه (انسخ الكل).
-4. **Commit changes**.
-
-### 5) تفعيل GitHub Pages
-1. **Settings** (آخر التبويبات) ← **Pages**.
-2. **Source:** Deploy from a branch.
-3. **Branch:** `main` · **Folder:** `/ (root)` ← **Save**.
-4. انتظر 1–2 دقيقة (تظهر رسالة «Your site is live at …»).
-
-### 6) تحقّق سريع من الهاتف
-افتح في المتصفح:
-```
-https://jadzd70-a11y.github.io/.well-known/assetlinks.json
-```
-المتوقع: يظهر JSON فيه `"ma.hesabati.preview"` والبصمة أعلاه.
-إن ظهر 404: تأكد من وجود `.nojekyll`، وانتظر دقيقة إضافية، ثم أعد التحميل.
-
----
-
-## بعد نشر الملفات — ماذا أفعل أنا
-
-1. أتحقق فعلياً بطلب HTTPS من CI (يجب `200` + `application/json` + الحزمة + البصمة).
-2. حينها فقط أغيّر إعدادات Supabase:
-   - `redirect_to = https://jadzd70-a11y.github.io/auth-callback`
-   - إضافته إلى `uri_allow_list` (مع إبقاء الرابط الحالي).
-   - **لا بيانات ولا مفاتيح ولا توقيع يتغيّر.**
-3. يصبح النطاق Verified تلقائياً على الهاتف (الـAPK الحالي يعلن `autoVerify` لهذا النطاق بالفعل).
-
-### تحقّق على الهاتف بدون adb
-- **الإعدادات** ← **التطبيقات** ← **Hesabati** ← **فتح افتراضياً** ← **الروابط الموثّقة**:
-  يجب أن يظهر `jadzd70-a11y.github.io` كـ«موثّق».
-- أو افتح `https://jadzd70-a11y.github.io/auth-callback` من Chrome: إن كان موثّقاً يفتح التطبيق مباشرة بلا قائمة اختيار.
-
-### وإن توفّر adb (حاسوب)
-```
-adb shell pm verify-app-links --re-verify ma.hesabati.preview
-adb shell pm get-app-links ma.hesabati.preview   # المتوقع: verified
-```
-
----
-
-## الحالة الحالية (مقاسة، 2026-12-13)
-
-| العنوان | HTTP | ملاحظة |
-|---|---|---|
-| `https://ivdkenslvyvlzkggvpjq.supabase.co/.well-known/assetlinks.json` | **404** | لا نتحكم بجذر نطاق Supabase |
-| `https://jadzd70-a11y.github.io/.well-known/assetlinks.json` | **404** | المستودع لم يُنشأ بعد |
-
-⇒ App Links **غير موثّقة** حتى تنشر الملفات. ولا نعتبر استعادة كلمة المرور مكتملة قبل نجاح ضغط
-«Reset password» من Gmail وفتح Hesabati على هاتف حقيقي.
-
-<!-- audit 2026-12-13T17:54:50Z -->

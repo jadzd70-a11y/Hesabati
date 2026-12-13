@@ -30,6 +30,8 @@ void main() {
         greaterThanOrEqualTo(2));
     // المخطط المخصّص يبقى مدعوماً
     expect(manifest.contains('android:scheme="ma.hesabati.preview"'), isTrue);
+    // مسار App Link يُستقبل في التطبيق مباشرة (autoVerify) — بلا صفحة.
+    expect(manifest.contains('android:autoVerify="true"'), isTrue);
     expect(manifest.contains('android:host="auth-callback"'), isTrue);
     // Android App Links: إعلان autoVerify لنطاق نملكه (يصبح Verified بعد نشر
     // assetlinks.json على جذره).
@@ -66,11 +68,10 @@ void main() {
     expect(RegExp(r'^([0-9A-F]{2}:){31}[0-9A-F]{2}$').hasMatch(fps.first), isTrue);
   });
 
-  test('حزمة النشر (docs/applinks/site): الملفات الإلزامية موجودة وصحيحة', () {
+  test('حزمة النشر: assetlinks.json فقط — لا صفحة وسيط ولا زر', () {
     final root = Directory('docs/applinks/site');
     expect(root.existsSync(), isTrue);
 
-    // الملف الحاسم
     final al = File('docs/applinks/site/.well-known/assetlinks.json');
     expect(al.existsSync(), isTrue, reason: 'assetlinks.json غير موجود في المسار الصحيح');
     final parsed = jsonDecode(al.readAsStringSync()) as List<dynamic>;
@@ -85,16 +86,22 @@ void main() {
     expect(File('docs/applinks/site/.nojekyll').existsSync(), isTrue,
         reason: '.nojekyll مطلوب ليُخدَم مجلد .well-known');
 
-    // صفحة الاحتياط تشير إلى مخطط التطبيق وتحفظ الـfragment
-    final page = File('docs/applinks/site/auth-callback/index.html').readAsStringSync();
-    expect(page.contains('ma.hesabati.preview://auth-callback'), isTrue);
-    expect(page.contains('access_token'), isTrue);
-    expect(page.contains('history.replaceState'), isTrue,
-        reason: 'يجب مسح الرموز من شريط العنوان');
+    // القلب: أي صفحة HTML على مسار الاسترجاع تعني وسيطاً في الطريق.
+    for (final f in <File>[
+      File('docs/applinks/site/auth-callback/index.html'),
+      File('docs/applinks/site/auth-callback.html'),
+      File('docs/applinks/auth-callback/index.html'),
+    ]) {
+      expect(f.existsSync(), isFalse,
+          reason: 'يجب ألا تُنشر أي صفحة على مسار الاسترجاع: ${f.path}');
+    }
 
-    // الملفات نفسها هي ما في الـZIP الجاهز
-    expect(File('docs/applinks/hesabati-applinks.zip').existsSync(), isTrue);
-    expect(File('docs/applinks/hesabati-applinks.zip').lengthSync(), greaterThan(1000));
+    // الحزمة المضغوطة تحتوي الملفين فقط، بلا أي HTML.
+    final zip = File('docs/applinks/hesabati-applinks.zip');
+    expect(zip.existsSync(), isTrue);
+    final bytes = zip.readAsBytesSync();
+    expect(String.fromCharCodes(bytes).contains('.html'), isFalse,
+        reason: 'الـZIP يحتوي صفحة HTML — ممنوع في المسار الجديد');
   });
 
   test('عنوان الإرجاع = App Link المُعلن = assetlinks (مصدر واحد)', () {
@@ -106,7 +113,7 @@ void main() {
 
     // 1) العنوان الذي نطلبه من Supabase هو App Link على نطاق نملكه.
     expect(gateway.redirectUri, RecoveryRedirect.appLinkUri);
-    expect(gateway.redirectUri, 'https://jadzd70-a11y.github.io/auth-callback/');
+    expect(gateway.redirectUri, 'https://jadzd70-a11y.github.io/auth-callback');
 
     // 2) لا يتغيّر بتغيّر إعدادات المشروع (كان الانحراف سبب فشل سابق).
     const other = SupabaseConfig(url: 'https://other.supabase.co', anonKey: 'k');

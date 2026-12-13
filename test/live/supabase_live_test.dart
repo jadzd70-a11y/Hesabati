@@ -18,6 +18,7 @@ import 'package:hesabati/sync/http_transport.dart';
 import 'package:hesabati/sync/identity.dart';
 import 'package:hesabati/sync/op_log.dart';
 import 'package:hesabati/sync/op_recorder.dart';
+import 'package:hesabati/sync/recovery_gateway.dart';
 import 'package:hesabati/sync/recovery_link.dart';
 import 'package:hesabati/sync/sync_coordinator.dart';
 import 'package:path/path.dart' as p;
@@ -1255,6 +1256,26 @@ void main() {
     expect(RecoveryLink.isRecovery(linkUri), isTrue);
     final linkSession = RecoveryLink.sessionFrom(linkUri);
     expect(linkSession.userId, afterChange.userId);
+
+    // الخادم نفسه يؤكد أن الجلسة حقيقية (هذا ما يحدث قبل عرض شاشة الكود).
+    await RecoveryGateway(config: client.config).verifyRecoverySession(linkSession);
+    // ignore: avoid_print
+    print('RECOVERY SESSION: verified by /auth/v1/user for the same user_id');
+
+    // رمز مُحرَّف ⇒ رفض صريح ولا شاشة.
+    await expectLater(
+      RecoveryGateway(config: client.config).verifyRecoverySession(
+        SupabaseSession(
+          accessToken: '${afterChange.accessToken}x',
+          refreshToken: afterChange.accessToken,
+          userId: afterChange.userId,
+          email: email,
+        ),
+      ),
+      throwsA(isA<AccountException>()),
+    );
+    // ignore: avoid_print
+    print('RECOVERY SESSION: tampered token rejected (no password change)');
 
     // نفس الرموز عبر المخطط المخصّص (توافق الأجهزة القديمة).
     final legacyUri = Uri.parse(

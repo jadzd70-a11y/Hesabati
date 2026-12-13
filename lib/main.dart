@@ -13,6 +13,7 @@ import 'sync/account_service.dart';
 import 'sync/cloud_sync_service.dart';
 import 'sync/http_transport.dart';
 import 'sync/oauth_channel.dart';
+import 'sync/recovery_gateway.dart';
 import 'sync/recovery_link.dart';
 import 'sync/recovery_redirect.dart';
 import 'ui/auth/login_screen.dart';
@@ -38,10 +39,22 @@ Future<void> main() async {
   runApp(HesabatiApp(auth: auth));
 }
 
+/// يتحقق من جلسة الاستعادة لدى Supabase **قبل** عرض شاشة الكود الجديد.
+typedef RecoverySessionVerifier = Future<void> Function(SupabaseSession session);
+
 class HesabatiApp extends StatefulWidget {
   final AuthRepository auth;
   final DatabaseService? serviceOverride; // حقن قاعدة بيانات للاختبارات
-  const HesabatiApp({super.key, required this.auth, this.serviceOverride});
+
+  /// قابل للحقن في الاختبارات؛ الافتراضي يتحقق من الخادم الحقيقي.
+  final RecoverySessionVerifier? recoveryVerifier;
+
+  const HesabatiApp({
+    super.key,
+    required this.auth,
+    this.serviceOverride,
+    this.recoveryVerifier,
+  });
 
   @override
   State<HesabatiApp> createState() => _HesabatiAppState();
@@ -85,7 +98,11 @@ class _HesabatiAppState extends State<HesabatiApp> {
               theme: buildHesabatiTheme(),
               darkTheme: buildHesabatiDarkTheme(),
               themeMode: themeMode,
-              home: _AuthGate(auth: widget.auth, serviceOverride: widget.serviceOverride),
+              home: _AuthGate(
+                auth: widget.auth,
+                serviceOverride: widget.serviceOverride,
+                recoveryVerifier: widget.recoveryVerifier,
+              ),
             );
           },
         );
@@ -98,7 +115,12 @@ class _HesabatiAppState extends State<HesabatiApp> {
 class _AuthGate extends StatefulWidget {
   final AuthRepository auth;
   final DatabaseService? serviceOverride;
-  const _AuthGate({required this.auth, this.serviceOverride});
+  final RecoverySessionVerifier? recoveryVerifier;
+  const _AuthGate({
+    required this.auth,
+    this.serviceOverride,
+    this.recoveryVerifier,
+  });
 
   @override
   State<_AuthGate> createState() => _AuthGateState();
@@ -149,6 +171,12 @@ class _AuthGateState extends State<_AuthGate> {
     if (!RecoveryLink.isRecovery(uri)) return;
     try {
       final session = RecoveryLink.sessionFrom(uri);
+      // لا نعرض شاشة تغيير الكود قبل أن يؤكد الخادم أن الجلسة حقيقية.
+      final verifier = widget.recoveryVerifier ??
+          (SupabaseSession s) => RecoveryGateway(
+                config: SupabaseConfig.fromEnvironment,
+              ).verifyRecoverySession(s);
+      await verifier(session);
       if (!mounted) return;
       setState(() {
         _recoverySession = session;
