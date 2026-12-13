@@ -13,7 +13,6 @@ import 'sync/account_service.dart';
 import 'sync/cloud_sync_service.dart';
 import 'sync/http_transport.dart';
 import 'sync/oauth_channel.dart';
-import 'sync/recovery_gateway.dart';
 import 'sync/recovery_link.dart';
 import 'sync/recovery_redirect.dart';
 import 'ui/auth/login_screen.dart';
