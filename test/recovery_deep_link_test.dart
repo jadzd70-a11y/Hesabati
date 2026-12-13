@@ -28,7 +28,8 @@ void main() {
         })))
         .replaceAll('=', '');
     // رابط صفحة التسليم على HTTPS (المسار الجديد) + المخطط المخصّص (توافق).
-    return 'https://ivdkenslvyvlzkggvpjq.supabase.co/functions/v1/hesabati-recovery'
+    // الشكل الحقيقي بعد الإصلاح: App Link على نطاق نملكه، بشرطة نهائية.
+    return 'https://jadzd70-a11y.github.io/auth-callback/'
         '#access_token=$header.$payload.sig&refresh_token=r1&type=recovery';
   }
 
@@ -107,7 +108,7 @@ void main() {
       if (delivered) return null;
       delivered = true;
       return buildLink().replaceFirst(
-        'https://ivdkenslvyvlzkggvpjq.supabase.co/functions/v1/hesabati-recovery',
+        'https://jadzd70-a11y.github.io/auth-callback/',
         'ma.hesabati.preview://auth-callback',
       );
     });
@@ -143,7 +144,8 @@ void main() {
       if (call.method != 'consume') return null;
       if (delivered) return null;
       delivered = true;
-      return 'https://ivdkenslvyvlzkggvpjq.supabase.co/functions/v1/hesabati-recovery'
+      // الشكل الحقيقي بعد الإصلاح: App Link على نطاق نملكه، بشرطة نهائية.
+    return 'https://jadzd70-a11y.github.io/auth-callback/'
           '#error=otp_expired&error_description=Invalid+or+has+expired&type=recovery';
     });
 

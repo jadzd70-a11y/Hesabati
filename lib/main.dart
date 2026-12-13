@@ -15,6 +15,7 @@ import 'sync/http_transport.dart';
 import 'sync/oauth_channel.dart';
 import 'sync/recovery_gateway.dart';
 import 'sync/recovery_link.dart';
+import 'sync/recovery_redirect.dart';
 import 'ui/auth/login_screen.dart';
 import 'ui/auth/recovery_link_screen.dart';
 import 'ui/main_shell.dart';
@@ -145,12 +146,7 @@ class _AuthGateState extends State<_AuthGate> {
     if (raw == null || raw.isEmpty) return;
     final uri = Uri.tryParse(raw);
     if (uri == null) return;
-    final httpsHandoff = uri.scheme == 'https' &&
-        (uri.path.endsWith(RecoveryGateway.handoffPath) ||
-            uri.path.endsWith(RecoveryGateway.appLinkPath));
-    final customScheme = uri.scheme == 'ma.hesabati.preview' &&
-        uri.host == 'auth-callback';
-    if (!httpsHandoff && !customScheme) return;
+    if (!RecoveryRedirect.accepts(uri)) return;
     if (!RecoveryLink.isRecovery(uri)) return;
     try {
       final session = RecoveryLink.sessionFrom(uri);

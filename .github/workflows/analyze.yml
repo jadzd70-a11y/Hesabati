@@ -138,3 +138,39 @@ jobs:
           { echo "### App Links hosts — read-only probe"; echo '```'; cat "$OUT"; echo '```'; } > /tmp/body.md
           gh api -X POST "repos/${{ github.repository }}/commits/${{ github.sha }}/comments" -F body=@/tmp/body.md > /dev/null 2>&1 || true
           exit 0
+
+      - name: GoTrue redirect target — read-only probe (allow-list proof)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          APP_LINK: https://jadzd70-a11y.github.io/auth-callback/
+        run: |
+          OUT=/tmp/gotrue.txt
+          : > "$OUT"
+          if [ -z "${SUPABASE_URL:-}" ] || [ -z "${SUPABASE_ANON_KEY:-}" ]; then
+            echo "MISSING SECRETS" >> "$OUT"; cat "$OUT"; exit 0
+          fi
+          BASE="${SUPABASE_URL%/}"
+          BAD=0000000000000000000000000000000000000000
+          ENC=$(python3 -c "import os,urllib.parse;print(urllib.parse.quote(os.environ['APP_LINK'],safe=''))")
+          for target in "$ENC" "ma.hesabati.preview%3A%2F%2Fauth-callback"; do
+            code=$(curl -sS -o /tmp/g.txt -D /tmp/g.hdr -w '%{http_code}' \
+              -H "apikey: ${SUPABASE_ANON_KEY}" \
+              "${BASE}/auth/v1/verify?token=${BAD}&type=recovery&redirect_to=${target}" || echo curl-failed)
+            loc=$(grep -i '^location:' /tmp/g.hdr | head -1 | sed 's/^[Ll]ocation: *//' | tr -d '\r')
+            # نطبع الهدف فقط، لا أي رمز
+            echo "requested=$target" >> "$OUT"
+            echo "  status=$code" >> "$OUT"
+            echo "  location=${loc:0:140}" >> "$OUT"
+            case "$loc" in
+              *"jadzd70-a11y.github.io/auth-callback"*) echo "  verdict=ALLOWED -> App Link" >> "$OUT" ;;
+              *"functions/v1/hesabati-recovery"*) echo "  verdict=REJECTED -> fell back to site_url" >> "$OUT" ;;
+              *) echo "  verdict=OTHER" >> "$OUT" ;;
+            esac
+          done
+          cat "$OUT"
+          { echo "### GoTrue redirect target (allow-list)"; echo '```'; cat "$OUT"; echo '```'; } > /tmp/gbody.md
+          gh api -X POST "repos/${{ github.repository }}/commits/${{ github.sha }}/comments" -F body=@/tmp/gbody.md > /dev/null 2>&1 || true
+          exit 0

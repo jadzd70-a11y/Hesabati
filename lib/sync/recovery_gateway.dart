@@ -1,6 +1,7 @@
 import 'account_service.dart';
 import 'http_transport.dart';
 import 'recovery_link.dart';
+import 'recovery_redirect.dart';
 
 /// شبكة مسار الاسترجاع: إرسال الرابط، ثم تحويل ما يلصقه المستخدم إلى جلسة.
 ///
@@ -16,19 +17,17 @@ class RecoveryGateway {
   /// لكن Chrome يمنع فتح مخطط تطبيق من إعادة توجيه خادم. لذلك نوجّه إلى صفحة
   /// HTTPS: المتصفح إما يسلّمها إلى التطبيق مباشرة (intent filter https)،
   /// أو يعرض صفحة تنقل فوراً إلى التطبيق مع الرموز.
-  static const String handoffPath = '/functions/v1/hesabati-recovery';
+  static const String handoffPath = RecoveryRedirect.legacyHandoffPath;
 
-  /// مسار صفحة التسليم عند نطاق مملوك (App Links verified) — يُفعّل لاحقاً.
-  static const String appLinkPath = '/auth-callback';
+  /// مسار صفحة التسليم على النطاق المملوك (App Links موثّقة).
+  static const String appLinkPath = RecoveryRedirect.appLinkPath;
 
   /// المخطط المخصّص — يبقى مدعوماً للتوافق وللأجهزة القديمة.
-  static const String customSchemeUri = 'ma.hesabati.preview://auth-callback';
+  static const String customSchemeUri = RecoveryRedirect.customSchemeUri;
 
-  String get redirectUri {
-    final base = config.url.trim().replaceAll(RegExp(r'/+$'), '');
-    if (base.isEmpty) return customSchemeUri;
-    return '$base$handoffPath';
-  }
+  /// العنوان الذي يُرسل إلى Supabase — ثابت واحد لا يُشتق من إعدادات المشروع،
+  /// كي لا يختلف أبداً عن المضيف المعلن في المانيفست والموثّق في assetlinks.
+  String get redirectUri => RecoveryRedirect.appLinkUri;
 
   SupabaseRestClient client() => SupabaseRestClient(config: config);
 

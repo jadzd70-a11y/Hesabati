@@ -14,6 +14,7 @@ import '../crypto/kdf.dart';
 import '../data/app_database.dart';
 import '../core/ids.dart';
 import 'http_transport.dart';
+import 'recovery_redirect.dart';
 import 'identity.dart';
 import 'registration_journal.dart';
 import 'keystore.dart';
@@ -1324,11 +1325,7 @@ class AccountService {
 
   /// صفحة التسليم على HTTPS: المتصفح يسلّمها للتطبيق (intent filter https)،
   /// وإن عُرضت في المتصفح فهي تنقل فوراً إلى المخطط المخصّص.
-  String get _recoveryRedirectUri {
-    final base = rest.config.url.trim().replaceAll(RegExp(r'/+$'), '');
-    if (base.isEmpty) return 'ma.hesabati.preview://auth-callback';
-    return '$base/functions/v1/hesabati-recovery';
-  }
+  String get _recoveryRedirectUri => RecoveryRedirect.appLinkUri;
 
   /// يرسل رسالة استرجاع الكود السري (قالب «Reset password») مع رابط يعود
   /// إلى التطبيق عبر Deep Link. لا OTP رقمي ولا Magic Link.

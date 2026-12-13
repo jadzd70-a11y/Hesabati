@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hesabati/sync/account_service.dart';
 import 'package:hesabati/sync/http_transport.dart';
 import 'package:hesabati/sync/recovery_gateway.dart';
+import 'package:hesabati/sync/recovery_redirect.dart';
 
 /// تدقيق ثابت (بلا جهاز): هل التطبيق يعلن استقبال رابط الاسترجاع فعلاً،
 /// وهل الرابط الذي نرسله إلى Supabase هو نفسه الذي نعلنه؟
@@ -96,38 +97,69 @@ void main() {
     expect(File('docs/applinks/hesabati-applinks.zip').lengthSync(), greaterThan(1000));
   });
 
-  test('مسار التسليم المُعلن = المسار الذي نطلبه من Supabase', () {
+  test('عنوان الإرجاع = App Link المُعلن = assetlinks (مصدر واحد)', () {
     const config = SupabaseConfig(
       url: 'https://ivdkenslvyvlzkggvpjq.supabase.co',
       anonKey: 'anon',
     );
     final gateway = RecoveryGateway(config: config);
-    expect(gateway.redirectUri, endsWith(RecoveryGateway.handoffPath));
-    expect(gateway.redirectUri,
-        'https://ivdkenslvyvlzkggvpjq.supabase.co/functions/v1/hesabati-recovery');
-    // المانيفست يعلن نفس المضيف ونفس البادئة
-    final host = Uri.parse(gateway.redirectUri).host;
-    expect(manifest.contains('android:host="$host"'), isTrue);
-    expect(manifest.contains('android:pathPrefix="${RecoveryGateway.handoffPath}"'), isTrue);
 
-    // بلا إعدادات: نعود إلى المخطط المخصّص بدل رابط مشوّه.
-    const empty = SupabaseConfig(url: '', anonKey: '');
-    expect(RecoveryGateway(config: empty).redirectUri,
-        RecoveryGateway.customSchemeUri);
+    // 1) العنوان الذي نطلبه من Supabase هو App Link على نطاق نملكه.
+    expect(gateway.redirectUri, RecoveryRedirect.appLinkUri);
+    expect(gateway.redirectUri, 'https://jadzd70-a11y.github.io/auth-callback/');
+
+    // 2) لا يتغيّر بتغيّر إعدادات المشروع (كان الانحراف سبب فشل سابق).
+    const other = SupabaseConfig(url: 'https://other.supabase.co', anonKey: 'k');
+    expect(RecoveryGateway(config: other).redirectUri, gateway.redirectUri);
+
+    // 3) المانيفست يعلن نفس المضيف ونفس المسار.
+    final uri = Uri.parse(gateway.redirectUri);
+    expect(manifest.contains('android:host="${uri.host}"'), isTrue);
+    expect(manifest.contains('android:pathPrefix="${RecoveryRedirect.appLinkPath}"'), isTrue);
+
+    // 4) وملف assetlinks يحمل الحزمة نفسها.
+    final al = jsonDecode(File('docs/applinks/assetlinks.json').readAsStringSync())
+        as List<dynamic>;
+    final target = (al.first as Map<String, dynamic>)['target'] as Map<String, dynamic>;
+    expect(target['package_name'], 'ma.hesabati.preview');
   });
 
-  test('طلب الاسترجاع يستخدم مسار التسليم لا المخطط المخصّص', () async {
-    // نتحقق من المصدر: sendPasswordRecovery يأخذ redirectTo من _recoveryRedirectUri
+  test('التطبيق يقبل الشرطة النهائية وغيرها (سبب فشل صامت سابق)', () {
+    // GoTrue يعيد 301 من /auth-callback إلى /auth-callback/ — والـfragment يبقى.
+    // لو قارنّا المسار حرفياً لسقط الرابط بصمت ولم تُفتح أي شاشة.
+    final forms = <String>[
+      'https://jadzd70-a11y.github.io/auth-callback/',
+      'https://jadzd70-a11y.github.io/auth-callback',
+      'https://jadzd70-a11y.github.io/auth-callback/#access_token=x&type=recovery',
+      'ma.hesabati.preview://auth-callback#access_token=x&type=recovery',
+      'https://ivdkenslvyvlzkggvpjq.supabase.co/functions/v1/hesabati-recovery#access_token=x',
+    ];
+    for (final f in forms) {
+      expect(RecoveryRedirect.accepts(Uri.parse(f)), isTrue, reason: f);
+    }
+    final rejects = <String>[
+      'https://evil.example.com/auth-callback/',
+      'https://jadzd70-a11y.github.io/other',
+      'https://jadzd70-a11y.github.io.evil.com/auth-callback',
+      'ma.hesabati.preview://other',
+    ];
+    for (final f in rejects) {
+      expect(RecoveryRedirect.accepts(Uri.parse(f)), isFalse, reason: f);
+    }
+  });
+
+  test('طلب الاسترجاع يستخدم App Link لا المخطط المخصّص ولا OTP', () async {
     final source = File('lib/sync/account_service.dart').readAsStringSync();
+    // العنوان يأتي من المصدر الواحد
+    expect(source.contains('_recoveryRedirectUri => RecoveryRedirect.appLinkUri'), isTrue);
     expect(source.contains('redirectTo: _recoveryRedirectUri'), isTrue);
-    expect(source.contains('functions/v1/hesabati-recovery'), isTrue);
-    // ولا يوجد مسار OTP
+    // ولا يوجد مسار OTP رقمي
     expect(source.contains('verifyRecoveryOtp'), isFalse);
 
-    // والدالة المشتقة تعطي رابط https صالحاً
-    const config = SupabaseConfig(url: 'https://x.supabase.co', anonKey: 'k');
-    final gateway = RecoveryGateway(config: config);
-    expect(gateway.redirectUri.startsWith('https://x.supabase.co/'), isTrue);
+    // ولا يوجد عنوان ثانٍ مشتق من إعدادات المشروع (منع الانحراف)
+    final gateway = File('lib/sync/recovery_gateway.dart').readAsStringSync();
+    expect(gateway.contains("config.url"), isFalse,
+        reason: 'العنوان يجب ألا يُشتق من config.url — يبقى ثابتاً واحداً');
     expect(AccountService, isNotNull);
   });
 }
