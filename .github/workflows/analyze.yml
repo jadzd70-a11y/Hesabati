@@ -117,8 +117,10 @@ jobs:
             url="$1"
             code=$(curl -sS -o /tmp/p.bin -D /tmp/p.hdr -w '%{http_code}' -m 25 "$url" 2>/dev/null) || code="curl-failed"
             ctype=$(grep -i '^content-type:' /tmp/p.hdr 2>/dev/null | head -1 | tr -d '\r' | cut -d' ' -f2-)
+            cache=$(grep -iE '^(cache-control|x-cache|age|expires):' /tmp/p.hdr 2>/dev/null | tr -d '\r' | paste -sd' | ' -)
             put "== $url"
             put "   status=$code content-type=${ctype:-none}"
+            put "   cache: ${cache:-none}"
           }
           # 1) ملف التوثيق: يجب 200 + JSON
           probe "https://jadzd70-a11y.github.io/.well-known/assetlinks.json"
@@ -134,7 +136,8 @@ jobs:
             *) put "   fingerprint=MISSING" ;;
           esac
           # 2) مسار الاسترجاع: يجب ألا يخدم أي صفحة (لا وسيط)
-          for u in "https://jadzd70-a11y.github.io/auth-callback" "https://jadzd70-a11y.github.io/auth-callback/"; do
+          CB="cb=$(date +%s)"
+          for u in "https://jadzd70-a11y.github.io/auth-callback" "https://jadzd70-a11y.github.io/auth-callback/" "https://jadzd70-a11y.github.io/auth-callback?${CB}" "https://jadzd70-a11y.github.io/auth-callback/?${CB}"; do
             probe "$u"
             put "   expectation=no-page (404/403/410 = صحيح؛ 200 HTML = صفحة وسيط ممنوعة)"
           done
