@@ -1322,6 +1322,14 @@ class AccountService {
     }
   }
 
+  /// صفحة التسليم على HTTPS: المتصفح يسلّمها للتطبيق (intent filter https)،
+  /// وإن عُرضت في المتصفح فهي تنقل فوراً إلى المخطط المخصّص.
+  String get _recoveryRedirectUri {
+    final base = rest.config.url.trim().replaceAll(RegExp(r'/+$'), '');
+    if (base.isEmpty) return 'ma.hesabati.preview://auth-callback';
+    return '$base/functions/v1/hesabati-recovery';
+  }
+
   /// يرسل رسالة استرجاع الكود السري (قالب «Reset password») مع رابط يعود
   /// إلى التطبيق عبر Deep Link. لا OTP رقمي ولا Magic Link.
   Future<void> requestPasswordResetLink(String email) async {
@@ -1332,7 +1340,7 @@ class AccountService {
     try {
       await rest.sendPasswordRecovery(
         email: cleanEmail,
-        redirectTo: 'ma.hesabati.preview://auth-callback',
+        redirectTo: _recoveryRedirectUri,
       );
     } on HttpTransportException catch (e) {
       throw AccountException('تعذّر إرسال رسالة الاسترجاع — ${friendlyAuthError(e)}');

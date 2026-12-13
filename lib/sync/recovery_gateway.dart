@@ -10,7 +10,22 @@ class RecoveryGateway {
 
   final SupabaseConfig config;
 
-  static const String redirectUri = 'ma.hesabati.preview://auth-callback';
+  /// مسار صفحة التسليم على HTTPS (تُنشأ من Supabase Functions).
+  ///
+  /// لماذا لا نستخدم مخطط التطبيق فقط؟ Supabase تعيد 303 إلى المخطط المخصّص،
+  /// لكن Chrome يمنع فتح مخطط تطبيق من إعادة توجيه خادم. لذلك نوجّه إلى صفحة
+  /// HTTPS: المتصفح إما يسلّمها إلى التطبيق مباشرة (intent filter https)،
+  /// أو يعرض صفحة تنقل فوراً إلى التطبيق مع الرموز.
+  static const String handoffPath = '/functions/v1/hesabati-recovery';
+
+  /// المخطط المخصّص — يبقى مدعوماً للتوافق وللأجهزة القديمة.
+  static const String customSchemeUri = 'ma.hesabati.preview://auth-callback';
+
+  String get redirectUri {
+    final base = config.url.trim().replaceAll(RegExp(r'/+$'), '');
+    if (base.isEmpty) return customSchemeUri;
+    return '$base$handoffPath';
+  }
 
   SupabaseRestClient client() => SupabaseRestClient(config: config);
 

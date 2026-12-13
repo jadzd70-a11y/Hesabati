@@ -13,6 +13,7 @@ import 'sync/account_service.dart';
 import 'sync/cloud_sync_service.dart';
 import 'sync/http_transport.dart';
 import 'sync/oauth_channel.dart';
+import 'sync/recovery_gateway.dart';
 import 'sync/recovery_link.dart';
 import 'ui/auth/login_screen.dart';
 import 'ui/auth/recovery_link_screen.dart';
@@ -130,7 +131,8 @@ class _AuthGateState extends State<_AuthGate> {
     super.dispose();
   }
 
-  /// يستمع لرابط `ma.hesabati.preview://auth-callback` العائد من بريد Supabase.
+  /// يستمع لرابط الاسترجاع العائد من بريد Supabase: صفحة التسليم على HTTPS
+  /// أو المخطط المخصّص (توافق).
   void _startLinkWatcher() {
     _linkTimer =
         Timer.periodic(const Duration(milliseconds: 800), (_) => _pollLink());
@@ -143,7 +145,11 @@ class _AuthGateState extends State<_AuthGate> {
     if (raw == null || raw.isEmpty) return;
     final uri = Uri.tryParse(raw);
     if (uri == null) return;
-    if (!uri.hasScheme || uri.host != 'auth-callback') return;
+    final httpsHandoff = uri.scheme == 'https' &&
+        uri.path.endsWith(RecoveryGateway.handoffPath);
+    final customScheme = uri.scheme == 'ma.hesabati.preview' &&
+        uri.host == 'auth-callback';
+    if (!httpsHandoff && !customScheme) return;
     if (!RecoveryLink.isRecovery(uri)) return;
     try {
       final session = RecoveryLink.sessionFrom(uri);

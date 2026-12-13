@@ -59,6 +59,7 @@ jobs:
           probe https-pages "${BASE}/auth/v1/verify?token=${BAD}&type=recovery&redirect_to=https%3A%2F%2Fjadzd70-a11y.github.io%2FHesabati%2Fauth-callback.html"
           probe https-function "${BASE}/auth/v1/verify?token=${BAD}&type=recovery&redirect_to=https%3A%2F%2Fivdkenslvyvlzkggvpjq.supabase.co%2Ffunctions%2Fv1%2Fhesabati-recovery"
           probe site-url-fallback "${BASE}/auth/v1/verify?token=${BAD}&type=recovery"
+          probe handoff-page "${BASE}/functions/v1/hesabati-recovery"
           cat "$OUT"
       - name: Publish diagnostic as commit comment
         if: always()

@@ -27,7 +27,8 @@ void main() {
           'email': 'deep@example.com',
         })))
         .replaceAll('=', '');
-    return 'ma.hesabati.preview://auth-callback'
+    // رابط صفحة التسليم على HTTPS (المسار الجديد) + المخطط المخصّص (توافق).
+    return 'https://ivdkenslvyvlzkggvpjq.supabase.co/functions/v1/hesabati-recovery'
         '#access_token=$header.$payload.sig&refresh_token=r1&type=recovery';
   }
 
@@ -86,6 +87,43 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
   });
 
+  testWidgets('المخطط المخصّص ما زال يفتح شاشة الكود (توافق)', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(412, 915));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    late AuthRepository auth;
+    await tester.runAsync(() async {
+      final dir = await Directory.systemTemp.createTemp('hesabati_deeplink3_');
+      addTearDown(() {
+        if (dir.existsSync()) dir.deleteSync(recursive: true);
+      });
+      auth = AuthRepository(dir.path);
+    });
+
+    var delivered = false;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      if (call.method != 'consume') return null;
+      if (delivered) return null;
+      delivered = true;
+      return buildLink().replaceFirst(
+        'https://ivdkenslvyvlzkggvpjq.supabase.co/functions/v1/hesabati-recovery',
+        'ma.hesabati.preview://auth-callback',
+      );
+    });
+
+    await tester.pumpWidget(HesabatiApp(auth: auth));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 900));
+    await tester.pump();
+
+    expect(find.text('كود سري جديد'), findsOneWidget);
+    expect(find.byType(TextField), findsNWidgets(2));
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 2));
+  });
+
   testWidgets('رابط منتهي يعرض رسالة واضحة ولا يفتح شاشة الكود', (tester) async {
     await tester.binding.setSurfaceSize(const Size(412, 915));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -105,7 +143,7 @@ void main() {
       if (call.method != 'consume') return null;
       if (delivered) return null;
       delivered = true;
-      return 'ma.hesabati.preview://auth-callback'
+      return 'https://ivdkenslvyvlzkggvpjq.supabase.co/functions/v1/hesabati-recovery'
           '#error=otp_expired&error_description=Invalid+or+has+expired&type=recovery';
     });
 

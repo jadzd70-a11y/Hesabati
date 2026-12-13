@@ -28,7 +28,20 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-                    <intent-filter>
+            <!-- رابط الاسترجاع: صفحة التسليم على HTTPS.
+                 المتصفح يعرض خيار «فتح في Hesabati» أو يسلّمها للتطبيق مباشرة،
+                 والتطبيق يقرأ الرموز من الـfragment ويحوّلها إلى جلسة استرجاع. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="https"
+                    android:host="ivdkenslvyvlzkggvpjq.supabase.co"
+                    android:pathPrefix="/functions/v1/hesabati-recovery" />
+            </intent-filter>
+            <!-- المخطط المخصّص: يبقى مدعوماً (أجهزة/متصفحات تسلّم المخططات). -->
+            <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
