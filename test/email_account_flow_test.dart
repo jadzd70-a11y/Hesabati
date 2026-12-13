@@ -196,10 +196,9 @@ void main() {
     });
     await dbA.insert('shop_days', <String, Object?>{
       'date': '2026-12-02',
-      'cash_open': 100.0,
-      'cash_close': 250.0,
-      'lakis_open': 20.0,
-      'lakis_close': 60.0,
+      'lacis': 60.0,
+      'worker': 15.0,
+      'daily_profit': 240.0,
       'created_at': '2026-12-02T21:00:00Z',
     });
     Future<String> snapshot() async {
