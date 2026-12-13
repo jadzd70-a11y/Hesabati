@@ -18,6 +18,7 @@ import 'package:hesabati/sync/http_transport.dart';
 import 'package:hesabati/sync/identity.dart';
 import 'package:hesabati/sync/op_log.dart';
 import 'package:hesabati/sync/op_recorder.dart';
+import 'package:hesabati/sync/recovery_link.dart';
 import 'package:hesabati/sync/sync_coordinator.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -1076,9 +1077,9 @@ void main() {
     // 6) طلب رمز الاسترجاع: نقيس استجابة الخادم فقط.
     //    **لا** يمكن التحقق من وصول البريد قبل تهيئة SMTP — لا ندّعي غير ذلك.
     try {
-      await svcC.requestPasswordResetCode(email);
+      await svcC.requestPasswordResetLink(email);
       // ignore: avoid_print
-      print('RECOVERY REQUEST: accepted by server (delivery not verified without SMTP)');
+      print('RECOVERY LINK REQUEST: accepted by /auth/v1/recover');
     } on HttpTransportException catch (e) {
       // ignore: avoid_print
       print('EMAIL OTP REQUEST: server replied ${e.statusCode} (no delivery attempt)');
@@ -1187,44 +1188,83 @@ void main() {
         reason: 'تغيير الكود أفقد مفتاح التشفير');
     expect(afterChange.freshRecoveryKey, isNull);
 
-    // 6) مسار الاسترجاع الحقيقي: يجب أن يطلب /recover لا /otp (Magic Link).
+    // 6) مسار الاسترجاع بالرابط (لا OTP): /recover ثم جلسة من Deep Link.
     try {
-      await svcC.requestPasswordResetCode(email);
+      await svcC.requestPasswordResetLink(email);
       // ignore: avoid_print
-      print('RECOVERY REQUEST: accepted by /auth/v1/recover (no magic link sent)');
+      print('RECOVERY LINK REQUEST: accepted by /auth/v1/recover');
     } on AccountException catch (e) {
       // ignore: avoid_print
-      print('RECOVERY REQUEST: server said: ${e.message}');
+      print('RECOVERY LINK REQUEST: server said: ${e.message}');
     }
 
-    // رمز خاطئ يُرفض من الخادم برسالة صريحة (الرسالة نفسها تأتي بالبريد).
-    await expectLater(
-      svcC.resetPasswordWithEmailCode(
-        email: email,
-        code: '00000000',
-        newPassword: 'WrongCode-2027',
-        deviceName: 'هاتف ج',
-      ),
-      throwsA(
-        isA<AccountException>().having(
-          (e) => e.message,
-          'message',
-          contains('الرمز'),
-        ),
-      ),
+    // نبني رابط Deep Link كما يبنيه GoTrue (Implicit) من رموز جلسة حقيقية.
+    final linkUri = Uri.parse(
+      'ma.hesabati.preview://auth-callback#access_token=${afterChange.accessToken}'
+      '&refresh_token=${afterChange.accessToken}&type=recovery&expires_in=3600',
     );
+    expect(RecoveryLink.isRecovery(linkUri), isTrue);
+    final linkSession = RecoveryLink.sessionFrom(linkUri);
+    expect(linkSession.userId, afterChange.userId);
 
-    // نص لا يشبه رمزاً ولا رابطاً: يُرفض محلياً بلا أي طلب للخادم.
+    // جهاز جديد بلا مفتاح استرداد: رفض صريح، **ولا تغيير** في الكود ولا المفاتيح.
+    final devD = DatabaseService(p.join(root.path, 'app_d.db'));
+    final svcD = AccountService(rest: client, db: devD);
     await expectLater(
-      svcC.resetPasswordWithEmailCode(
+      svcD.completeRecoveryWithSession(
+        auth: linkSession,
+        newPassword: 'Hesabati-App-2029',
+        deviceName: 'هاتف د',
+      ),
+      throwsA(isA<AccountException>().having(
+        (e) => e.message,
+        'message',
+        contains('مفتاح الاسترداد'),
+      )),
+    );
+    // الكود السابق ما زال يعمل بعد الرفض (لم يُلمس شيء).
+    final stillOldPass = await AccountService(rest: client, db: devD)
+        .loginWithEmailPassword(
+      email: email,
+      password: newPass,
+      deviceName: 'هاتف د',
+    );
+    expect(stillOldPass.masterKey, sessionA.masterKey);
+
+    // بمفتاح الاسترداد: نفس user_id ونفس masterKey، والكود الجديد يعمل.
+    const newest = 'Hesabati-App-2029';
+    final recovered = await svcD.completeRecoveryWithSession(
+      auth: linkSession,
+      newPassword: newest,
+      deviceName: 'هاتف د',
+      recoveryKey: created.recoveryKey!,
+    );
+    expect(recovered.userId, sessionA.userId);
+    expect(recovered.masterKey, sessionA.masterKey,
+        reason: 'الاسترجاع بالرابط أفقد مفتاح التشفير');
+
+    await expectLater(
+      AccountService(rest: client, db: DatabaseService(p.join(root.path, 'app_e.db')))
+          .loginWithEmailPassword(
         email: email,
-        code: 'ليس رمزاً',
-        newPassword: 'WrongCode-2027',
-        deviceName: 'هاتف ج',
+        password: newPass,
+        deviceName: 'هاتف هـ',
       ),
       throwsA(isA<AccountException>()),
     );
+    final afterRecovery = await AccountService(
+      rest: client,
+      db: DatabaseService(p.join(root.path, 'app_e.db')),
+    ).loginWithEmailPassword(
+      email: email,
+      password: newest,
+      deviceName: 'هاتف هـ',
+    );
+    expect(afterRecovery.userId, sessionA.userId);
+    expect(afterRecovery.masterKey, sessionA.masterKey);
+    expect(afterRecovery.freshRecoveryKey, isNull);
 
+    await devD.close();
     await devB.close();
     await devC.close();
   }, skip: missing);

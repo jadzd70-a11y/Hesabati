@@ -49,6 +49,12 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
+        // فتح التطبيق برابط Deep Link من البريد (استرجاع كلمة المرور):
+        // الـintent الأولي لا يمرّ عبر onNewIntent، فنلتقطه هنا مرة واحدة.
+        if (pendingLink == null) {
+            intent?.dataString?.let { if (it.isNotEmpty()) pendingLink = it }
+        }
+
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
             .setMethodCallHandler { call, result ->
                 try {
@@ -172,6 +178,7 @@ class MainActivity : FlutterActivity() {
     @Suppress("DEPRECATION")
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         val data = intent.dataString
         if (data != null) pendingLink = data
     }

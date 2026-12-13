@@ -1,9 +1,11 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hesabati/data/app_database.dart';
 import 'package:hesabati/sync/account_service.dart';
 import 'package:hesabati/sync/http_transport.dart';
+import 'package:hesabati/sync/recovery_link.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -61,30 +63,52 @@ void main() {
     );
   }
 
-  test('قارئ رمز الاسترجاع: رقم، أو رابط كامل، أو هاش — ورفض أي شيء آخر', () {
-    final numeric = parseRecoveryInput(' 246810 ');
-    expect(numeric.token, '246810');
-    expect(numeric.tokenHash, isNull);
+  /// يبني رابط Deep Link حقيقياً كما يعيده Supabase (Implicit).
+  String recoveryLink({String type = 'recovery', String errorCode = ''}) {
+    final header = base64Url.encode(utf8.encode('{"alg":"none"}')).replaceAll('=', '');
+    final payload = base64Url
+        .encode(utf8.encode(jsonEncode(<String, Object?>{
+          'sub': 'user-1',
+          'email': email,
+          'aud': 'authenticated',
+        })))
+        .replaceAll('=', '');
+    final jwt = '$header.$payload.sig';
+    final params = errorCode.isEmpty
+        ? 'access_token=$jwt&refresh_token=refresh-1&type=$type&expires_in=3600'
+        : 'error=$errorCode&error_description=Invalid+or+has+expired&type=$type';
+    return 'ma.hesabati.preview://auth-callback#$params';
+  }
 
-    final link = parseRecoveryInput(
-      'https://ivdkenslvyvlzkggvpjq.supabase.co/auth/v1/verify'
-      '?token=246810&type=recovery&redirect_to=ma.hesabati.preview%3A%2F%2Fauth-callback',
+  test('رابط الاسترجاع: يُقرأ ويُبنى منه الجلسة، ويُرفض غير الاسترجاع والمنتهي', () {
+    final uri = Uri.parse(recoveryLink());
+    expect(RecoveryLink.isRecovery(uri), isTrue);
+    final session = RecoveryLink.sessionFrom(uri);
+    expect(session.userId, 'user-1');
+    expect(session.email, email);
+    expect(session.refreshToken, 'refresh-1');
+    expect(session.accessToken, isNotEmpty);
+
+    // رابط تأكيد التسجيل ليس استرجاعاً.
+    expect(RecoveryLink.isRecovery(Uri.parse(recoveryLink(type: 'signup'))), isFalse);
+
+    // رابط منتهي: رسالة صريحة بلا رموز.
+    final expired = Uri.parse(recoveryLink(errorCode: 'otp_expired'));
+    expect(RecoveryLink.isRecovery(expired), isTrue);
+    expect(
+      () => RecoveryLink.sessionFrom(expired),
+      throwsA(isA<AccountException>().having(
+        (e) => e.message,
+        'message',
+        contains('انتهت صلاحية'),
+      )),
     );
-    expect(link.token, '246810');
-    expect(link.tokenHash, isNull);
 
-    final hashLink = parseRecoveryInput(
-      'https://x.supabase.co/auth/v1/verify?token=pkce_1234567890abcdefghij&type=recovery',
+    // رابط بلا رموز.
+    expect(
+      () => RecoveryLink.sessionFrom(Uri.parse('ma.hesabati.preview://auth-callback')),
+      throwsA(isA<AccountException>()),
     );
-    expect(hashLink.token, isNull);
-    expect(hashLink.tokenHash, 'pkce_1234567890abcdefghij');
-
-    final raw = parseRecoveryInput('abcdef1234567890abcdef1234567890abcdef12');
-    expect(raw.tokenHash, isNotNull);
-
-    final bad = parseRecoveryInput('مرحبا');
-    expect(bad.token, isNull);
-    expect(bad.tokenHash, isNull);
   });
 
   test('تسجيل بالبريد: جلسة + رفع المفاتيح + منع تكرار البريد', () async {
@@ -150,25 +174,24 @@ void main() {
     await dbB.close();
   });
 
-  test('استرجاع الكود على جهاز جديد: البريد وحده لا يفتح التشفير بلا مفتاح', () async {
+  test('الاسترجاع بالرابط: بلا مفتاح استرداد لا يُلمس شيء، وبالمفتاح يبقى نفس masterKey', () async {
     final a = await signUpOn('a.db');
     await a.db.close();
 
-    final dbB = device('b.db');
-    final svcB = AccountService(rest: rest(), db: dbB);
+    // 1) طلب الرابط: /recover فقط — لا /otp ولا رمز رقمي.
+    final svcB = AccountService(rest: rest(), db: device('b.db'));
+    await svcB.requestPasswordResetLink(email);
+    expect(server.usedRecoveryEndpoint, isTrue);
+    expect(server.usedMagicLinkEndpoint, isFalse);
 
-    await svcB.requestPasswordResetCode(email);
-    expect(server.emailOtps[email], isNotNull);
-    expect(server.usedRecoveryEndpoint, isTrue,
-        reason: 'لم تُطلب رسالة الاسترجاع من /recover');
-    expect(server.usedMagicLinkEndpoint, isFalse,
-        reason: 'استُخدم مسار Magic Link (/otp) — ممنوع');
+    // 2) جلسة الرابط (هنا من signIn لأننا لا نقرأ البريد في الاختبار).
+    final linkSession = await rest().signIn(email: email, password: password);
+    final before = await rest().fetchKeyring(linkSession);
 
-    // بلا مفتاح استرداد على جهاز لم يستخدمه: رفض صريح (لا حساب فارغ).
+    // بلا مفتاح استرداد على جهاز جديد: رفض صريح ولا تغيير في أي شيء.
     await expectLater(
-      svcB.resetPasswordWithEmailCode(
-        email: email,
-        code: '246810',
+      svcB.completeRecoveryWithSession(
+        auth: linkSession,
         newPassword: 'NewStrongPass1',
         deviceName: 'هاتف ب',
       ),
@@ -178,24 +201,27 @@ void main() {
         contains('مفتاح الاسترداد'),
       )),
     );
+    final afterRefusal = await rest().fetchKeyring(linkSession);
+    expect(afterRefusal, before, reason: 'تغيّرت حزمة المفاتيح رغم الرفض');
+    // الكود القديم ما زال يعمل بعد الرفض.
+    final stillOld = await rest().signIn(email: email, password: password);
+    expect(stillOld.userId, a.session.userId);
 
-    // رمز خاطئ أيضاً مرفوض.
-    await svcB.requestPasswordResetCode(email);
+    // مفتاح استرداد خاطئ: رفض أيضاً بلا أي تغيير.
     await expectLater(
-      svcB.resetPasswordWithEmailCode(
-        email: email,
-        code: '000000',
+      svcB.completeRecoveryWithSession(
+        auth: linkSession,
         newPassword: 'NewStrongPass1',
         deviceName: 'هاتف ب',
+        recoveryKey: 'AAAA-BBBB-CCCC-DDDD-EEEE-FFFF-GG',
       ),
       throwsA(isA<AccountException>()),
     );
+    expect(await rest().fetchKeyring(linkSession), before);
 
-    // بالمفتاح الصحيح: كود جديد + نفس المفتاح الرئيسي + نفس البيانات.
-    await svcB.requestPasswordResetCode(email);
-    final session = await svcB.resetPasswordWithEmailCode(
-      email: email,
-      code: '246810',
+    // 3) بالمفتاح الصحيح: نفس user_id ونفس masterKey، والكود الجديد يعمل.
+    final session = await svcB.completeRecoveryWithSession(
+      auth: linkSession,
       newPassword: 'NewStrongPass1',
       deviceName: 'هاتف ب',
       recoveryKey: a.recovery,
@@ -204,36 +230,29 @@ void main() {
     expect(session.masterKey, a.session.masterKey,
         reason: 'تغيير الكود أفقد مفتاح التشفير');
 
-    // إعادة استعمال نفس الرمز مرفوضة (الرمز يُستهلك مرة واحدة).
+    // الكود القديم رُفض، والجديد يعمل ويحمل نفس المفتاح.
     await expectLater(
-      AccountService(rest: rest(), db: device('reuse.db')).resetPasswordWithEmailCode(
-        email: email,
-        code: '246810',
-        newPassword: 'AnotherStrong1',
-        deviceName: 'هاتف إعادة',
-      ),
-      throwsA(isA<AccountException>()),
+      rest().signIn(email: email, password: password),
+      throwsA(isA<HttpTransportException>()),
     );
-    await device('reuse.db').close();
-
-    // الكود القديم لم يعد يعمل، والجديد يعمل.
-    await expectLater(
-      svcB.loginWithEmailPassword(
-        email: email,
-        password: password,
-        deviceName: 'هاتف ب',
-      ),
-      throwsA(isA<AccountException>()),
-    );
-    final relogin = await AccountService(rest: rest(), db: device('c.db'))
+    final fresh = await AccountService(rest: rest(), db: device('c.db'))
         .loginWithEmailPassword(
       email: email,
       password: 'NewStrongPass1',
       deviceName: 'هاتف ج',
     );
-    expect(relogin.masterKey, a.session.masterKey);
-    await dbB.close();
+    expect(fresh.masterKey, a.session.masterKey);
+    expect(fresh.freshRecoveryKey, isNull);
+
+    // لا يُستدعى /verify في مسار الرابط إطلاقاً.
+    expect(
+      server.requestLog.where((line) => line.contains('/auth/v1/verify')),
+      isEmpty,
+      reason: 'استُخدم مسار OTP/verify رغم أن المسار رابط فقط',
+    );
+
     await device('c.db').close();
+    await device('b.db').close();
   });
 
   test('مشروع يطلب تأكيد البريد: لا مفتاح قبل التأكيد، وأول دخول بعد التأكيد ينشئ المفاتيح', () async {

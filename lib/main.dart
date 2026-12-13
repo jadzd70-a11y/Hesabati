@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
@@ -7,8 +9,13 @@ import 'core/theme.dart';
 import 'data/app_database.dart';
 import 'data/db_key_store.dart';
 import 'data/auth_repository.dart';
+import 'sync/account_service.dart';
 import 'sync/cloud_sync_service.dart';
+import 'sync/http_transport.dart';
+import 'sync/oauth_channel.dart';
+import 'sync/recovery_link.dart';
 import 'ui/auth/login_screen.dart';
+import 'ui/auth/recovery_link_screen.dart';
 import 'ui/main_shell.dart';
 import 'ui/widgets.dart';
 
@@ -105,10 +112,50 @@ class _AuthGateState extends State<_AuthGate> {
   /// في كل الشاشات، لا فقط داخل شاشة «الحساب والمزامنة».
   CloudSyncService? _cloud;
 
+  /// جلسة استرجاع قادمة من رابط البريد (Deep Link) — تعرض شاشة الكود الجديد.
+  SupabaseSession? _recoverySession;
+  String? _linkError;
+  Timer? _linkTimer;
+
   @override
   void initState() {
     super.initState();
     _restore();
+    _startLinkWatcher();
+  }
+
+  @override
+  void dispose() {
+    _linkTimer?.cancel();
+    super.dispose();
+  }
+
+  /// يستمع لرابط `ma.hesabati.preview://auth-callback` العائد من بريد Supabase.
+  void _startLinkWatcher() {
+    _linkTimer =
+        Timer.periodic(const Duration(milliseconds: 800), (_) => _pollLink());
+    unawaited(_pollLink());
+  }
+
+  Future<void> _pollLink() async {
+    if (!mounted || _account != null || _recoverySession != null) return;
+    final raw = await OAuthChannel.consume();
+    if (raw == null || raw.isEmpty) return;
+    final uri = Uri.tryParse(raw);
+    if (uri == null) return;
+    if (!uri.hasScheme || uri.host != 'auth-callback') return;
+    if (!RecoveryLink.isRecovery(uri)) return;
+    try {
+      final session = RecoveryLink.sessionFrom(uri);
+      if (!mounted) return;
+      setState(() {
+        _recoverySession = session;
+        _linkError = null;
+      });
+    } on AccountException catch (e) {
+      if (!mounted) return;
+      setState(() => _linkError = e.message);
+    }
   }
 
   Future<void> _restore() async {
@@ -147,6 +194,8 @@ class _AuthGateState extends State<_AuthGate> {
     setState(() {
       _service = service;
       _account = account;
+      _recoverySession = null;
+      _linkError = null;
     });
     await _bootCloud(service);
   }
@@ -173,8 +222,36 @@ class _AuthGateState extends State<_AuthGate> {
         ),
       );
     }
+    if (_account == null && _recoverySession != null) {
+      return RecoveryLinkScreen(
+        auth: widget.auth,
+        session: _recoverySession!,
+        onAuthenticated: _onAuthenticated,
+        onCancel: () => setState(() => _recoverySession = null),
+      );
+    }
     if (_account == null) {
-      return LoginScreen(auth: widget.auth, onAuthenticated: _onAuthenticated);
+      final login = LoginScreen(auth: widget.auth, onAuthenticated: _onAuthenticated);
+      final error = _linkError;
+      if (error == null) return login;
+      return Column(
+        children: <Widget>[
+          Material(
+            color: const Color(0xFFFFEBEE),
+            child: SafeArea(
+              bottom: false,
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Text(
+                  error,
+                  style: const TextStyle(color: Color(0xFFB71C1C), height: 1.6),
+                ),
+              ),
+            ),
+          ),
+          Expanded(child: login),
+        ],
+      );
     }
     return MainShell(
       service: _service!,

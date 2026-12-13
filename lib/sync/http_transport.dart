@@ -232,24 +232,6 @@ class SupabaseRestClient {
     );
   }
 
-  /// يتحقق من رمز استرجاع الكود (`type=recovery`) ويعيد جلسة مؤقتة.
-  Future<SupabaseSession> verifyRecoveryOtp({
-    required String email,
-    required String token,
-  }) async {
-    final result = await _send(
-      'POST',
-      _uri('/auth/v1/verify'),
-      headers: _baseHeaders,
-      body: <String, Object?>{
-        'type': 'recovery',
-        'email': email,
-        'token': token.trim(),
-      },
-    );
-    return _sessionFrom(result, email);
-  }
-
   /// يتحقق برابط/رمز مُهشَّر (يستخدمه الاختبار الحقيقي فقط).
   Future<SupabaseSession> verifyTokenHash({
     required String tokenHash,

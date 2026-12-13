@@ -132,56 +132,6 @@ class RegistrationResult {
   final bool reusedExistingKeys;
 }
 
-/// يفكّ ما يكتبه المستخدم في حقل رمز الاسترجاع: رمز رقمي أو رابط رسالة كامل.
-///
-/// Supabase قد يرسل رابطاً (`.../auth/v1/verify?token=...&type=recovery`) أو
-/// رمزاً رقمياً (`{{ .Token }}`). نقبل الاثنين ونستخرج المطلوب بدقة،
-/// ونرفض أي شيء آخر برسالة صريحة بدل إرسال طلب فاشل للخادم.
-({String? token, String? tokenHash}) parseRecoveryInput(String raw) {
-  final text = raw.trim();
-  if (text.isEmpty) return (token: null, tokenHash: null);
-
-  // رابط كامل أو نص يحتوي معاملات: نستخرج token / token_hash.
-  if (text.contains('token=') || text.contains('token_hash=') || text.contains('://')) {
-    final normalized = text.replaceAll('#', '?');
-    final start = normalized.indexOf('?');
-    if (start >= 0) {
-      final query = normalized.substring(start + 1);
-      for (final part in query.split(RegExp(r'[&\s]'))) {
-        final eq = part.indexOf('=');
-        if (eq <= 0) continue;
-        final key = part.substring(0, eq);
-        var value = part.substring(eq + 1);
-        final amp = value.indexOf('&');
-        if (amp >= 0) value = value.substring(0, amp);
-        value = Uri.decodeComponent(value);
-        if (key == 'token_hash' && value.isNotEmpty) {
-          return (token: null, tokenHash: value);
-        }
-        if (key == 'token' && value.isNotEmpty) {
-          // في روابط GoTrue الحديثة `token` هو token_hash نفسه.
-          if (RegExp(r'^\d{4,10}$').hasMatch(value)) {
-            return (token: value, tokenHash: null);
-          }
-          return (token: null, tokenHash: value);
-        }
-      }
-    }
-  }
-
-  // رمز رقمي (القالب يحتوي {{ .Token }}).
-  if (RegExp(r'^\d{4,10}$').hasMatch(text)) {
-    return (token: text, tokenHash: null);
-  }
-
-  // مفتاح/هاش خام طويل (لصق يدوي بدون رابط).
-  if (RegExp(r'^[A-Za-z0-9_\-\.]{20,}$').hasMatch(text)) {
-    return (token: null, tokenHash: text);
-  }
-
-  return (token: null, tokenHash: null);
-}
-
 /// ترجمة أخطاء GoTrue الحقيقية إلى رسالة مفهومة **مع رمز الخطأ** —
 /// لا نُخفي السبب خلف «تعذّر التحقق» عام.
 String friendlyAuthError(HttpTransportException e) {
@@ -1372,8 +1322,9 @@ class AccountService {
     }
   }
 
-  /// يرسل رسالة استرجاع الكود السري (قالب «Reset password») — لا Magic Link.
-  Future<void> requestPasswordResetCode(String email) async {
+  /// يرسل رسالة استرجاع الكود السري (قالب «Reset password») مع رابط يعود
+  /// إلى التطبيق عبر Deep Link. لا OTP رقمي ولا Magic Link.
+  Future<void> requestPasswordResetLink(String email) async {
     final cleanEmail = email.trim().toLowerCase();
     if (!cleanEmail.contains('@')) {
       throw const AccountException('بريد إلكتروني غير صالح');
@@ -1388,50 +1339,73 @@ class AccountService {
     }
   }
 
-  /// يعيّن كوداً سرياً جديداً بعد التحقق من رمز البريد.
+  /// يكمّل الاسترجاع بعد أن فتح المستخدم رابط البريد: يعيّن كوداً سرياً جديداً.
   ///
-  /// ترتيب آمن: يُفتح المفتاح الرئيسي **قبل** أي تغيير (بمفتاح الاسترداد أو
-  /// بغلاف هذا الجهاز)، تُرفع الحزمة الجديدة، ثم تُغيَّر الكلمة على الخادم؛
-  /// وأي فشل يعيد الحزمة القديمة.
-  Future<AccountSession> resetPasswordWithEmailCode({
-    required String email,
-    required String code,
+  /// ترتيب آمن صارم (لا تغيير قبل إثبات القدرة على فكّ التشفير):
+  /// 1. نجلب حزمة المفاتيح.
+  /// 2. نفتح المفتاح الرئيسي بمفتاح الاسترداد أو بغلاف هذا الجهاز.
+  ///    فشل الفتح ⇒ استثناء واضح، **ولا يُلمس أي مفتاح ولا كلمة مرور**.
+  /// 3. نعيد لفّ **نفس** المفتاح بالكود الجديد ونرفعه (مع نسخة تراجع).
+  /// 4. نغيّر الكلمة على الخادم؛ وأي فشل يعيد الحزمة القديمة.
+  /// 5. نربط الجهاز ونعيد جلسة كاملة — نفس `user_id` ونفس `masterKey`.
+  Future<AccountSession> completeRecoveryWithSession({
+    required SupabaseSession auth,
     required String newPassword,
     required String deviceName,
     String? recoveryKey,
+    int iterations = Keyring.defaultIterations,
   }) async {
     if (newPassword.length < 8) {
       throw const AccountException('الكود السري الجديد 8 أحرف على الأقل');
     }
-    final cleanEmail = email.trim().toLowerCase();
-    final parsed = parseRecoveryInput(code);
-    if (parsed.token == null && parsed.tokenHash == null) {
-      throw const AccountException(
-        'أدخل الرمز الرقمي الموجود في الرسالة، أو الصق رابط الرسالة كاملاً. '
-        'لم يُرسل أي طلب إلى الخادم.',
-      );
-    }
-    final SupabaseSession auth;
+
+    // 0) الحساب قد يكون جديداً بلا مفاتيح (لم يدخل قط) ⇒ ننشئها الآن بأمان.
+    Map<String, Object?>? keysJson;
     try {
-      if (parsed.tokenHash != null) {
-        auth = await rest.verifyTokenHash(
-          tokenHash: parsed.tokenHash!,
-          type: 'recovery',
-          email: cleanEmail,
-        );
-      } else {
-        auth = await rest.verifyRecoveryOtp(
-          email: cleanEmail,
-          token: parsed.token!,
+      keysJson = await rest.fetchKeyring(auth);
+    } on HttpTransportException catch (e) {
+      throw AccountException('تعذّر جلب مفاتيح الحساب — ${friendlyAuthError(e)}');
+    }
+
+    if (keysJson == null) {
+      final recovery = Keyring.generateRecoveryKey();
+      final created = Keyring.createAccountKeys(
+        password: newPassword,
+        recoveryKeyText: recovery.$1,
+        userId: auth.userId,
+        iterations: iterations,
+      );
+      try {
+        await rest.upsertKeyring(session: auth, keyring: created.keys.toJson());
+        await rest.updatePassword(session: auth, password: newPassword);
+      } on HttpTransportException catch (e) {
+        throw AccountException(
+          'تعذّر إتمام الاسترجاع — ${friendlyAuthError(e)}. لم يتغيّر شيء.',
         );
       }
-    } on HttpTransportException catch (e) {
-      throw AccountException('فشل التحقق من الرمز — ${friendlyAuthError(e)}');
+      final bound = await _bindDeviceOrExplain(
+        auth: auth,
+        masterKey: created.masterKey,
+        deviceName: deviceName,
+        keyVersion: created.keys.keyVersion,
+        archived: await _loadArchived(),
+      );
+      return AccountSession(
+        userId: bound.userId,
+        email: bound.email,
+        accessToken: bound.accessToken,
+        deviceId: bound.deviceId,
+        deviceName: bound.deviceName,
+        keyVersion: bound.keyVersion,
+        masterKey: bound.masterKey,
+        archivedKeys: bound.archivedKeys,
+        freshRecoveryKey: recovery.$1,
+      );
     }
 
-    final keys = await _fetchKeys(auth);
+    final keys = WrappedKeySet.fromJson(keysJson);
 
-    // 1) المفتاح الرئيسي: مفتاح الاسترداد، أو غلاف هذا الجهاز إن وُجد.
+    // 1) قدرة الفكّ: مفتاح الاسترداد أو غلاف هذا الجهاز — قبل أي تغيير.
     Uint8List? masterKey;
     final recovery = (recoveryKey ?? '').trim();
     if (recovery.isNotEmpty) {
@@ -1443,7 +1417,8 @@ class AccountService {
         );
       } on AeadFailure {
         throw const AccountException(
-          'مفتاح الاسترداد غير صحيح. لم يتغيّر شيء.',
+          'مفتاح الاسترداد غير صحيح — لذلك لن نغيّر الكود. لم يُلمس أي مفتاح '
+          'ولا أي بيانات. تحقّق من الحروف وأعد المحاولة.',
         );
       }
     } else {
@@ -1451,13 +1426,13 @@ class AccountService {
     }
     if (masterKey == null) {
       throw const AccountException(
-        'تم التحقق من بريدك، لكن فكّ تشفير بياناتك يحتاج مفتاح الاسترداد '
-        'الذي حصلت عليه عند إنشاء الحساب (مرة واحدة). أدخله للمتابعة — '
-        'ولن يُطلب منك في الدخول العادي.',
+        'تم التحقق من الرابط، لكن فكّ تشفير بياناتك يحتاج **مفتاح الاسترداد** '
+        'الذي حصلت عليه عند إنشاء الحساب (يُعرض مرة واحدة). لن نغيّر الكود '
+        'ولن نمسح أو نستبدل أي مفتاح قبل إدخاله. الكود القديم ما زال يعمل.',
       );
     }
 
-    // 2) حزمة جديدة بنفس المفتاح الرئيسي، ثم تغيير الكود على الخادم.
+    // 2) نفس المفتاح الرئيسي، مغلفاً بالكود الجديد.
     final rewrapped = Keyring.rewrapPassword(
       keys: keys,
       masterKey: masterKey,
@@ -1467,21 +1442,33 @@ class AccountService {
     );
     final database = await db.database;
     await log.putState(database, kKeyringBackup, jsonEncode(keys.toJson()));
-    await rest.upsertKeyring(session: auth, keyring: rewrapped.toJson());
+    try {
+      await rest.upsertKeyring(session: auth, keyring: rewrapped.toJson());
+    } on HttpTransportException catch (e) {
+      await log.putState(database, kKeyringBackup, '');
+      throw AccountException(
+        'تعذّر رفع الحزمة الجديدة — ${friendlyAuthError(e)}. لم يتغيّر شيء.',
+      );
+    }
+
+    // 3) تغيير الكلمة على الخادم، مع تراجع كامل عند الفشل.
     try {
       await rest.updatePassword(session: auth, password: newPassword);
     } catch (e) {
       try {
         await rest.upsertKeyring(session: auth, keyring: keys.toJson());
-        await log.putState(database, kKeyringBackup, '');
-      } catch (_) {}
+      } catch (_) {
+        // تعذّر التراجع — تبقى النسخة الاحتياطية المحلية للحزمة القديمة.
+      }
+      await log.putState(database, kKeyringBackup, '');
       throw AccountException(
-        'لم يتغيّر الكود (${e.runtimeType}). أُعيدت حزمة المفاتيح كما كانت.',
+        'لم تتغيّر كلمة المرور (${e.runtimeType}). أُعيدت حزمة المفاتيح كما كانت.',
       );
     }
     await log.putState(database, kKeyringBackup, '');
     await log.putState(database, kEmail, auth.email);
-    return _bindDevice(
+
+    return _bindDeviceOrExplain(
       auth: auth,
       masterKey: masterKey,
       deviceName: deviceName,
