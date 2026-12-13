@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hesabati/data/auth_repository.dart';
 import 'package:hesabati/sync/account_service.dart';
+import 'package:hesabati/ui/auth/recovery_link_screen.dart';
 import 'package:hesabati/main.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -196,7 +197,9 @@ void main() {
 
     expect(find.text('كود سري جديد'), findsNothing,
         reason: 'لا يجوز عرض شاشة تغيير الكود بجلسة غير مؤكدة');
-    expect(find.byType(TextField), findsNothing);
+    expect(find.byType(RecoveryLinkScreen), findsNothing,
+        reason: 'شاشة تغيير الكود ممنوعة قبل تأكيد الجلسة');
+    expect(find.text('حفظ الكود'), findsNothing);
     expect(find.textContaining('انتهت صلاحيته'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
