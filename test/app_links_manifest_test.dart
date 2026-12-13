@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -29,9 +30,39 @@ void main() {
     // المخطط المخصّص يبقى مدعوماً
     expect(manifest.contains('android:scheme="ma.hesabati.preview"'), isTrue);
     expect(manifest.contains('android:host="auth-callback"'), isTrue);
+    // Android App Links: إعلان autoVerify لنطاق نملكه (يصبح Verified بعد نشر
+    // assetlinks.json على جذره).
+    expect(manifest.contains('android:autoVerify="true"'), isTrue);
+    expect(manifest.contains('android:host="jadzd70-a11y.github.io"'), isTrue);
+    expect(
+      manifest.contains('android:pathPrefix="/auth-callback"'),
+      isTrue,
+      reason: 'مسار App Link يجب أن يطابق appLinkPath',
+    );
     // رابط الاسترجاع يجب أن يُفتح في نفس النشاط دون إنشاء نسخة ثانية
     expect(manifest.contains('android:launchMode="singleTop"'), isTrue);
     expect(manifest.contains('android:exported="true"'), isTrue);
+  });
+
+  test('docs/applinks/assetlinks.json: الحزمة والبصمة الصحيحة (وإلا يفشل التحقق)', () {
+    final file = File('docs/applinks/assetlinks.json');
+    expect(file.existsSync(), isTrue);
+    final data = jsonDecode(file.readAsStringSync()) as List<dynamic>;
+    expect(data, isNotEmpty);
+    final entry = data.first as Map<String, dynamic>;
+    expect(entry['relation'], contains('delegate_permission/common.handle_all_urls'));
+    final target = entry['target'] as Map<String, dynamic>;
+    expect(target['namespace'], 'android_app');
+    expect(target['package_name'], 'ma.hesabati.preview');
+    final fps = (target['sha256_cert_fingerprints'] as List<dynamic>).cast<String>();
+    expect(fps, isNotEmpty);
+    // بصمة شهادة APK المنشور (مستخرجة بـopenssl من حزمة v2 signature).
+    expect(
+      fps.first.toUpperCase(),
+      '89:25:DC:7E:10:BA:55:74:43:E6:5C:1F:94:EA:47:CB:D6:F8:2B:D2:EB:55:9E:4B:61:AB:51:F1:FE:8F:04:51',
+    );
+    // صيغة صحيحة: 32 بايت بصيغة XX:XX:...
+    expect(RegExp(r'^([0-9A-F]{2}:){31}[0-9A-F]{2}$').hasMatch(fps.first), isTrue);
   });
 
   test('مسار التسليم المُعلن = المسار الذي نطلبه من Supabase', () {

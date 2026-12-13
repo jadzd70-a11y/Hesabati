@@ -40,6 +40,19 @@
                     android:host="ivdkenslvyvlzkggvpjq.supabase.co"
                     android:pathPrefix="/functions/v1/hesabati-recovery" />
             </intent-filter>
+            <!-- Android App Links: يصبح «Verified» بعد نشر
+                 https://jadzd70-a11y.github.io/.well-known/assetlinks.json
+                 (انظر docs/applinks/README_AR.md). قبل ذلك يبقى مجرد
+                 intent-filter عادي: المتصفح يعرض اختيار التطبيق أو صفحة التسليم. -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="https"
+                    android:host="jadzd70-a11y.github.io"
+                    android:pathPrefix="/auth-callback" />
+            </intent-filter>
             <!-- المخطط المخصّص: يبقى مدعوماً (أجهزة/متصفحات تسلّم المخططات). -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

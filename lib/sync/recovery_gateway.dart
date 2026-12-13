@@ -18,6 +18,9 @@ class RecoveryGateway {
   /// أو يعرض صفحة تنقل فوراً إلى التطبيق مع الرموز.
   static const String handoffPath = '/functions/v1/hesabati-recovery';
 
+  /// مسار صفحة التسليم عند نطاق مملوك (App Links verified) — يُفعّل لاحقاً.
+  static const String appLinkPath = '/auth-callback';
+
   /// المخطط المخصّص — يبقى مدعوماً للتوافق وللأجهزة القديمة.
   static const String customSchemeUri = 'ma.hesabati.preview://auth-callback';
 

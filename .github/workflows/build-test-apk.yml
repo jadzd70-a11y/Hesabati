@@ -389,6 +389,15 @@ jobs:
           fi
           echo "APK signed with permanent Preview key: ${APK_FP}"
 
+          # ملف التحقق Android App Links يجب أن يحمل نفس بصمة الشهادة، وإلا
+          # يفشل تحقق النطاق على الأجهزة. نمنع أي انحراف مبكراً.
+          AL_FP="$(python3 -c "import json;d=json.load(open('docs/applinks/assetlinks.json'));print(d[0]['target']['sha256_cert_fingerprints'][0].replace(':','').lower())")"
+          if [ "${AL_FP}" != "${APK_FP}" ]; then
+            echo "::error::docs/applinks/assetlinks.json fingerprint (${AL_FP}) != APK certificate (${APK_FP})"
+            exit 1
+          fi
+          echo "assetlinks.json fingerprint matches the APK certificate"
+
           BADGING="$("${AAPT2}" dump badging "${APK_PATH}")"
           PKG_LINE="$(echo "${BADGING}" | grep -m1 "^package:")"
           NATIVE_LINE="$(echo "${BADGING}" | grep -m1 "^native-code:" || true)"

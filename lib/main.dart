@@ -146,7 +146,8 @@ class _AuthGateState extends State<_AuthGate> {
     final uri = Uri.tryParse(raw);
     if (uri == null) return;
     final httpsHandoff = uri.scheme == 'https' &&
-        uri.path.endsWith(RecoveryGateway.handoffPath);
+        (uri.path.endsWith(RecoveryGateway.handoffPath) ||
+            uri.path.endsWith(RecoveryGateway.appLinkPath));
     final customScheme = uri.scheme == 'ma.hesabati.preview' &&
         uri.host == 'auth-callback';
     if (!httpsHandoff && !customScheme) return;
