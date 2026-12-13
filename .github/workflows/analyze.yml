@@ -111,11 +111,19 @@ jobs:
             read -r code ctype < <(curl -sS -o /tmp/p.bin -D /tmp/p.hdr -w '%{http_code} %{content_type}' -m 25 "$url" 2>/dev/null || echo "curl-failed -")
             echo "== $url"
             echo "   status=$code content-type=${ctype}"
-            grep -iE '^(server|x-served-by|x-cache|access-control-allow-origin):' /tmp/p.hdr 2>/dev/null | tr -d '\r' | sed 's/^/   /'
+            ( grep -iE '^(server|x-served-by|x-cache|access-control-allow-origin):' /tmp/p.hdr 2>/dev/null | tr -d '\r' | sed 's/^/   /' ) || true
+            echo "   bytes=$(wc -c < /tmp/p.bin 2>/dev/null || echo 0)"
           }
           probe "https://jadzd70-a11y.github.io/.well-known/assetlinks.json"
           probe "https://jadzd70-a11y.github.io/auth-callback/"
           probe "https://jadzd70-a11y.github.io/auth-callback"
           probe "https://jadzd70-a11y.github.io/"
           echo "== assetlinks body (first 400 chars)"
-          curl -sS -m 25 "https://jadzd70-a11y.github.io/.well-known/assetlinks.json" | head -c 400
+          curl -sS -m 25 "https://jadzd70-a11y.github.io/.well-known/assetlinks.json" 2>/dev/null | head -c 400 || true
+          echo
+          echo "== auth-callback markers (scheme / fragment / code-param / pkce)"
+          curl -sS -m 25 "https://jadzd70-a11y.github.io/auth-callback/" 2>/dev/null > /tmp/cb.html || true
+          for m in "ma.hesabati.preview://auth-callback" "access_token" "'code'" "code_challenge" "token_hash"; do
+            if grep -qF -- "$m" /tmp/cb.html 2>/dev/null; then echo "   $m => yes"; else echo "   $m => no"; fi
+          done
+          exit 0
