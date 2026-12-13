@@ -1121,7 +1121,54 @@ void main() {
         reason: 'لا جلسة بعد التسجيل ⇒ المشروع يطلب تأكيد البريد (SMTP مطلوب)');
     final sessionA = created.session!;
 
-    // 2) بيانات محلية + مزامنة حقيقية (Push ثم Pull) — ثم «إغلاق التطبيق وفتحه».
+    // 2) بيانات محل/بيت/بنك حقيقية محلياً ثم مزامنة حقيقية (Push ثم Pull).
+    final dbA0 = await devA.database;
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    final seed = <(String, String, Map<String, Object?>)>[
+      (
+        'transfers',
+        'live-app-tr-$stamp',
+        <String, Object?>{
+          'uuid': 'live-app-tr-$stamp', 'kind': 'home_to_bank', 'date': '2026-12-12',
+          'amount': 250.0, 'note': 'تحويل', 'created_at': nowIso,
+        }
+      ),
+      (
+        'transfers',
+        'live-app-tr2-$stamp',
+        <String, Object?>{
+          'uuid': 'live-app-tr2-$stamp', 'kind': 'bank_to_home', 'date': '2026-12-12',
+          'amount': 40.0, 'note': 'سحب', 'created_at': nowIso,
+        }
+      ),
+      ('openings', 'bank', <String, Object?>{'box': 'bank', 'amount': 4000.0}),
+      (
+        'shop_days',
+        '2026-12-11',
+        <String, Object?>{
+          'date': '2026-12-11', 'lacis': 60.0, 'worker': 15.0,
+          'daily_profit': 240.0, 'created_at': nowIso,
+        }
+      ),
+    ];
+    for (final (entity, key, after) in seed) {
+      await dbA0.insert(entity, after);
+      await OpRecorder().record(
+        dbA0,
+        entity: entity,
+        entityKey: key,
+        type: OpType.insert,
+        after: after,
+      );
+    }
+    final rowsBefore = await dbA0.rawQuery(
+      'SELECT (SELECT COUNT(*) FROM transfers) AS t, '
+      '(SELECT SUM(amount) FROM openings) AS o, '
+      '(SELECT COUNT(*) FROM shop_days) AS s',
+    );
+    final fingerprintBefore =
+        '${rowsBefore.first['t']}/${rowsBefore.first['o']}/${rowsBefore.first['s']}';
+
     final coordA = SyncCoordinator(service: devA, account: sessionA, rest: client);
     final statusA = await coordA.syncNow();
     coordA.dispose();
@@ -1240,11 +1287,20 @@ void main() {
     expect(recovered.masterKey, sessionA.masterKey,
         reason: 'الاسترجاع بالرابط أفقد مفتاح التشفير');
 
-    // بيانات الجهاز (العمليات) ما زالت مقروءة بنفس المفتاح بعد التغيير.
+    // البيانات المحلية كما هي بالضبط بعد تغيير الكود.
     final dbA = await devRec.database;
+    final rowsAfter = await dbA.rawQuery(
+      'SELECT (SELECT COUNT(*) FROM transfers) AS t, '
+      '(SELECT SUM(amount) FROM openings) AS o, '
+      '(SELECT COUNT(*) FROM shop_days) AS s',
+    );
+    final fingerprintAfter =
+        '${rowsAfter.first['t']}/${rowsAfter.first['o']}/${rowsAfter.first['s']}';
+    expect(fingerprintAfter, fingerprintBefore,
+        reason: 'تغيّرت بيانات الحساب المحلي بعد تغيير الكود');
     final opsRows = await dbA.rawQuery('SELECT COUNT(*) AS c FROM _ops');
-    final localOps = (opsRows.first['c'] as num).toInt();
-    expect(localOps > 0, isTrue, reason: 'فُقدت العمليات المحلية بعد التغيير');
+    expect((opsRows.first['c'] as num).toInt() > 0, isTrue,
+        reason: 'فُقدت العمليات المحلية بعد التغيير');
 
     await expectLater(
       AccountService(rest: client, db: DatabaseService(p.join(root.path, 'app_e.db')))
@@ -1266,6 +1322,19 @@ void main() {
     expect(afterRecovery.userId, sessionA.userId);
     expect(afterRecovery.masterKey, sessionA.masterKey);
     expect(afterRecovery.freshRecoveryKey, isNull);
+
+    // البيانات السحابية القديمة تُسحب وتُفكّ بالكود الجديد نفسه.
+    final devE = DatabaseService(p.join(root.path, 'app_e.db'));
+    final coordE = SyncCoordinator(service: devE, account: afterRecovery, rest: client);
+    final statusE = await coordE.syncNow();
+    coordE.dispose();
+    expect(statusE.phase, SyncPhase.done, reason: 'فشل السحب بعد تغيير الكود: ${statusE.label}');
+    final pulled = await (await devE.database).rawQuery(
+      'SELECT COUNT(*) AS c FROM transfers WHERE amount = 250.0',
+    );
+    expect((pulled.first['c'] as num).toInt() >= 1, isTrue,
+        reason: 'لم تُقرأ البيانات السحابية بعد تغيير الكود');
+    await devE.close();
 
     await devD.close();
     await devRec.close();
