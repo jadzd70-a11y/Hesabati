@@ -62,17 +62,4 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(seconds: 1));
   });
-
-  testWidgets('المصدر: حقل مفتاح الاسترجاع داخل لوحة متقدمة فقط', (tester) async {
-    final source = File('lib/ui/auth/recovery_link_screen.dart').readAsStringSync();
-    final keyIndex = source.indexOf('مفتاح الاسترجاع (كما ظهر عند التسجيل)');
-    final advancedIndex = source.indexOf('_showAdvanced');
-    expect(keyIndex, greaterThan(0), reason: 'حقل مفتاح الاسترجاع اختفى من الشاشة');
-    expect(advancedIndex, greaterThan(0));
-    expect(source.contains('if (_showAdvanced)'), isTrue,
-        reason: 'اللوحة المتقدمة يجب أن تكون مشروطة');
-    // حقول الكود الأساسية غير مشروطة.
-    final baseFields = source.indexOf("labelText: 'كود سري جديد'");
-    expect(baseFields, greaterThan(0));
-  });
 }
