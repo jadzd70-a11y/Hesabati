@@ -95,6 +95,10 @@ void main() {
     // ── 3أ) تجهيز بيانات المدخرات (إضافة فقط، والحساب تجريبي قائم) ──────────
     final db = await dev.database;
     final nowIso = DateTime.now().toUtc().toIso8601String();
+    // مزامنة أولاً حتى تكون القرارات مبنية على البيانات الفعلية (تكرار آمن).
+    final preSync = SyncCoordinator(service: dev, account: first, rest: client);
+    await preSync.syncNow();
+    preSync.dispose();
     final savings = await db.query('openings',
         where: 'box = ?', whereArgs: <Object?>['savings']);
     if (savings.isEmpty) {

@@ -155,7 +155,7 @@ jobs:
 
   live:
     name: Real connection, RLS and E2EE against Supabase
-    if: ${{ !inputs.diagnose_redirects && !inputs.verify_applinks }}
+    if: ${{ github.event_name == 'workflow_dispatch' && !inputs.diagnose_redirects && !inputs.verify_applinks }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
@@ -258,25 +258,7 @@ jobs:
             head -n 80 live_report.txt || true
             echo '```'
           } > live_comment.md
-          # تفاصيل الفشل (بلا أسرار) — سجلات Actions غير مقروءة من خارجها أحياناً.
-          python3 - <<'PYEOF' >> live_comment.md || true
-import json, re
-msgs = []
-for ln in open('live.json', encoding='utf-8', errors='replace'):
-    try:
-        ev = json.loads(ln)
-    except Exception:
-        continue
-    if ev.get('type') == 'error':
-        msg = re.sub(r'\s+', ' ', str(ev.get('error', '')))
-        msgs.append(re.sub(r'/home/runner/work/\S+', '<file>', msg)[:900])
-if msgs:
-    print('### Failure detail')
-    print('```')
-    for m in msgs[-8:]:
-        print(m)
-    print('```')
-PYEOF
+          python3 tool/live_failure_detail.py live.json >> live_comment.md || true
           gh api -X POST "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/comments" \
             -F body=@live_comment.md > /dev/null 2>&1 || true
 
