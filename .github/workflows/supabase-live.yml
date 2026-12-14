@@ -225,7 +225,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           # تقرير لكل اختبار (PASS/FAIL/BLOCKED) لا مجرد نجاح/فشل.
-          flutter test test/live/supabase_live_test.dart --reporter json > live.json 2>&1 || true
+          flutter test test/live/supabase_live_test.dart test/live/clean_reset_cycle_test.dart --reporter json > live.json 2>&1 || true
           python3 tool/live_report.py live.json > live_report.txt || true
           cat live_report.txt
           { echo '### Live Supabase — نتيجة كل اختبار'; echo '```'; cat live_report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
