@@ -1362,6 +1362,7 @@ class AccountService {
     required SupabaseSession auth,
     required String newPassword,
     required String deviceName,
+    RecoveryUnlock unlock = const RecoveryUnlock.device(),
   }) async {
     if (newPassword.length < 8) {
       throw const AccountException('الكود السري الجديد 8 أحرف على الأقل');
@@ -1388,14 +1389,7 @@ class AccountService {
     final keys = WrappedKeySet.fromJson(keysJson);
 
     // 2) الفتح بغلاف هذا الجهاز — قبل أي تعديل.
-    final masterKey = await _openWithThisDevice(auth);
-    if (masterKey == null) {
-      throw const AccountException(
-        'تعذّر فتح مفتاح التشفير المحفوظ على هذا الجهاز، لذلك لم نغيّر كودك '
-        'ولم نمسح أي بيانات. الكود القديم ما زال يعمل. أكمل العملية من الهاتف '
-        'الذي تستعمله عادةً (حيث مفتاحك محفوظ)، أو استعد نسختك الاحتياطية.',
-      );
-    }
+    final masterKey = await _unlockMasterKey(auth: auth, keys: keys, unlock: unlock);
 
     // 3) نفس المفتاح الرئيسي، مغلفاً بالكود الجديد.
     final rewrapped = Keyring.rewrapPassword(
@@ -1485,19 +1479,139 @@ class AccountService {
   }
 
   /// يفتح المفتاح الرئيسي بغلاف الجهاز إن كان هذا الجهاز قد استخدمه سابقاً.
-  Future<Uint8List?> _openWithThisDevice(SupabaseSession auth) async {
+  /// يفتح المفتاح الرئيسي بالمادة المطلوبة، ويرمي رمزاً واضحاً عند الفشل.
+  ///
+  /// لا يُنشئ مفتاحاً ولا يعدّل أي صف: كل الفروع تقرأ فقط.
+  Future<Uint8List> _unlockMasterKey({
+    required SupabaseSession auth,
+    required WrappedKeySet keys,
+    required RecoveryUnlock unlock,
+  }) async {
+    switch (unlock.kind) {
+      case RecoveryUnlockKind.device:
+        final attempt = await _tryOpenWithThisDevice(auth);
+        if (attempt.key != null) return attempt.key!;
+        throw RecoveryUnlockException(
+          attempt.code,
+          _unlockMessage(attempt.code),
+        );
+
+      case RecoveryUnlockKind.oldPassword:
+        try {
+          return Keyring.openWithPassword(
+            keys: keys,
+            password: unlock.secret,
+            userId: auth.userId,
+          );
+        } on AeadFailure {
+          throw const RecoveryUnlockException(
+            RecoveryUnlockCode.oldCodeWrong,
+            'الكود السري القديم غير صحيح. لم يتغيّر كودك ولم يُمسّ أي بيان. '
+            'جرّب كوداً آخر، أو استخدم مفتاح الاسترجاع.',
+          );
+        }
+
+      case RecoveryUnlockKind.recoveryKey:
+        if (Keyring.parseRecoveryKey(unlock.secret) == null) {
+          throw const RecoveryUnlockException(
+            RecoveryUnlockCode.recoveryKeyInvalid,
+            'نص مفتاح الاسترجاع غير صالح (طوله أو صيغته). لم يتغيّر شيء.',
+          );
+        }
+        try {
+          return Keyring.openWithRecovery(
+            keys: keys,
+            recoveryKeyText: unlock.secret,
+            userId: auth.userId,
+          );
+        } on AeadFailure {
+          throw const RecoveryUnlockException(
+            RecoveryUnlockCode.recoveryKeyWrong,
+            'مفتاح الاسترجاع لا يفتح حزمة هذا الحساب. لم يتغيّر شيء.',
+          );
+        }
+    }
+  }
+
+  /// رسالة عربية لكل رمز — تقول دائماً إن شيئاً لم يتغيّر.
+  String _unlockMessage(String code) {
+    switch (code) {
+      case RecoveryUnlockCode.deviceSecretAbsent:
+        return 'DEV1 — هذا التثبيت لا يحمل سرّ الجهاز الأصلي (حُذف التطبيق أو '
+            'أُعيد تثبيته)، لذلك لا يمكن فتح مفتاحك تلقائياً. لم يتغيّر كودك '
+            'ولم يُمسّ أي بيان. افتح «خيارات متقدمة» وأدخل الكود القديم أو '
+            'مفتاح الاسترجاع.';
+      case RecoveryUnlockCode.deviceBlobMissing:
+        return 'DEV2 — لا يوجد على الخادم غلاف مفتاح لهذا التثبيت. لم يتغيّر '
+            'كودك ولم يُمسّ أي بيان. استخدم «خيارات متقدمة»: الكود القديم أو '
+            'مفتاح الاسترجاع.';
+      case RecoveryUnlockCode.deviceUnwrapFailed:
+        return 'DEV3 — غلاف الجهاز موجود لكنه لا يطابق سرّ هذا التثبيت. لم '
+            'يتغيّر كودك ولم يُمسّ أي بيان. استخدم «خيارات متقدمة».';
+      case RecoveryUnlockCode.deviceNetwork:
+        return 'DEV4 — تعذّر جلب غلاف الجهاز من الخادم (شبكة أو صلاحية). لم '
+            'يتغيّر شيء. تحقّق من الاتصال وأعد المحاولة.';
+      default:
+        return 'تعذّر فتح مفتاح التشفير ($code). لم يتغيّر كودك ولم يُمسّ أي بيان.';
+    }
+  }
+
+  /// يحاول فتح غلاف هذا الجهاز ويعيد السبب الدقيق بدل ابتلاعه.
+  ///
+  /// `createSecret = false`: لا يجوز توليد سرّ جهاز جديد داخل مسار الاسترجاع،
+  /// لأن السرّ الجديد لا يفتح غلافاً قديماً — كان ذلك يولّد فشلاً غامضاً.
+  Future<({Uint8List? key, String code})> _tryOpenWithThisDevice(
+    SupabaseSession auth,
+  ) async {
+    final DatabaseExecutor database;
+    final String deviceId;
+    final Uint8List secret;
     try {
-      final database = await db.database;
-      final deviceId = await DeviceIdentity.ensure(database);
-      final secret = await _deviceSecret(database);
-      final blob = await rest.fetchDeviceKeyBlob(session: auth, deviceId: deviceId);
-      if (blob == null) return null;
-      return Keyring.openForDevice(
-        blob: blob,
-        deviceSecret: secret,
-        userId: auth.userId,
-        deviceId: deviceId,
+      database = await db.database;
+      deviceId = await DeviceIdentity.ensure(database);
+      final stored = await _deviceSecretOrNull(database);
+      if (stored == null) {
+        return (key: null, code: RecoveryUnlockCode.deviceSecretAbsent);
+      }
+      secret = stored;
+    } catch (_) {
+      return (key: null, code: RecoveryUnlockCode.deviceSecretAbsent);
+    }
+
+    final String? blob;
+    try {
+      blob = await rest.fetchDeviceKeyBlob(session: auth, deviceId: deviceId);
+    } on HttpTransportException {
+      return (key: null, code: RecoveryUnlockCode.deviceNetwork);
+    } catch (_) {
+      return (key: null, code: RecoveryUnlockCode.deviceNetwork);
+    }
+    if (blob == null) {
+      return (key: null, code: RecoveryUnlockCode.deviceBlobMissing);
+    }
+    try {
+      return (
+        key: Keyring.openForDevice(
+          blob: blob,
+          deviceSecret: secret,
+          userId: auth.userId,
+          deviceId: deviceId,
+        ),
+        code: RecoveryUnlockCode.ok,
       );
+    } on AeadFailure {
+      return (key: null, code: RecoveryUnlockCode.deviceUnwrapFailed);
+    } catch (_) {
+      return (key: null, code: RecoveryUnlockCode.deviceUnwrapFailed);
+    }
+  }
+
+  /// السرّ المخزَّن فقط — بلا توليد. `null` إن لم يوجد.
+  Future<Uint8List?> _deviceSecretOrNull(DatabaseExecutor database) async {
+    final stored = await log.getState(database, kDeviceSecret);
+    if (stored == null || stored.isEmpty) return null;
+    try {
+      return base64Decode(stored);
     } catch (_) {
       return null;
     }

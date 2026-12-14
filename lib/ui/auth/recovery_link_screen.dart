@@ -4,6 +4,7 @@ import '../../core/theme.dart';
 import '../../data/app_database.dart';
 import '../../data/auth_repository.dart';
 import '../../sync/account_service.dart';
+import '../../sync/recovery_unlock.dart';
 import '../../sync/http_transport.dart';
 import '../widgets.dart';
 import 'auth_scaffold.dart';
@@ -40,14 +41,25 @@ class _RecoveryLinkScreenState extends State<RecoveryLinkScreen> {
   final _password = TextEditingController();
   final _confirm = TextEditingController();
 
+  final _oldCode = TextEditingController();
+  final _recoveryKey = TextEditingController();
+
   bool _busy = false;
   bool _obscure = true;
   String? _error;
+
+  /// مادة فتح المفتاح: الجهاز أولاً، ثم (عند الفشل فقط) ما يملكه المستخدم.
+  RecoveryUnlock _unlock = const RecoveryUnlock.device();
+  bool _showAdvanced = false;
+  int _oldCodeAttempts = 0;
+  String? _unlockCode;
 
   @override
   void dispose() {
     _password.dispose();
     _confirm.dispose();
+    _oldCode.dispose();
+    _recoveryKey.dispose();
     super.dispose();
   }
 
@@ -96,6 +108,7 @@ class _RecoveryLinkScreenState extends State<RecoveryLinkScreen> {
         auth: widget.session,
         newPassword: password,
         deviceName: 'هاتف',
+        unlock: _unlock,
       );
 
       await widget.auth.openSessionFor(local.id);
@@ -109,6 +122,16 @@ class _RecoveryLinkScreenState extends State<RecoveryLinkScreen> {
       ok = true;
       // _AuthGate يفتح نفس القاعدة ويبدأ المزامنة تلقائياً.
       await widget.onAuthenticated(local);
+    } on RecoveryUnlockException catch (e) {
+      if (!mounted) return;
+      if (_unlock.kind == RecoveryUnlockKind.oldPassword) _oldCodeAttempts++;
+      setState(() {
+        _busy = false;
+        _unlockCode = e.code;
+        _error = e.message;
+        // عند فشل أي مادة، نكشف الخيارات المتقدمة — بلا مسدود.
+        _showAdvanced = true;
+      });
     } on AccountException catch (e) {
       if (!mounted) return;
       setState(() {
@@ -206,6 +229,90 @@ class _RecoveryLinkScreenState extends State<RecoveryLinkScreen> {
               icon: Icons.lock_reset_rounded,
               onPressed: _busy ? null : _save,
             ),
+            if (_unlockCode != null && !_showAdvanced) ...<Widget>[
+              TextButton(
+                onPressed: _busy
+                    ? null
+                    : () => setState(() => _showAdvanced = true),
+                child: const Text('خيارات متقدمة'),
+              ),
+            ],
+            if (_showAdvanced) ...<Widget>[
+              const Divider(height: 26),
+              const Text(
+                'فتح مفتاحك بمادة تملكها',
+                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'إن لم يعد غلاف هذا التثبيت يفتح مفتاحك (حذف التطبيق مثلاً)، '
+                'استخدم ما يملكه حسابك أصلاً. كلاهما يفكّ نفس المفتاح على '
+                'الخادم: لا نُنشئ مفتاحاً ولا نحذف شيئاً.',
+                style: TextStyle(fontSize: 11, height: 1.6, color: kMuted),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _oldCode,
+                enabled: _oldCodeAttempts < 5,
+                obscureText: true,
+                textDirection: TextDirection.ltr,
+                decoration: InputDecoration(
+                  labelText: _oldCodeAttempts >= 5
+                      ? 'توقف بعد 5 محاولات — استخدم مفتاح الاسترجاع'
+                      : 'الكود السري القديم',
+                ),
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton(
+                  onPressed: _busy || _oldCodeAttempts >= 5
+                      ? null
+                      : () {
+                          final code = _oldCode.text;
+                          if (code.length < 4) {
+                            setState(() => _error = 'أدخل الكود القديم أولاً');
+                            return;
+                          }
+                          setState(() {
+                            _unlock = RecoveryUnlock.withOldPassword(code);
+                            _unlockCode = null;
+                          });
+                          _save();
+                        },
+                  child: const Text('استخدم الكود القديم'),
+                ),
+              ),
+              const SizedBox(height: 14),
+              TextField(
+                controller: _recoveryKey,
+                textDirection: TextDirection.ltr,
+                decoration: const InputDecoration(
+                  labelText: 'مفتاح الاسترجاع (كما ظهر عند التسجيل)',
+                ),
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton(
+                  onPressed: _busy
+                      ? null
+                      : () {
+                          final key = _recoveryKey.text.trim();
+                          if (key.isEmpty) {
+                            setState(() => _error = 'أدخل مفتاح الاسترجاع أولاً');
+                            return;
+                          }
+                          setState(() {
+                            _unlock = RecoveryUnlock.withRecoveryKey(key);
+                            _unlockCode = null;
+                          });
+                          _save();
+                        },
+                  child: const Text('استخدم مفتاح الاسترجاع'),
+                ),
+              ),
+            ],
             TextButton(
               onPressed: _busy ? null : widget.onCancel,
               child: const Text('رجوع لتسجيل الدخول'),
