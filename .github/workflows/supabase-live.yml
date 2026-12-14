@@ -11,6 +11,18 @@ on:
         description: 'Only check /.well-known/assetlinks.json on candidate hosts'
         type: boolean
         default: false
+      phone_verify:
+        description: 'Only run the phone-readiness check on an existing test account (no signup)'
+        type: boolean
+        default: false
+      phone_test_email:
+        description: 'Existing test account email (used only when phone_verify=true)'
+        type: string
+        default: 'clean.reset.1797284576025388@hesabati.app'
+      phone_test_password:
+        description: 'Password for that existing test account'
+        type: string
+        default: 'Clean-Reset-2028!'
   push:
     branches:
       - 'arena/a2fb9b3b-hesabati'
@@ -223,9 +235,16 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PHONE_TEST_EMAIL: ${{ inputs.phone_test_email }}
+          PHONE_TEST_PASSWORD: ${{ inputs.phone_test_password }}
         run: |
           # تقرير لكل اختبار (PASS/FAIL/BLOCKED) لا مجرد نجاح/فشل.
-          flutter test test/live/supabase_live_test.dart test/live/clean_reset_cycle_test.dart --reporter json > live.json 2>&1 || true
+          if [ "${{ inputs.phone_verify }}" = "true" ]; then
+            FILES="test/live/phone_ready_verify_test.dart"
+          else
+            FILES="test/live/supabase_live_test.dart test/live/clean_reset_cycle_test.dart"
+          fi
+          flutter test $FILES --reporter json > live.json 2>&1 || true
           python3 tool/live_report.py live.json > live_report.txt || true
           cat live_report.txt
           { echo '### Live Supabase — نتيجة كل اختبار'; echo '```'; cat live_report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
