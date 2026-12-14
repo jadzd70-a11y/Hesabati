@@ -1,14 +1,11 @@
 Hesabati — أحدث حزمة معاينة
 ===========================
-file   : apk/hesabati-preview-v1.1.4+10-arm64.apk
-sha256 : 327efc44b020b4dace2c3e10a06dc8e802ebe95cc6f36794d9d69156bed1d445
+file   : apk/hesabati-preview-v1.1.5+11-arm64.apk
+sha256 : d2072f8c2d1e29e627724ee38f5d61b6ccb56f6e3491ec159b102646249d7df6
 size   : 26,507,412 bytes
-commit : published by CI from branch arena/a2fb9b3b-hesabati (2026-12-13)
-built  : GitHub Actions run 49156190006 · live Supabase 18/18 · gate analyze 168 tests
-package: ma.hesabati.preview (1.1.4+10, arm64-v8a, Android 9+)
-url    : https://github.com/jadzd70-a11y/Hesabati/raw/arena/a2fb9b3b-hesabati/apk/hesabati-preview-v1.1.4+10-arm64.apk
-guide  : docs/RECOVERY_DIRECT_APPLINK_2026-12-13_AR.md
-account: email + secret code · signInWithPassword only
-links  : https://jadzd70-a11y.github.io/auth-callback  (Verified App Link, no page)
-session: verified server-side (/auth/v1/user) BEFORE the new-password screen
-note   : on-device Gmail tap NOT verified by the agent — see guide §6
+built  : GitHub Actions run 49390179042 · gate 174 tests (recovery_unlock suite included)
+package: ma.hesabati.preview (1.1.5+11, arm64-v8a, Android 9+)
+url    : https://github.com/jadzd70-a11y/Hesabati/raw/arena/a2fb9b3b-hesabati/apk/hesabati-preview-v1.1.5%2B11-arm64.apk
+guide  : docs/RECOVERY_UNLOCK_FIX_2026-12-14_AR.md
+links  : https://jadzd70-a11y.github.io/auth-callback (Verified App Link, no page)
+unlock : device envelope -> else DEV1..DEV4 codes + advanced (old code / recovery key)
