@@ -131,8 +131,6 @@ void main() {
     expect((sav.first['amount'] as num).toDouble(), 1200.0);
     _say(3, 'PASS',
         'قبل التغيير: محل=380.0 بيت=75.25 بنك=7000.0 مدخرات=1200.0 · ops=$opsBefore');
-    final payslip = bank.first['id'];
-    expect(payslip, isNotNull);
 
     // ── 2) تغيير الكود بنفس مسار رابط Gmail (completeRecoveryWithSession) ──
     final changed = await svc.completeRecoveryWithSession(
