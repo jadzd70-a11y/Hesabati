@@ -15,6 +15,7 @@ import '../data/app_database.dart';
 import '../core/ids.dart';
 import 'http_transport.dart';
 import 'recovery_redirect.dart';
+import 'recovery_unlock.dart';
 import 'identity.dart';
 import 'registration_journal.dart';
 import 'keystore.dart';
