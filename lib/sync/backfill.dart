@@ -29,6 +29,12 @@ class LedgerBackfill {
   /// مفتاح الحالة: وجوده يعني أن التعبئة نُفِّذت (لا تُعاد أبداً).
   static const String stateKey = 'sync_backfill_v1';
 
+  /// **بوابة الموافقة**: لا تُشغَّل التعبئة تلقائياً في التطبيق قبل موافقة
+  /// صريحة على رفع بيانات الحساب الحقيقي. تُفتح عند البناء فقط بـ
+  /// `--dart-define=HESABATI_BACKFILL=true` (أو عبر `run()` صراحةً في اختبار).
+  static const bool autoEnabled =
+      bool.fromEnvironment('HESABATI_BACKFILL', defaultValue: false);
+
   /// سقف صفوف `audit_log` المشمولة: ما قبله يبقى محلياً فقط (مقصود وموثّق،
   /// حتى لا يتحول أول رفع إلى مئات الكيلوبايتات على شبكة ضعيفة).
   final int auditLimit;

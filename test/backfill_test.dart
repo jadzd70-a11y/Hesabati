@@ -107,6 +107,15 @@ void main() {
     await service.close();
   });
 
+  test('التعبئة لا تُشغَّل تلقائياً قبل موافقة صريحة', () {
+    expect(
+      LedgerBackfill.autoEnabled,
+      isFalse,
+      reason: 'رفع بيانات الحساب الحقيقي يجب أن يبقى بموافقة صريحة '
+          '(--dart-define=HESABATI_BACKFILL=true عند البناء)',
+    );
+  });
+
   test('الخطة (قراءة فقط) تُظهر ما سيُرفع قبل أي كتابة', () async {
     final service = await newService('plan');
     final db = await service.database;

@@ -175,11 +175,14 @@ class SyncCoordinator {
       );
       final engine = SyncEngine(service: service, transport: transport, log: log);
       // قبل الجولة: تحويل الصفوف القديمة (بلا سجل عمليات) إلى عمليات قابلة
-      // للرفع — مرة واحدة لكل قاعدة.
-      try {
-        await const LedgerBackfill().run(db);
-      } catch (_) {
-        // فشل التعبئة لا يمنع المزامنة؛ يُعاد في الجولة التالية.
+      // للرفع — مرة واحدة لكل قاعدة، **وبوابة موافقة صريحة** كي لا تُرفع
+      // بيانات حساب حقيقي بلا إذن (انظر LedgerBackfill.autoEnabled).
+      if (LedgerBackfill.autoEnabled) {
+        try {
+          await const LedgerBackfill().run(db);
+        } catch (_) {
+          // فشل التعبئة لا يمنع المزامنة؛ يُعاد في الجولة التالية.
+        }
       }
 
       final report = await engine.syncNow(userId: account.userId);
