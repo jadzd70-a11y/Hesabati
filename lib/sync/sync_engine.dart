@@ -171,6 +171,10 @@ class SyncEngine {
 
   /// جداول مسموح بكتابتها من السحابة، ومفتاح كل جدول.
   /// أي كيان خارج هذه القائمة يُرفض — السحابة لا تكتب في جداول عشوائية.
+  /// المفاتيح المسموح بمزامنتها من جدول `meta`. أي مفتاح آخر (اللغة، السمة،
+  /// أعلام محلية) يبقى على جهازه ولا يُطبَّق من السحابة.
+  static const Set<String> syncableMetaKeys = <String>{'opening_start_date'};
+
   static const Map<String, String> entityKeys = <String, String>{
     'shop_days': 'date',
     'openings': 'box',
@@ -304,6 +308,14 @@ class SyncEngine {
       if (keyColumn == null) {
         // كيان لا تعرفه هذه النسخة: لا يُطبَّق ولا يُحفظ ⇒ يُحجب عن المؤشّر.
         unapplied.add(op.hlc);
+        skipped++;
+        continue;
+      }
+
+      // 3) `meta`: مفتاح واحد فقط يُزامن — كي لا يغيّر جهازٌ إعدادات جهاز آخر.
+      if (op.entity == 'meta' && !syncableMetaKeys.contains(op.entityKey)) {
+        await log.markReceived(txn, op);
+        await _history(txn, op, change: 'ignored_local_meta');
         skipped++;
         continue;
       }

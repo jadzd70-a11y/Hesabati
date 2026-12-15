@@ -588,6 +588,17 @@ class LedgerRepository {
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
       await _service.audit(txn, 'meta', 'set', 'opening_start_date=${isoStartDate.trim()}');
+      // تاريخ بداية التقارير يُزامن: بدونه تختلف التقارير بين الأجهزة.
+      await _recorder.record(
+        txn,
+        entity: 'meta',
+        entityKey: 'opening_start_date',
+        type: OpType.insert,
+        after: <String, Object?>{
+          'key': 'opening_start_date',
+          'value': isoStartDate.trim(),
+        },
+      );
     });
   }
 
@@ -635,16 +646,40 @@ class LedgerRepository {
         );
       }
 
+      Future<void> recordOpening(String box, double amount) async {
+        await _recorder.record(
+          txn,
+          entity: 'openings',
+          entityKey: box,
+          type: OpType.insert,
+          after: <String, Object?>{'box': box, 'amount': amount},
+        );
+      }
+
       await putBox('shop', sVal);
+      await recordOpening('shop', sVal);
       await putBox('home', hVal);
+      await recordOpening('home', hVal);
       await putBox('bank', bVal);
+      await recordOpening('bank', bVal);
       if (svVal != null) {
         await putBox('savings', svVal);
+        await recordOpening('savings', svVal);
       }
       await txn.insert(
         'meta',
         {'key': 'opening_start_date', 'value': startDate.trim()},
         conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+      await _recorder.record(
+        txn,
+        entity: 'meta',
+        entityKey: 'opening_start_date',
+        type: OpType.insert,
+        after: <String, Object?>{
+          'key': 'opening_start_date',
+          'value': startDate.trim(),
+        },
       );
       await _service.audit(
         txn,
@@ -671,6 +706,13 @@ class LedgerRepository {
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
       await _service.audit(txn, 'openings', 'set', '$box=$value');
+      await _recorder.record(
+        txn,
+        entity: 'openings',
+        entityKey: box,
+        type: OpType.insert,
+        after: <String, Object?>{'box': box, 'amount': value},
+      );
     });
   }
 
