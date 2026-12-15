@@ -1,5 +1,6 @@
 import 'package:sqflite/sqflite.dart';
 
+import '../core/ids.dart';
 import '../services/profit_calculator.dart';
 import '../sync/op_log.dart';
 import '../sync/op_recorder.dart';
@@ -328,6 +329,26 @@ class ShopRepository {
         existing.isEmpty ? 'create' : 'update',
         'date=$date cashToday=$cash (independent of lacis)',
       );
+
+      // سجل للمزامنة: «كاش اليوم» جزء من صف اليوم نفسه (daily_profit).
+      final dayRow = <String, Object?>{
+        'date': date,
+        'lacis': existing.isEmpty ? 0.0 : (existing.first['lacis'] as num).toDouble(),
+        'worker': existing.isEmpty ? 0.0 : (existing.first['worker'] as num).toDouble(),
+        'daily_profit': cash,
+        'created_at':
+            existing.isEmpty ? now : (existing.first['created_at'] as String? ?? now),
+        'updated_at': now,
+      };
+      await _recorder.record(
+        txn,
+        entity: 'shop_days',
+        entityKey: date,
+        type: existing.isEmpty ? OpType.insert : OpType.update,
+        before: existing.isEmpty ? null : existing.first,
+        after: dayRow,
+      );
+
       await _syncShopToHomeTransfer(txn, date: date, cashToday: cash, now: now, note: note);
     });
   }
@@ -404,6 +425,26 @@ class ShopRepository {
         'transfer_shop_to_home',
         'date=$date amount=$value newLacis=$newLacis newProfit=$newProfit',
       );
+
+      // سجل للمزامنة: التحويل يغيّر صف اليوم (lacis + daily_profit). أما صف
+      // `transfers` المشتق (`shop_to_home`) فلا يُسجَّل — يُبنى على كل جهاز.
+      final dayRow = <String, Object?>{
+        'date': date,
+        'lacis': newLacis,
+        'worker': currentWorker,
+        'daily_profit': newProfit,
+        'created_at':
+            existing.isEmpty ? now : (existing.first['created_at'] as String? ?? now),
+        'updated_at': now,
+      };
+      await _recorder.record(
+        txn,
+        entity: 'shop_days',
+        entityKey: date,
+        type: existing.isEmpty ? OpType.insert : OpType.update,
+        before: existing.isEmpty ? null : existing.first,
+        after: dayRow,
+      );
     });
   }
 
@@ -431,14 +472,25 @@ class ShopRepository {
       throw const HesabatiException('المبلغ يجب أن يكون أكبر من الصفر');
     }
     final db = await _service.database;
+    final uid = uuidV4();
+    final row = <String, Object?>{
+      'uuid': uid,
+      'date': date,
+      'amount': value,
+      'note': note == null || note.trim().isEmpty ? null : note.trim(),
+      'created_at': DateTime.now().toIso8601String(),
+    };
     await db.transaction((txn) async {
-      await txn.insert(table, {
-        'date': date,
-        'amount': value,
-        'note': note == null || note.trim().isEmpty ? null : note.trim(),
-        'created_at': DateTime.now().toIso8601String(),
-      });
+      await txn.insert(table, row);
       await _service.audit(txn, table, 'insert', 'date=$date amount=$value');
+      // كان هذا الموضع بلا سجل مزامنة ⇒ مصاريف/سلع المحل لا تغادر الجهاز أبداً.
+      await _recorder.record(
+        txn,
+        entity: table,
+        entityKey: uid,
+        type: OpType.insert,
+        after: row,
+      );
     });
   }
 
@@ -447,26 +499,55 @@ class ShopRepository {
     if (!value.isFinite || value <= 0) {
       throw const HesabatiException('المبلغ يجب أن يكون أكبر من الصفر');
     }
+    final cleanNote = note == null || note.trim().isEmpty ? null : note.trim();
     final db = await _service.database;
     await db.transaction((txn) async {
+      // الصف يُقرأ قبل التعديل: لازمة لالتقاط `uuid` ولقطة `before`.
+      final rows = await txn.query(table, where: 'id = ?', whereArgs: [id], limit: 1);
+      if (rows.isEmpty) {
+        throw const HesabatiException('السجل غير موجود');
+      }
+      final before = Map<String, Object?>.from(rows.first);
+      var uid = before['uuid'] as String?;
+      if (uid == null || uid.isEmpty) {
+        uid = uuidV4();
+        await txn.update(table, {'uuid': uid}, where: 'id = ?', whereArgs: [id]);
+      }
       await txn.update(
         table,
-        {
-          'amount': value,
-          'note': note == null || note.trim().isEmpty ? null : note.trim(),
-        },
+        {'amount': value, 'note': cleanNote},
         where: 'id = ?',
         whereArgs: [id],
       );
       await _service.audit(txn, table, 'update', 'id=$id amount=$value');
+      await _recorder.record(
+        txn,
+        entity: table,
+        entityKey: uid,
+        type: OpType.update,
+        before: before,
+        after: <String, Object?>{...before, 'uuid': uid, 'amount': value, 'note': cleanNote},
+      );
     });
   }
 
   Future<void> _deleteEntry(String table, int id) async {
     final db = await _service.database;
     await db.transaction((txn) async {
+      final rows = await txn.query(table, where: 'id = ?', whereArgs: [id], limit: 1);
+      final before = rows.isEmpty ? null : Map<String, Object?>.from(rows.first);
       await txn.delete(table, where: 'id = ?', whereArgs: [id]);
       await _service.audit(txn, table, 'delete', 'id=$id');
+      if (before != null) {
+        final uid = (before['uuid'] as String?)?.trim();
+        await _recorder.record(
+          txn,
+          entity: table,
+          entityKey: (uid == null || uid.isEmpty) ? 'id:$id' : uid,
+          type: OpType.delete,
+          before: before,
+        );
+      }
     });
   }
 
