@@ -107,6 +107,32 @@ void main() {
     await service.close();
   });
 
+  test('الخطة (قراءة فقط) تُظهر ما سيُرفع قبل أي كتابة', () async {
+    final service = await newService('plan');
+    final db = await service.database;
+    await seedLegacyRows(service);
+
+    final plan = await const LedgerBackfill().plan(db);
+    expect(plan, <String, int>{
+      'shop_expenses': 1,
+      'shop_goods': 1,
+      'openings': 1,
+      'meta': 1,
+      'shop_days': 1,
+      'audit_log': 1,
+    });
+    // الخطة لا تكتب شيئاً: لا عمليات ولا تعبئة نُفِّذت.
+    expect(await db.query('_ops'), isEmpty);
+    expect(await const LedgerBackfill().plan(db), plan,
+        reason: 'الخطة يجب أن تكون ثابتة قبل التنفيذ');
+
+    // بعد التنفيذ لا يبقى شيء للرفع.
+    await const LedgerBackfill().run(db);
+    expect(await const LedgerBackfill().plan(db), isEmpty);
+
+    await service.close();
+  });
+
   test('إعادة التشغيل لا تُضاعف شيئاً (مفتاح الحالة + فحص السجلات)', () async {
     final service = await newService('b');
     final db = await service.database;

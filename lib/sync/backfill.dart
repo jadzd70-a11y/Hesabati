@@ -175,6 +175,64 @@ class LedgerBackfill {
     return written;
   }
 
+  /// **خطة قراءة فقط** لما سترفعه التعبئة — بلا أي كتابة.
+  ///
+  /// تُستخدم لموافقة المستخدم قبل أول رفع لبياناته الحقيقية: تُعرض الأعداد
+  /// ومصدرها، ثم يُنفَّذ `run` بعد الموافقة.
+  Future<Map<String, int>> plan(Database db) async {
+    final out = <String, int>{};
+    if ((await const OpLog().getState(db, stateKey))?.isNotEmpty == true) {
+      return out; // نُفِّذت سابقاً ⇒ لا شيء سيُرفع.
+    }
+    for (final table in const <String>['shop_expenses', 'shop_goods']) {
+      var count = 0;
+      for (final row in await db.query(table)) {
+        final uid = (row['uuid'] as String?)?.trim() ?? '';
+        final key = uid.isEmpty ? 'pending-uuid:${row['id']}' : uid;
+        if (!await _known(db, table, key)) count++;
+      }
+      if (count > 0) out[table] = count;
+    }
+    var openings = 0;
+    for (final row in await db.query('openings')) {
+      final box = (row['box'] as String?)?.trim() ?? '';
+      if (box.isNotEmpty && !await _known(db, 'openings', box)) openings++;
+    }
+    if (openings > 0) out['openings'] = openings;
+
+    final metaRows = await db.query(
+      'meta',
+      where: 'key = ?',
+      whereArgs: const <Object?>['opening_start_date'],
+      limit: 1,
+    );
+    if (metaRows.isNotEmpty &&
+        !await _known(db, 'meta', 'opening_start_date')) {
+      out['meta'] = 1;
+    }
+
+    var days = 0;
+    for (final row in await db.query('shop_days')) {
+      final date = (row['date'] as String?)?.trim() ?? '';
+      if (date.isNotEmpty && !await _known(db, 'shop_days', date)) days++;
+    }
+    if (days > 0) out['shop_days'] = days;
+
+    final audits = await db.rawQuery(
+      'SELECT uuid, id FROM audit_log ORDER BY id DESC LIMIT ?',
+      <Object?>[auditLimit],
+    );
+    var auditCount = 0;
+    for (final row in audits) {
+      final uid = (row['uuid'] as String?)?.trim() ?? '';
+      final key = uid.isEmpty ? 'pending-uuid:${row['id']}' : uid;
+      if (!await _known(db, 'audit_log', key)) auditCount++;
+    }
+    if (auditCount > 0) out['audit_log'] = auditCount;
+
+    return out;
+  }
+
   /// هل يوجد سجل عملية سابق لنفس الصف؟ (يمنع أي مضاعفة عند إعادة المحاولة)
   static Future<bool> _known(
     DatabaseExecutor db,
