@@ -133,8 +133,41 @@ class OpRecorder {
     }
     final device = cached ?? await DeviceIdentity.ensure(db);
     _deviceId = device;
-    _clock ??= HlcClock(deviceId: device);
+    _clock ??= await _seededClock(db, device);
     return device;
+  }
+
+  /// ساعة تبدأ من **أعلى HLC معروف على هذا الجهاز** لا من الصفر.
+  ///
+  /// بلا هذا التهيئة: إعادة تشغيل التطبيق (أو رجوع ساعة الجهاز) تُنتج قيماً
+  /// أدنى من عمليات موجودة فعلاً، والسحب يستخدم `hlc > since` حصرياً ⇒
+  /// العمليات الجديدة لا تُرى على الأجهزة الأخرى أبداً.
+  Future<HlcClock> _seededClock(DatabaseExecutor db, String device) async {
+    final clock = HlcClock(deviceId: device);
+    String? highest;
+
+    try {
+      final rows = await db.rawQuery('SELECT hlc FROM _ops ORDER BY hlc DESC LIMIT 1');
+      if (rows.isNotEmpty) {
+        final value = rows.first['hlc'];
+        if (value is String && value.isNotEmpty) highest = value;
+      }
+    } catch (_) {
+      // قاعدة قديمة بلا جدول `_ops` — لا شيء نُهيّئ منه.
+    }
+
+    try {
+      // آخر HLC سُحب من الخادم مرشّح أيضاً: قد يكون أكبر من كل عملياتنا المحلية.
+      final pulled = await const OpLog().getState(db, OpLog.lastPulledKey);
+      if (pulled != null && pulled.isNotEmpty && (highest == null || pulled.compareTo(highest) > 0)) {
+        highest = pulled;
+      }
+    } catch (_) {}
+
+    if (highest != null) {
+      clock.observe(Hlc.decode(highest));
+    }
+    return clock;
   }
 
   /// يحوّل الصف إلى قيم قابلة لـJSON (يحذف القيم غير المدعومة).

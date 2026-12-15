@@ -62,7 +62,7 @@ class CloudSyncTransport implements SyncTransport {
   }
 
   @override
-  Future<List<Map<String, Object?>>> pull({
+  Future<PullResult> pull({
     required String userId,
     String? sinceHlc,
   }) async {
@@ -70,7 +70,9 @@ class CloudSyncTransport implements SyncTransport {
     final res = await http.post(_u('/sync/pull'), headers: _h,
         body: jsonEncode({'user': userId, 'since': sinceHlc}));
     final json = jsonDecode(res.body) as Map<String, dynamic>;
-    return (json['ops'] as List).map((e) => (e as Map).cast<String, Object?>()).toList();
+    return PullResult(
+      rows: (json['ops'] as List).map((e) => (e as Map).cast<String, Object?>()).toList(),
+    );
   }
 }
 

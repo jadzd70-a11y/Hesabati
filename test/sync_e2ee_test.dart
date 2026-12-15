@@ -84,7 +84,7 @@ void main() {
     final report = await engine.syncNow(userId: 'user-1');
     expect(report.pushed, 1);
 
-    final stored = await transport.pull(userId: 'user-1');
+    final stored = (await transport.pull(userId: 'user-1')).rows;
     final raw = jsonEncode(stored);
     expect(raw.contains('1234.5'), isFalse, reason: 'لا مبلغ صريح على الخادم');
     expect(raw.contains('home_income'), isTrue, reason: 'الميتاداتا وحدها مرئية');
@@ -234,7 +234,7 @@ void main() {
     await ea.syncNow(userId: 'user-1');
 
     // نفس الصفوف تصل إلى حساب آخر (خلل خادم مفترض): لا تُطبَّق ولا تُفكّ.
-    final stolen = await transport.pull(userId: 'user-1');
+    final stolen = (await transport.pull(userId: 'user-1')).rows;
     for (final row in stolen) {
       transport.seed('user-2', row);
     }

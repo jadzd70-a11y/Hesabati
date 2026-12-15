@@ -91,9 +91,12 @@ class HlcClock {
     return _last;
   }
 
-  /// استيعاب قيمة وصلت من جهاز آخر: نضمن أن ما سيصدر لاحقاً أكبر منها.
-  Hlc observe(Hlc remote) {
-    final nowMs = DateTime.now().millisecondsSinceEpoch;
+  /// استيعاب قيمة موجودة (من جهاز آخر أو من سجل هذا الجهاز بعد إعادة تشغيل):
+  /// نضمن أن ما سيصدر لاحقاً أكبر منها.
+  ///
+  /// [wallClock] للتشخيص والاختبار فقط؛ الإنتاج يقرأ ساعة الجهاز.
+  Hlc observe(Hlc remote, {DateTime? wallClock}) {
+    final nowMs = (wallClock ?? DateTime.now()).millisecondsSinceEpoch;
     final physical = math.max(nowMs, math.max(_last.physicalMs, remote.physicalMs));
     if (remote.physicalMs > nowMs + _skewToleranceMs) {
       // جهاز آخر يسبقنا بفارق كبير — نرصد ولا نعتمد.

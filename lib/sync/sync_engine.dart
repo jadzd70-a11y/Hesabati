@@ -20,6 +20,23 @@ import '../data/app_database.dart';
 import 'e2ee_payload.dart';
 import 'op_log.dart';
 
+/// نتيجة سحب واحدة.
+///
+/// [rows] ما نجح فكّ تشفيره فقط. [unreadableHlcs] عمليات وصلت ولم تُقرأ
+/// (تشفير لا يفتح بمفتاح هذا الحساب، أو حقل ناقص). تُعيدها النقلة صراحةً
+/// كي **لا يتقدّم مؤشّر السحب فوقها** فتُفقد إلى الأبد.
+class PullResult {
+  final List<Map<String, Object?>> rows;
+  final List<String> unreadableHlcs;
+
+  const PullResult({
+    this.rows = const <Map<String, Object?>>[],
+    this.unreadableHlcs = const <String>[],
+  });
+
+  bool get hasUnreadable => unreadableHlcs.isNotEmpty;
+}
+
 /// نقل العمليات إلى الخادم. التطبيق الحقيقي يستخدم HTTP؛ الاختبارات تستخدم ذاكرة.
 abstract class SyncTransport {
   /// يرفع العمليات ويعيد معرّفات ما قُبل منها.
@@ -29,7 +46,7 @@ abstract class SyncTransport {
   });
 
   /// يجلب العمليات الأحدث من [sinceHlc] (حصرياً).
-  Future<List<Map<String, Object?>>> pull({
+  Future<PullResult> pull({
     required String userId,
     String? sinceHlc,
   });
@@ -41,6 +58,7 @@ class SyncReport {
   final int applied;
   final int skipped;
   final int conflicts;
+  final int unreadable;
   final bool offline;
   final String? error;
 
@@ -49,6 +67,7 @@ class SyncReport {
     this.applied = 0,
     this.skipped = 0,
     this.conflicts = 0,
+    this.unreadable = 0,
     this.offline = false,
     this.error,
   });
@@ -63,11 +82,16 @@ class ApplyOutcome {
   final int conflicts;
   final String? maxHlc;
 
+  /// عمليات **لم تُطبَّق ولم تُحفظ** (كيان غير معروف أو حمولة ناقصة).
+  /// المؤشّر لا يتجاوزها، وإلا فُقدت بلا أي أثر.
+  final List<String> unappliedHlcs;
+
   const ApplyOutcome({
     this.applied = 0,
     this.skipped = 0,
     this.conflicts = 0,
     this.maxHlc,
+    this.unappliedHlcs = const <String>[],
   });
 }
 
@@ -88,6 +112,62 @@ class SyncEngine {
   final Uint8List? masterKey;
 
   E2eePayload? get _codec => masterKey == null ? null : E2eePayload(masterKey: masterKey!);
+
+  /// مفتاح حالة تشخيصي: آخر عمليات حُجبت عن التطبيق (بلا فقدان).
+  static const String unreadableKey = 'unreadable_hlcs';
+
+  /// مؤشّر السحب التالي.
+  ///
+  /// القاعدة: نتقدّم فوق كل عملية **حُفظت أو طُبّقت**، ولا نتجاوز أي عملية
+  /// **لم تُحفظ** (فشل فك تشفير، كيان غير معروف، حمولة ناقصة) — وإلا صارت
+  /// غير قابلة للجلب مرة أخرى (`hlc > since` حصري) وفُقدت بصمت.
+  static String? advanceCursor({
+    String? current,
+    required Iterable<String> seen,
+    required Iterable<String> blocked,
+  }) {
+    String? maxSeen;
+    for (final h in seen) {
+      if (h.isEmpty) continue;
+      if (maxSeen == null || h.compareTo(maxSeen) > 0) maxSeen = h;
+    }
+
+    final blockers = blocked.where((h) => h.isNotEmpty).toList(growable: false)..sort();
+
+    String? next;
+    if (blockers.isEmpty) {
+      next = maxSeen;
+    } else {
+      final minBlocked = blockers.first;
+      for (final h in seen) {
+        if (h.isEmpty) continue;
+        if (h.compareTo(minBlocked) < 0 && (next == null || h.compareTo(next) > 0)) {
+          next = h;
+        }
+      }
+    }
+
+    // المؤشّر لا يرجع إلى الخلف أبداً (وإلا أُعيد جلب كل التاريخ كل جولة).
+    if (current != null &&
+        current.isNotEmpty &&
+        (next == null || next.compareTo(current) < 0)) {
+      return current;
+    }
+    return next ?? current;
+  }
+
+  /// يسجّل المحجوب في حالة المزامنة (تشخيص مرئي، لا يغيّر أي بيانات).
+  Future<void> _noteUnreadable(DatabaseExecutor db, List<String> blocked) async {
+    try {
+      final unique = blocked.where((h) => h.isNotEmpty).toSet().toList()..sort();
+      final encoded = unique.isEmpty ? '' : jsonEncode(unique);
+      final previous = await log.getState(db, unreadableKey) ?? '';
+      if (previous == encoded) return;
+      await log.putState(db, unreadableKey, encoded);
+    } catch (_) {
+      // حالة تشخيصية فقط — لا تُسقط جولة المزامنة.
+    }
+  }
 
   /// جداول مسموح بكتابتها من السحابة، ومفتاح كل جدول.
   /// أي كيان خارج هذه القائمة يُرفض — السحابة لا تكتب في جداول عشوائية.
@@ -126,12 +206,16 @@ class SyncEngine {
       }
 
       final since = await log.getState(db, OpLog.lastPulledKey);
-      final incomingRaw = await transport.pull(userId: userId, sinceHlc: since);
-      // فك التشفير هنا: ما لا يُفتح بحساب هذا المستخدم يُتجاهل ولا يُطبَّق أبداً.
+      final pulled = await transport.pull(userId: userId, sinceHlc: since);
+      // عمليات حجبها النقل (تشفير لا يفتح) — لا تُطبَّق ولا يتقدّم المؤشّر فوقها.
+      final blocked = <String>[...pulled.unreadableHlcs];
+
+      // فك التشفير هنا أيضاً: ما لا يُفتح بحساب هذا المستخدم لا يُطبَّق أبداً،
+      // لكنه يُحتسب محجوباً كي يُعاد جلبه بعد إصلاح المفتاح/البيانات.
       final codec = _codec;
       final readable = <Map<String, Object?>>[];
       var undecryptable = 0;
-      for (final row in incomingRaw) {
+      for (final row in pulled.rows) {
         if (codec == null) {
           readable.add(row);
           continue;
@@ -140,14 +224,24 @@ class SyncEngine {
           readable.add(codec.openOp(row, userId: userId));
         } catch (_) {
           undecryptable++;
+          final hlc = row['hlc'];
+          if (hlc is String && hlc.isNotEmpty) blocked.add(hlc);
         }
       }
+
       final incoming = readable.map(OpRecord.fromJson).toList(growable: false);
       final outcome = await applyIncoming(db, incoming);
+      blocked.addAll(outcome.unappliedHlcs);
 
-      if (outcome.maxHlc != null) {
-        await log.putState(db, OpLog.lastPulledKey, outcome.maxHlc);
+      final nextCursor = advanceCursor(
+        current: since,
+        seen: incoming.map((o) => o.hlc),
+        blocked: blocked,
+      );
+      if (nextCursor != null && nextCursor != since) {
+        await log.putState(db, OpLog.lastPulledKey, nextCursor);
       }
+      await _noteUnreadable(db, blocked);
       await log.putState(
         db,
         OpLog.lastSyncKey,
@@ -159,6 +253,7 @@ class SyncEngine {
         applied: outcome.applied,
         skipped: outcome.skipped + undecryptable,
         conflicts: outcome.conflicts,
+        unreadable: blocked.toSet().length,
       );
     } catch (e) {
       // بلا شبكة: لا نُفقد شيئاً، العمليات تبقى pending.
@@ -190,6 +285,9 @@ class SyncEngine {
     var skipped = 0;
     var conflicts = 0;
     String? maxHlc;
+    // عمليات لم تُطبَّق ولم تُحفظ (كيان غير معروف / حمولة ناقصة): تُحجب عن
+    // المؤشّر كي تُعاد محاولتها، بدل أن تُتجاوز إلى الأبد.
+    final unapplied = <String>[];
 
     for (final op in ops) {
       if (maxHlc == null || op.hlc.compareTo(maxHlc) > 0) {
@@ -204,6 +302,8 @@ class SyncEngine {
 
       final keyColumn = entityKeys[op.entity];
       if (keyColumn == null) {
+        // كيان لا تعرفه هذه النسخة: لا يُطبَّق ولا يُحفظ ⇒ يُحجب عن المؤشّر.
+        unapplied.add(op.hlc);
         skipped++;
         continue;
       }
@@ -243,6 +343,7 @@ class SyncEngine {
       } else {
         final payload = op.payload;
         if (payload == null) {
+          unapplied.add(op.hlc);
           skipped++;
           continue;
         }
@@ -301,6 +402,7 @@ class SyncEngine {
       skipped: skipped,
       conflicts: conflicts,
       maxHlc: maxHlc,
+      unappliedHlcs: unapplied,
     );
   }
 
@@ -395,17 +497,19 @@ class InMemorySyncTransport implements SyncTransport {
   }
 
   @override
-  Future<List<Map<String, Object?>>> pull({
+  Future<PullResult> pull({
     required String userId,
     String? sinceHlc,
   }) async {
     pullCalls++;
     if (!online) throw StateError('offline');
     final bucket = _store[userId] ?? const <Map<String, Object?>>[];
-    if (sinceHlc == null) return bucket;
-    return bucket
-        .where((o) => (o['hlc'] as String).compareTo(sinceHlc) > 0)
-        .toList(growable: false);
+    if (sinceHlc == null) return PullResult(rows: bucket);
+    return PullResult(
+      rows: bucket
+          .where((o) => (o['hlc'] as String).compareTo(sinceHlc) > 0)
+          .toList(growable: false),
+    );
   }
 
   /// يزرع عملية كأنها جاءت من جهاز آخر.

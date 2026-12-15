@@ -31,12 +31,12 @@ class MemoryTransport implements SyncTransport {
   }
 
   @override
-  Future<List<Map<String, Object?>>> pull({
+  Future<PullResult> pull({
     required String userId,
     String? sinceHlc,
   }) async {
     if (!online) throw StateError('offline');
-    return List<Map<String, Object?>>.from(store[userId] ?? const []);
+    return PullResult(rows: List<Map<String, Object?>>.from(store[userId] ?? const []));
   }
 }
 

@@ -635,28 +635,45 @@ class SupabaseSyncTransport implements SyncTransport {
   }
 
   @override
-  Future<List<Map<String, Object?>>> pull({
+  Future<PullResult> pull({
     required String userId,
     String? sinceHlc,
   }) async {
     final rows = await client.pullOps(session: session, sinceHlc: sinceHlc);
     final out = <Map<String, Object?>>[];
+    final unreadable = <String>[];
+
     for (final row in rows) {
+      final hlc = row['hlc'];
+      final hlcText = hlc is String ? hlc : '';
+
       final cipher = row['ciphertext'];
-      if (cipher is! String) continue;
-      final envelope = open(cipher);
-      out.add(<String, Object?>{
-        'op_id': row['op_id'],
-        'device_id': row['device_id'],
-        'hlc': row['hlc'],
-        'entity': envelope['entity'],
-        'entity_key': envelope['entity_key'],
-        'op_type': envelope['op_type'],
-        'op_group': envelope['op_group'],
-        'payload': envelope['payload'],
-        'created_at': row['created_at'] ?? '',
-      });
+      if (cipher is! String) {
+        // ميتاداتا ناقصة: لا نستطيع فتحها ولا تجاهلها — تُحجب عن المؤشّر.
+        if (hlcText.isNotEmpty) unreadable.add(hlcText);
+        continue;
+      }
+
+      try {
+        final envelope = open(cipher);
+        out.add(<String, Object?>{
+          'op_id': row['op_id'],
+          'device_id': row['device_id'],
+          'hlc': hlc,
+          'entity': envelope['entity'],
+          'entity_key': envelope['entity_key'],
+          'op_type': envelope['op_type'],
+          'op_group': envelope['op_group'],
+          'payload': envelope['payload'],
+          'created_at': row['created_at'] ?? '',
+        });
+      } catch (_) {
+        // عملية واحدة لا تُفتح يجب ألا تُسقط الجولة كلها. تُعاد محجوبة
+        // كي يُعاد جلبها بعد إصلاح السبب، ولا يتقدّم المؤشّر فوقها.
+        if (hlcText.isNotEmpty) unreadable.add(hlcText);
+      }
     }
-    return out;
+
+    return PullResult(rows: out, unreadableHlcs: unreadable);
   }
 }
