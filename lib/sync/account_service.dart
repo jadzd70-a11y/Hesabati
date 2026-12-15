@@ -805,8 +805,36 @@ class AccountService {
   /// يُمسح: رموز الجلسة، سرّ الجهاز، معرّف المستخدم السحابي، وسجلّ الأجهزة.
   /// يبقى: كل سجل مالي، وكل عملية معلّقة، والملفات المشفّرة محلياً.
   /// بعدها تصبح المزامنة متوقفة حتى يعيد المستخدم الربط بكلمة المرور.
-  Future<void> signOut() async {
+  /// جلسة الخادم الحالية من الحالة المحلية (بلا فكّ لوغاريتمات إضافية).
+  Future<SupabaseSession?> _currentServerSession(DatabaseExecutor database) async {
+    final userId = await log.getState(database, kUserId) ?? '';
+    final token = await _openToken(await log.getState(database, kAccessToken) ?? '');
+    if (userId.isEmpty || token.isEmpty) return null;
+    return SupabaseSession(
+      accessToken: token,
+      refreshToken:
+          await _openToken(await log.getState(database, kRefreshToken) ?? ''),
+      userId: userId,
+      email: await log.getState(database, kEmail) ?? '',
+    );
+  }
+
+  /// خروج حقيقي: **يُلغي الجلسة على الخادم** ثم يمسح الحالة المحلية.
+  ///
+  /// [remote] خطأ الشبكة لا يمنع الخروج المحلي (المستخدم يريد الخروج الآن)؛
+  /// لا يُمسّ أي مفتاح ولا أي صف مالي.
+  Future<void> signOut({bool remote = true}) async {
     final database = await db.database;
+    if (remote) {
+      final session = await _currentServerSession(database);
+      if (session != null) {
+        try {
+          await rest.logout(session: session);
+        } catch (_) {
+          // بلا شبكة أو جلسة منتهية: يبقى الخروج المحلي صحيحاً.
+        }
+      }
+    }
     for (final key in <String>[
       kAccessToken,
       kRefreshToken,
@@ -820,6 +848,18 @@ class AccountService {
     ]) {
       await log.putState(database, key, '');
     }
+  }
+
+  /// يسحب كل الجلسات **الأخرى** على الخادم ويُبقي الجلسة الحالية.
+  /// يُستخدم لتنظيف الجلسات القديمة بلا تسجيل خروج ولا أي تغيير في المفاتيح.
+  Future<int> logoutOtherSessions() async {
+    final database = await db.database;
+    final session = await _currentServerSession(database);
+    if (session == null) {
+      throw const AccountException('لا توجد جلسة سحابية على هذا الجهاز');
+    }
+    await rest.logout(session: session, scope: 'others');
+    return 0;
   }
 
   /// هل توجد جلسة سحابية دائمة على هذا الجهاز؟

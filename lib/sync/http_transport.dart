@@ -264,6 +264,23 @@ class SupabaseRestClient {
     return _sessionFrom(result, email);
   }
 
+  /// إلغاء الجلسة على الخادم (GoTrue `POST /auth/v1/logout`).
+  ///
+  /// [scope]:
+  /// - `local` (افتراضي): هذه الجلسة وحدها — يُستدعى عند الخروج العادي.
+  /// - `others`: كل الجلسات الأخرى ويبقى الحالي — تنظيف بلا تسجيل خروج.
+  /// - `global`: كل جلسات المستخدم.
+  Future<void> logout({
+    required SupabaseSession session,
+    String scope = 'local',
+  }) async {
+    await _send(
+      'POST',
+      _uri('/auth/v1/logout', <String, String>{'scope': scope}),
+      headers: _auth(session),
+    );
+  }
+
   Future<SupabaseSession> refresh(SupabaseSession previous) async {
     final result = await _send(
       'POST',

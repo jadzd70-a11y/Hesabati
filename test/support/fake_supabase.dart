@@ -58,6 +58,10 @@ class FakeSupabase {
   /// عدد مرات رفض رمز TOTP (للتأكد من أن الرفض جرى فعلاً على الخادم).
   int totpRejections = 0;
 
+  /// نداءات الخروج على الخادم (`POST /auth/v1/logout`) ونطاق كل نداء.
+  int logoutCalls = 0;
+  final List<String> logoutScopes = <String>[];
+
   /// آخر بريد فُتحت له جلسة — يستخدمه `PUT /auth/v1/user` ليعرف من يغيّر كلمته
   /// (الخادم الحقيقي يعرف ذلك من رمز الجلسة؛ هنا الرموز ثابتة للتبسيط).
   String? lastSessionEmail;
@@ -173,6 +177,14 @@ class FakeSupabase {
         'refresh_token': 'refresh-abc',
         'user': <String, Object?>{'id': userId, 'email': email},
       });
+      return;
+    }
+
+    if (path == '/auth/v1/logout' && request.method == 'POST') {
+      final scope = request.uri.queryParameters['scope'] ?? 'local';
+      logoutCalls++;
+      logoutScopes.add(scope);
+      await _json(request, null, status: 204);
       return;
     }
 
