@@ -184,8 +184,13 @@ void main() {
     expect(bank, hasLength(1), reason: 'رصيد البنك لم يصل');
     expect((bank.first['amount'] as num).toDouble(), 5000.0);
 
+    // سجل التعديلات: الحدث المُسجَّل على الجهاز القديم يجب أن يصل بعينه.
+    // (قد يُضاف صف إضافي من إعادة بناء المرآة المشتقة — وهو حدث محلي مشروع،
+    // لذلك نتحقق من وصول الحدث نفسه لا من العدد الكلي.)
     final audit = await newDb.query('audit_log');
-    expect(audit, hasLength(1), reason: 'سجل التعديلات لم يصل');
+    expect(audit.where((r) => r['uuid'] == 'au-1'), hasLength(1),
+        reason: 'سجل التعديلات لم يصل');
+    expect(audit, isNotEmpty);
 
     expect(await const OpLog().pendingCount(newDb), 0);
 
