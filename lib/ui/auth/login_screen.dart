@@ -99,12 +99,14 @@ class _LoginScreenState extends State<LoginScreen> {
       }
 
       // 3) الدخول الكامل: فتح المفتاح الرئيسي محلياً بكلمة المرور.
+      //    نُمرّر جلسة التحقق المسبق كي لا يُنشئ الدخول جلسة ثانية يتيمة.
       service = DatabaseService(widget.auth.ledgerPathFor(local.id));
       final cloud = AccountService(rest: rest, db: service);
       final session = await cloud.loginWithEmailPassword(
         email: _email,
         password: _password.text,
         deviceName: 'هاتف',
+        preAuth: pre,
       );
       await widget.auth.openSessionFor(local.id);
       await widget.auth.bindCloudLink(

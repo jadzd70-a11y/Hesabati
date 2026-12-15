@@ -152,6 +152,8 @@ class _CloudRestoreScreenState extends State<CloudRestoreScreen> {
       setState(() => _stage = 'فتح مفاتيحك وسحب بياناتك…');
 
       // 3) الدخول الكامل: يفكّ المفتاح الرئيسي محلياً ويسجّل الجهاز.
+      //    نُمرّر جلسة التحقق المسبق: تُستخدم للتحقق الثنائي إن لزم، ثم تُستبدل
+      //    بجلسة AAL2 العائدة من `factors/verify` — فلا نداء `token` ثانياً.
       final localAccount = account;
       service = DatabaseService(widget.auth.ledgerPathFor(localAccount.id));
       final cloud = AccountService(rest: rest, db: service);
@@ -163,6 +165,7 @@ class _CloudRestoreScreenState extends State<CloudRestoreScreen> {
         totpRecoveryKey: (_showTotpRecovery && _totpRecovery.text.trim().isNotEmpty)
             ? _totpRecovery.text.trim()
             : null,
+        preAuth: preAuth,
       );
       await widget.auth.bindCloudLink(
         accountId: localAccount.id,

@@ -235,6 +235,50 @@ class AccountService {
   static bool isSessionExpired(AccountSession session) =>
       _isExpired(session.accessToken);
 
+  /// هل تصلح هذه الجلسة المسبقة للهوية المطلوبة؟
+  ///
+  /// الشرط هو تطابق البريد ووجود رمز وصول؛ **صلاحية الرمز يحكمها الخادم** —
+  /// لا نخمّنها محلياً كي لا نولّد جلسة ثانية بلا داعٍ عند رمز غير JWT.
+  /// المستدعي (شاشة الدخول/الاسترجاع) حصل عليها قبل أجزاء من الثانية.
+  static bool _sameIdentity(SupabaseSession? pre, String email) =>
+      pre != null &&
+      pre.accessToken.isNotEmpty &&
+      pre.email.trim().toLowerCase() == email.trim().toLowerCase();
+
+  /// نداء دخول واحد بالبريد، مع رسالة خطأ GoTrue القياسية.
+  Future<SupabaseSession> _signInWithEmailOrThrow(
+    String email,
+    String password,
+  ) async {
+    try {
+      return await rest.signIn(email: email, password: password);
+    } on HttpTransportException catch (e) {
+      throw AccountException('فشل تسجيل الدخول — ${friendlyAuthError(e)}');
+    }
+  }
+
+  /// نداء دخول واحد لحساب «هاتف + كلمة مرور»، مع تمييز بيانات الاعتماد.
+  Future<SupabaseSession> _signInWithPhonePasswordOrThrow({
+    required String email,
+    required String password,
+  }) async {
+    try {
+      return await rest.signIn(email: email, password: password);
+    } on HttpTransportException catch (e) {
+      final body = e.message.toLowerCase();
+      final badCredentials = e.statusCode == 400 ||
+          e.statusCode == 401 ||
+          (e.statusCode == 422 &&
+              (body.contains('invalid') || body.contains('credentials')));
+      if (badCredentials) {
+        throw const AccountException(
+          'الرقم أو كلمة المرور غير صحيحة. لم يتغيّر شيء.',
+        );
+      }
+      rethrow;
+    }
+  }
+
   /// تاريخ انتهاء توكن JWT (بلا تحقق توقيع — القرار للخادم).
   static bool _isExpired(String jwt, {Duration skew = const Duration(seconds: 60)}) {
     final parts = jwt.split('.');
@@ -871,12 +915,16 @@ class AccountService {
   ///
   /// يُفتح المفتاح الرئيسي من مغلّفه بكلمة المرور محلياً، فلا يصل الخادم
   /// أي مفتاح ولا كلمة مرور مخزّنة عندنا.
+  /// - `preAuth`: جلسة تحقّق مسبق من الشاشة (نفس الرقم/الكلمة). إن كانت TOTP
+  ///   مطلوبة فالرمز يُتحقق بهذه الجلسة، وتُستعمل الجلسة **AAL2** العائدة من
+  ///   `factors/verify` بدل جلسة AAL1 — فلا يبقى إلا نداء `token` واحد.
   Future<AccountSession> loginWithPhonePassword({
     required String phone,
     required String password,
     required String deviceName,
     String? totpCode,
     String? totpRecoveryKey,
+    SupabaseSession? preAuth,
   }) async {
     if (CloudIdentity.phoneDigits(phone).isEmpty) {
       throw const AccountException('رقم الهاتف غير صالح');
@@ -884,20 +932,13 @@ class AccountService {
     final email = CloudIdentity.phoneAccountEmail(phone);
 
     SupabaseSession auth;
-    try {
-      auth = await rest.signIn(email: email, password: password);
-    } on HttpTransportException catch (e) {
-      final body = e.message.toLowerCase();
-      final badCredentials = e.statusCode == 400 ||
-          e.statusCode == 401 ||
-          (e.statusCode == 422 &&
-              (body.contains('invalid') || body.contains('credentials')));
-      if (badCredentials) {
-        throw const AccountException(
-          'الرقم أو كلمة المرور غير صحيحة. لم يتغيّر شيء.',
-        );
-      }
-      rethrow;
+    if (_sameIdentity(preAuth, email)) {
+      auth = preAuth!;
+    } else {
+      auth = await _signInWithPhonePasswordOrThrow(
+        email: email,
+        password: password,
+      );
     }
 
     final database = await db.database;
@@ -1211,18 +1252,22 @@ class AccountService {
   /// - إن كان الحساب قد أُنشئ مع «تأكيد البريد» فلم تُنشأ مفاتيح عند التسجيل؛
   ///   تُنشأ هنا عند **أول** دخول ناجح بعد التأكيد، ويُعاد مفتاح الاسترداد مرة واحدة.
   /// - فشل أي خطوة يُعرض برمز GoTrue الحقيقي، ولا يُلمس أي شيء آخر.
+  /// - `preAuth`: جلسة تحقّق مسبق حصل عليها المستدعي بنفس البريد/الكلمة.
+  ///   إعادة استخدامها تُلغي الجلسة الثانية اليتيمة التي كان كل دخول يولّدها
+  ///   (نداء `token` واحد لكل دخول بدل اثنين). لا تُستخدم إن كانت لهوية أخرى.
   Future<AccountSession> loginWithEmailPassword({
     required String email,
     required String password,
     required String deviceName,
     int iterations = Keyring.defaultIterations,
+    SupabaseSession? preAuth,
   }) async {
     final cleanEmail = email.trim().toLowerCase();
     final SupabaseSession auth;
-    try {
-      auth = await rest.signIn(email: cleanEmail, password: password);
-    } on HttpTransportException catch (e) {
-      throw AccountException('فشل تسجيل الدخول — ${friendlyAuthError(e)}');
+    if (_sameIdentity(preAuth, cleanEmail)) {
+      auth = preAuth!;
+    } else {
+      auth = await _signInWithEmailOrThrow(cleanEmail, password);
     }
 
     Map<String, Object?>? keysJson;
