@@ -648,6 +648,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
     );
     if (confirmed == true) {
+      // الخروج يشمل السحابة: إلغاء الجلسة على الخادم + مسح رموزها محلياً،
+      // ثم إغلاق الجلسة المحلية. لا يمسّ هذا أي بيانات مالية أو مفاتيح.
+      await widget.cloud?.detach();
       await widget.auth.logout();
       if (mounted) {
         Navigator.of(context).popUntil((route) => route.isFirst);
