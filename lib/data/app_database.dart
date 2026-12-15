@@ -5,6 +5,9 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 import 'package:sqflite_sqlcipher/sqflite.dart' as sqlcipher;
 
+import '../core/ids.dart';
+import '../sync/op_log.dart';
+import '../sync/op_recorder.dart';
 import 'db_migrator.dart';
 import 'encrypted_open.dart';
 import 'schema_v1.dart';
@@ -256,14 +259,48 @@ class DatabaseService {
     await SchemaV2.migrate(db, backfillUuids: backfillUuids);
   }
 
-  /// جدول التدقيق — كل عملية مالية تترك أثراً
-  Future<void> audit(DatabaseExecutor db, String entity, String action, String? details) async {
-    await db.insert('audit_log', {
+  /// كاتب سجل التدقيق للمزامنة (ساعة HLC تُهيَّأ عند أول استخدام).
+  final OpRecorder _auditRecorder = OpRecorder();
+
+  /// هل يُزامَن سجل النشاط؟ الافتراضي **لا**، كي تبقى الحسابات المحلية
+  /// وأدوات الاختبار بلا عمليات إضافية. يُفعّله منسّق المزامنة عند الربط
+  /// بالسحابة (`SyncCoordinator`) — أي في التطبيق الفعلي فقط.
+  bool syncAudit = false;
+
+  /// جدول التدقيق — كل عملية مالية تترك أثراً.
+  ///
+  /// يُسجَّل الحدث أيضاً كعملية مزامنة (`audit_log`) كي ينجو سجل النشاط من
+  /// إعادة التثبيت والاسترجاع على جهاز آخر. [syncOp] خطأ للأحداث المحلية
+  /// البحتة (استرجاع نسخة، إصلاحات داخلية) كي لا تنتقل بين الأجهزة.
+  Future<void> audit(
+    DatabaseExecutor db,
+    String entity,
+    String action,
+    String? details, {
+    bool syncOp = true,
+  }) async {
+    final createdAt = DateTime.now().toIso8601String();
+    final uid = uuidV4();
+    final row = <String, Object?>{
+      'uuid': uid,
       'entity': entity,
       'action': action,
       'details': details,
-      'created_at': DateTime.now().toIso8601String(),
-    });
+      'created_at': createdAt,
+    };
+    await db.insert('audit_log', row);
+    if (!syncOp || !syncAudit) return;
+    try {
+      await _auditRecorder.record(
+        db,
+        entity: 'audit_log',
+        entityKey: uid,
+        type: OpType.insert,
+        after: row,
+      );
+    } catch (_) {
+      // قاعدة بلا جداول مزامنة (حساب قديم/اختبار): الحدث يبقى محلياً فقط.
+    }
   }
 
   /// مسح كامل لكل الجداول (يُستخدم قبل الاسترجاع من نسخة احتياطية — بعد أخذ نسخة أمان)

@@ -69,7 +69,7 @@ class BackupRepository {
     final preRestoreSafety = await createSafetyBackup(safetyDir: safetyDir);
     await _service.replaceWithFile(safetyFilePath);
     final db = await _service.database;
-    await _service.audit(db, 'meta', 'restore_safety', 'safety from ${p.basename(safetyFilePath)}');
+    await _service.audit(db, 'meta', 'restore_safety', 'safety from ${p.basename(safetyFilePath)}', syncOp: false);
     return RestoreResult(source: 'sqlite', safetyBackupPath: preRestoreSafety);
   }
 
@@ -242,7 +242,7 @@ class BackupRepository {
       mutated = true;
       await _service.replaceWithFile(path);
       final db = await _service.database;
-      await _service.audit(db, 'meta', 'restore', 'sqlite from ${p.basename(path)}');
+      await _service.audit(db, 'meta', 'restore', 'sqlite from ${p.basename(path)}', syncOp: false);
       return RestoreResult(source: 'sqlite', safetyBackupPath: safetyPath);
     } catch (e) {
       if (mutated) {
@@ -479,7 +479,7 @@ class BackupRepository {
           await txn.insert(table, row);
         }
       }
-      await _service.audit(txn, 'meta', 'restore', 'json restore');
+      await _service.audit(txn, 'meta', 'restore', 'json restore', syncOp: false);
     });
   }
 

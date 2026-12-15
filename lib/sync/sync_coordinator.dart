@@ -9,7 +9,9 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../data/app_database.dart';
+import '../data/ledger_invariants.dart';
 import 'account_service.dart';
+import 'backfill.dart';
 import 'http_transport.dart';
 import 'op_log.dart';
 import 'sync_engine.dart';
@@ -60,7 +62,11 @@ class SyncCoordinator {
     required this.account,
     required this.rest,
     this.log = const OpLog(),
-  });
+  }) {
+    // الربط بالسحابة يعني أن سجل النشاط صار معنىً مشتركاً بين الأجهزة:
+    // يُسجَّل كل حدث تدقيق كعملية مزامنة (الأحداث المحلية البحتة مستثناة).
+    service.syncAudit = true;
+  }
 
   final DatabaseService service;
   final AccountSession account;
@@ -129,6 +135,21 @@ class SyncCoordinator {
     return run;
   }
 
+  /// يعيد بناء البيانات المشتقة بعد السحب (حالياً: مرآة «محل ← بيت»).
+  ///
+  /// `applyShopToHome` تُدرج الصف الناقص فقط: لا حذف، ولا تعديل مبلغ، ولا
+  /// عملية مزامنة (الكيان مشتق). فشلها لا يُفشل المزامنة نفسها.
+  static Future<void> rebuildDerived(Database db) async {
+    try {
+      final audit = await const LedgerInvariants().auditShopToHome(db);
+      if (!audit.isClean) {
+        await const LedgerInvariants().applyShopToHome(db, reason: 'after_pull');
+      }
+    } catch (_) {
+      // لا شيء: البيانات الأصلية سليمة، وتُعاد المحاولة في الجولة التالية.
+    }
+  }
+
   Future<SyncStatus> _runOnce() async {
     final db = await service.database;
     final pendingBefore = await log.pendingCount(db);
@@ -152,6 +173,14 @@ class SyncCoordinator {
         open: account.openOp,
       );
       final engine = SyncEngine(service: service, transport: transport, log: log);
+      // قبل الجولة: تحويل الصفوف القديمة (بلا سجل عمليات) إلى عمليات قابلة
+      // للرفع — مرة واحدة لكل قاعدة.
+      try {
+        await const LedgerBackfill().run(db);
+      } catch (_) {
+        // فشل التعبئة لا يمنع المزامنة؛ يُعاد في الجولة التالية.
+      }
+
       final report = await engine.syncNow(userId: account.userId);
 
       final pendingAfter = await log.pendingCount(db);
@@ -163,6 +192,8 @@ class SyncCoordinator {
           message: report.error,
         ));
       } else {
+        // مرآة «محل ← بيت» مشتقة ولا تُزامن: تُعاد بناؤها بعد كل سحب ناجح.
+        await rebuildDerived(db);
         _set(SyncStatus(
           phase: SyncPhase.done,
           pending: pendingAfter,

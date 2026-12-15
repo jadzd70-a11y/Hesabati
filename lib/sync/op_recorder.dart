@@ -69,6 +69,7 @@ class OpRecorder {
     Map<String, Object?>? before,
     Map<String, Object?>? after,
     String? group,
+    String? opId,
   }) async {
     if (entity == 'transfers') {
       final kind = (after ?? before)?['kind'] as String?;
@@ -80,12 +81,12 @@ class OpRecorder {
     final device = await _ensureDevice(db);
     final clock = _clock!;
     final hlc = clock.next().encode();
-    final opId = uuidV4();
+    final newOpId = (opId == null || opId.isEmpty) ? uuidV4() : opId;
     final now = DateTime.now().toIso8601String();
 
     final snapshot = after ?? before;
     final op = OpRecord(
-      opId: opId,
+      opId: newOpId,
       deviceId: device,
       hlc: hlc,
       entity: entity,
@@ -99,7 +100,7 @@ class OpRecorder {
     await db.insert('_ops', op.toRow(), conflictAlgorithm: ConflictAlgorithm.ignore);
 
     await db.insert('_history', <String, Object?>{
-      'op_id': opId,
+      'op_id': newOpId,
       'entity': entity,
       'entity_key': entityKey,
       'change': _changeName(type),
