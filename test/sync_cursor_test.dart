@@ -131,7 +131,8 @@ void main() {
     expect(first.ok, isTrue);
     expect(first.applied, 1, reason: 'القابلة للقراءة فقط');
     expect(first.unreadable, 1);
-    expect(first.skipped, 1);
+    // المحجوب يُحتسب في `unreadable` لا في `skipped` (لم يصل إلى المحرّك أصلاً).
+    expect(first.skipped, 0);
 
     final dbB = await b.database;
     expect(await log.getState(dbB, OpLog.lastPulledKey), hlcs[0],
