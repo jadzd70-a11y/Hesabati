@@ -1,12 +1,12 @@
 Hesabati — أحدث حزمة معاينة
 ===========================
-file   : apk/hesabati-preview-v1.1.5+11-arm64.apk
-sha256 : d2072f8c2d1e29e627724ee38f5d61b6ccb56f6e3491ec159b102646249d7df6
-size   : 26,507,412 bytes
-built  : GitHub Actions run 49390179042 · gate 176 tests · code identical to ff597e8 (0 diff in lib/)
+file   : apk/hesabati-preview-v1.1.6+12-arm64.apk
+sha256 : 0abac70baaf00539b7bed7b89c9cd421b1185363705d53f42b00d9de5a61fda0
+size   : 26,573,192 bytes
+built  : GitHub Actions run 49898221904 · gate 219 tests · code commit 1a19b2b (Backfill v2 + read-only plan report)
 cert   : 89:25:DC:7E:10:BA:55:74:43:E6:5C:1F:94:EA:47:CB:D6:F8:2B:D2:EB:55:9E:4B:61:AB:51:F1:FE:8F:04:51
-package: ma.hesabati.preview (1.1.5+11, arm64-v8a, Android 9+)
-url    : https://github.com/jadzd70-a11y/Hesabati/raw/arena/a2fb9b3b-hesabati/apk/hesabati-preview-v1.1.5%2B11-arm64.apk
+package: ma.hesabati.preview (1.1.6+12, arm64-v8a, Android 9+)
+url    : https://github.com/jadzd70-a11y/Hesabati/raw/arena/a2fb9b3b-hesabati/apk/hesabati-preview-v1.1.6%2B12-arm64.apk
 guide  : docs/PHONE_READY_2026-12-14_AR.md (phone readiness) · docs/RECOVERY_UNLOCK_FIX_2026-12-14_AR.md
 links  : https://jadzd70-a11y.github.io/auth-callback (Verified App Link, no page)
 unlock : device envelope -> else DEV1..DEV4 codes + advanced (old code / recovery key)
