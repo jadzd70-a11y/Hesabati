@@ -17,12 +17,10 @@ class ErrorBoundary {
   /// أقصى حجم لملف السجل: ما بعده يُقصّ النصف الأقدم.
   static const int maxLogBytes = 64 * 1024;
 
-  static Directory? _dirOverride;
   static File? _logFile;
 
   /// مسار سجل مخصص (يُستخدم في الاختبارات، ويُثبَّت مرة واحدة).
   static set logDirectory(Directory? dir) {
-    _dirOverride = dir;
     _logFile = dir == null ? null : File(p.join(dir.path, 'crash.log'));
   }
 

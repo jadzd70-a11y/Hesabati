@@ -8,7 +8,7 @@ import 'package:path/path.dart' as p;
 /// حدود الأخطاء: لا شاشة رمادية صامتة، وتسجيل محلي محدود الحجم بلا أسرار.
 void main() {
   late Directory dir;
-  FlutterExceptionHandler? previousOnError;
+  void Function(FlutterErrorDetails)? previousOnError;
   ErrorWidgetBuilder? previousBuilder;
 
   setUp(() async {
