@@ -230,6 +230,17 @@ void main() {
     expect(plan.derivedSkipped, 1, reason: 'shop_to_home مستثنى عمداً');
     expect(plan.totalToUpload, 3);
     expect(plan.opIdCollisions, 0);
+    expect(plan.uploadItems, hasLength(3));
+    final transferItem =
+        plan.uploadItems.firstWhere((i) => i.table == 'transfers');
+    expect(transferItem.entityKey, isNotEmpty, reason: 'المفتاح مطلوب للدليل');
+    expect(transferItem.opType, 'insert');
+    expect(transferItem.financial, isTrue);
+    expect(
+      plan.uploadItems.where((i) => i.table == 'transfers'),
+      hasLength(1),
+      reason: 'التحويل المشتق لا يظهر في قائمة ما سيُرفع',
+    );
 
     final written = await const LedgerBackfill().run(db);
     expect(written, 3);
@@ -267,6 +278,11 @@ void main() {
       equals(beforeAudit),
     );
     expect(first.totalToUpload, 6);
+    expect(first.uploadItems, hasLength(6));
+    final auditItem =
+        first.uploadItems.firstWhere((i) => i.table == 'audit_log');
+    expect(auditItem.financial, isFalse, reason: 'حدث نشاط ليس صفاً مالياً');
+    expect(auditItem.entityKey, isNotEmpty);
 
     await service.close();
   });
@@ -299,6 +315,11 @@ void main() {
     expect(plan.conflicts, 1);
     expect(plan.conflictEntities, contains('shop_goods'));
     expect(plan.opIdCollisions, 0);
+    expect(plan.skippedItems, hasLength(1));
+    expect(plan.skippedItems.single.table, 'shop_goods');
+    expect(plan.skippedItems.single.entityKey, 'g-1');
+    expect(plan.skippedItems.single.reason, contains('سجل عملية سابق'));
+    expect(plan.skippedItems.single.financial, isTrue);
 
     await service.close();
   });

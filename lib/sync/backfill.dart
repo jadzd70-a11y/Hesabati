@@ -32,6 +32,37 @@ import 'package:sqflite/sqflite.dart';
 import 'op_log.dart';
 import 'op_recorder.dart';
 
+/// صف واحد داخل خطة الترحيل — بلا أي مبلغ، مفاتيح وأسباب فقط.
+class BackfillItem {
+  const BackfillItem({
+    required this.table,
+    required this.entityKey,
+    required this.opType,
+    required this.financial,
+    required this.reason,
+  });
+
+  /// الجدول المصدر (`shop_expenses`, `transfers`, `audit_log`, …).
+  final String table;
+
+  /// المفتاح كما ستُرفع به العملية: `uuid` أو `box` أو `date` أو `key`.
+  final String entityKey;
+
+  /// نوع العملية الذي سيُسجَّل (دائماً `insert` في الترحيل).
+  final String opType;
+
+  /// هل الصف مالي (يؤثر في الأرصدة/التقارير) أم حدث نشاط/إعداد؟
+  final bool financial;
+
+  /// سبب الإدراج (يُرفع / يُتخطّى).
+  final String reason;
+
+  String get label => LedgerBackfill.tableLabels[table] ?? table;
+
+  String toline() => '$table · $entityKey · $opType · '
+      '${financial ? 'مالي' : 'غير مالي'} · $reason';
+}
+
 /// خطة الترحيل — **قراءة فقط**، تُعرض للموافقة قبل أي رفع.
 class BackfillPlan {
   const BackfillPlan({
@@ -46,6 +77,8 @@ class BackfillPlan {
     required this.conflicts,
     required this.conflictEntities,
     required this.auditLimit,
+    required this.uploadItems,
+    required this.skippedItems,
   });
 
   /// هل نُفِّذت التعبئة سابقاً على هذه القاعدة؟ (وجود مفتاح الحالة)
@@ -80,6 +113,12 @@ class BackfillPlan {
 
   /// سقف أحداث سجل النشاط المطبَّق.
   final int auditLimit;
+
+  /// عيّنة بمفاتيح الصفوف التي ستُرفع (محدودة العدد لعرضها على الجهاز).
+  final List<BackfillItem> uploadItems;
+
+  /// عيّنة بمفاتيح الصفوف المتخطّاة وأسبابها.
+  final List<BackfillItem> skippedItems;
 
   int get totalToUpload => upload.values.fold(0, (a, b) => a + b);
 
@@ -119,6 +158,20 @@ class BackfillPlan {
       'تعارضات موقوفة: $conflicts'
       '${conflictEntities.isEmpty ? '' : ' (${conflictEntities.join(', ')})'}',
     );
+    if (uploadItems.isNotEmpty) {
+      b.writeln('');
+      b.writeln('الصفوف التي ستُرفع (بمفاتيحها):');
+      for (final i in uploadItems) {
+        b.writeln('• ${i.toline()}');
+      }
+    }
+    if (skippedItems.isNotEmpty) {
+      b.writeln('');
+      b.writeln('عيّنة من المتخطّى (بمفاتيحها):');
+      for (final i in skippedItems) {
+        b.writeln('• ${i.toline()}');
+      }
+    }
     b.writeln('');
     b.writeln('لا يرفع هذا التقرير شيئاً ولا يعدّل أي صف.');
     return b.toString();
@@ -322,11 +375,24 @@ class LedgerBackfill {
     final scanned = <String, int>{};
     var derived = 0;
     var collisions = 0;
+    final uploadItems = <BackfillItem>[];
+    final skippedItems = <BackfillItem>[];
 
-    void tally(String table, {required bool known}) {
+    void tally(String table, String key, {required bool known}) {
       scanned[table] = (scanned[table] ?? 0) + 1;
       final target = known ? skipped : upload;
       target[table] = (target[table] ?? 0) + 1;
+      final item = BackfillItem(
+        table: table,
+        entityKey: key,
+        opType: 'insert',
+        financial: table != 'audit_log' && table != 'meta',
+        reason: known
+            ? 'له سجل عملية سابق ⇒ لا يُرفع مرة ثانية'
+            : _uploadReason(table),
+      );
+      final list = known ? skippedItems : uploadItems;
+      if (list.length < _itemCap) list.add(item);
     }
 
     if (!done) {
@@ -338,7 +404,7 @@ class LedgerBackfill {
           if (!known && await _opIdExists(db, _opId(table, uid, row))) {
             collisions++;
           }
-          tally(table, known: known);
+          tally(table, uid, known: known);
         }
       }
       for (final raw in await db.query('transfers')) {
@@ -353,12 +419,12 @@ class LedgerBackfill {
         if (!known && await _opIdExists(db, _opId('transfers', uid, row))) {
           collisions++;
         }
-        tally('transfers', known: known);
+        tally('transfers', uid, known: known);
       }
       for (final raw in await db.query('openings')) {
         final box = (raw['box'] as String?)?.trim() ?? '';
         if (box.isEmpty) continue;
-        tally('openings', known: await _known(db, 'openings', box));
+        tally('openings', box, known: await _known(db, 'openings', box));
       }
       final metaRows = await db.query(
         'meta',
@@ -369,13 +435,14 @@ class LedgerBackfill {
       if (metaRows.isNotEmpty) {
         tally(
           'meta',
+          'opening_start_date',
           known: await _known(db, 'meta', 'opening_start_date'),
         );
       }
       for (final raw in await db.query('shop_days')) {
         final date = (raw['date'] as String?)?.trim() ?? '';
         if (date.isEmpty) continue;
-        tally('shop_days', known: await _known(db, 'shop_days', date));
+        tally('shop_days', date, known: await _known(db, 'shop_days', date));
       }
       final audits = await db.rawQuery(
         'SELECT * FROM audit_log ORDER BY id DESC LIMIT ?',
@@ -384,7 +451,7 @@ class LedgerBackfill {
       for (final raw in audits) {
         final row = Map<String, Object?>.from(raw)..remove('id');
         final uid = _plannedUuid('audit_log', row);
-        tally('audit_log', known: await _known(db, 'audit_log', uid));
+        tally('audit_log', uid, known: await _known(db, 'audit_log', uid));
       }
     }
 
@@ -417,7 +484,22 @@ class LedgerBackfill {
       conflicts: conflictRows.length,
       conflictEntities: conflictEntities,
       auditLimit: auditLimit,
+      uploadItems: uploadItems,
+      skippedItems: skippedItems,
     );
+  }
+
+  /// سقف عدد الصفوف المعروضة بالاسم (للأداء وحجم النص).
+  static const int _itemCap = 100;
+
+  static String _uploadReason(String table) {
+    if (table == 'audit_log') {
+      return 'حدث نشاط بلا سجل عملية (كُتب قبل ربط السحابة أو باستثناء syncOp)';
+    }
+    if (table == 'meta') {
+      return 'إعداد بلا سجل عملية (تاريخ بداية التقارير)';
+    }
+    return 'صف مالي بلا أي سجل عملية ⇒ يُرفع الآن ليعود بعد إعادة التثبيت';
   }
 
   /// هل يوجد سجل عملية سابق لنفس الصف؟ (يمنع أي مضاعفة عند إعادة المحاولة)

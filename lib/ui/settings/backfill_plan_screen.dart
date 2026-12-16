@@ -116,8 +116,8 @@ class _BackfillPlanScreenState extends State<BackfillPlanScreen> {
                         const SizedBox(height: 6),
                         Text(
                           'هذا التقرير يعدّ الصفوف القديمة التي لا سجل مزامنة لها '
-                          'ويُظهر ما سيرفعه الترحيل بعد موافقتك. لا يكتب شيئاً '
-                          'ولا يحذف شيئاً.',
+                          'ويُظهر ما سيرفعه الترحيل بعد موافقتك، مع مفتاح كل صف '
+                          'وسبب إدراجه. لا يكتب شيئاً ولا يعرض أي مبلغ.'
                           style: theme.textTheme.bodySmall,
                         ),
                       ],
@@ -140,6 +140,20 @@ class _BackfillPlanScreenState extends State<BackfillPlanScreen> {
                   Text('حسب النوع', style: theme.textTheme.titleMedium),
                   const SizedBox(height: 6),
                   ..._sourceCards(theme, plan),
+                  if (plan.uploadItems.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 12),
+                    Text('الصفوف التي ستُرفع (بمفاتيحها)',
+                        style: theme.textTheme.titleMedium),
+                    const SizedBox(height: 6),
+                    _itemsCard(theme, plan.uploadItems),
+                  ],
+                  if (plan.skippedItems.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 12),
+                    Text('عيّنة من المتخطّى وأسبابها',
+                        style: theme.textTheme.titleMedium),
+                    const SizedBox(height: 6),
+                    _itemsCard(theme, plan.skippedItems),
+                  ],
                   const SizedBox(height: 12),
                   Text('استثناءات وحراسة', style: theme.textTheme.titleMedium),
                   const SizedBox(height: 6),
@@ -200,6 +214,38 @@ class _BackfillPlanScreenState extends State<BackfillPlanScreen> {
           ),
         ),
     ];
+  }
+
+  Widget _itemsCard(ThemeData theme, List<BackfillItem> items) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            for (final i in items)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      '${i.label} · ${i.opType}'
+                      '${i.financial ? ' · مالي' : ' · غير مالي'}',
+                    ),
+                    Text(
+                      i.entityKey,
+                      style: theme.textTheme.bodySmall,
+                      textDirection: TextDirection.ltr,
+                    ),
+                    Text(i.reason, style: theme.textTheme.bodySmall),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _guardsCard(ThemeData theme, BackfillPlan plan) {
