@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -67,9 +66,7 @@ class ErrorBoundary {
     StackTrace stack, {
     String? context,
   }) async {
-    if (kDebugMode) {
-      debugPrint('Hesabati error [${context ?? '-'}]: $error');
-    }
+    // ممنوع أي طباعة في lib/ (قد تُسرّب رموزاً إلى logcat): التسجيل في ملف فقط.
     final file = _logFile;
     if (file == null) return;
     try {
