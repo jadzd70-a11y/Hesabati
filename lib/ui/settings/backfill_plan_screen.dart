@@ -117,7 +117,7 @@ class _BackfillPlanScreenState extends State<BackfillPlanScreen> {
                         Text(
                           'هذا التقرير يعدّ الصفوف القديمة التي لا سجل مزامنة لها '
                           'ويُظهر ما سيرفعه الترحيل بعد موافقتك، مع مفتاح كل صف '
-                          'وسبب إدراجه. لا يكتب شيئاً ولا يعرض أي مبلغ.'
+                          'وسبب إدراجه. لا يكتب شيئاً ولا يعرض أي مبلغ.',
                           style: theme.textTheme.bodySmall,
                         ),
                       ],
