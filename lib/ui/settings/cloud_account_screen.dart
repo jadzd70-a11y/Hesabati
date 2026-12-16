@@ -13,6 +13,7 @@ import '../../sync/oauth_link.dart';
 import '../../sync/http_transport.dart';
 import '../../sync/cloud_sync_service.dart';
 import '../../sync/sync_coordinator.dart';
+import 'totp_screen.dart';
 import 'activity_screen.dart';
 import 'cloud_phone_account_screen.dart';
 import 'cloud_recovery_screen.dart';
@@ -237,6 +238,19 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
     } finally {
       coordinator.dispose();
     }
+  }
+
+  /// التحقق بخطوتين — الشاشة كانت موجودة لكن بلا مدخل؛ نُعيد ربطها.
+  Future<void> _openTotp() async {
+    final account = _account;
+    final session = _session;
+    if (account == null || session == null) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => TotpScreen(account: account, session: session),
+      ),
+    );
+    if (mounted) setState(() => _info = 'تم تحديث إعداد التحقق بخطوتين');
   }
 
   Future<void> _openActivity() async {
@@ -645,6 +659,12 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
                     ),
                   ),
                 ],
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: (_account == null || _busyLabel != null) ? null : _openTotp,
+                icon: const Icon(Icons.security_rounded, size: 18),
+                label: const Text('التحقق بخطوتين (TOTP)'),
               ),
               const SizedBox(height: 8),
               OutlinedButton.icon(

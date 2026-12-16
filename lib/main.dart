@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
+import 'core/error_boundary.dart';
 import 'core/formatters.dart';
 import 'core/i18n.dart';
 import 'core/theme.dart';
@@ -21,22 +22,45 @@ import 'ui/auth/recovery_link_screen.dart';
 import 'ui/main_shell.dart';
 import 'ui/widgets.dart';
 
-Future<void> main() async {
+void main() {
+  runZonedGuarded<void>(
+    () {
+      // الإقلاع في منطقة محروسة: أي خطأ غير ملتقط يُسجَّل ولا يُسقط التطبيق صامتاً.
+      bootHesabati();
+    },
+    (error, stack) => ErrorBoundary.record(error, stack, context: 'zone'),
+  );
+}
+
+/// إقلاع التطبيق. يفصل عن `main` كي يبقى الاختبار قادراً على بناء `HesabatiApp`
+/// مباشرة، وكي يُعرض خطأ مفهوم إن فشل الإقلاع نفسه.
+Future<void> bootHesabati() async {
   WidgetsFlutterBinding.ensureInitialized();
-  final dir = await DatabaseService.appDatabasesDirectory();
-  // تشفير القاعدة على الجهاز: المفتاح مغلّف بـKeystore، ولا يُخزَّن صريحاً.
-  // أي فشل هنا لا يمنع التشغيل: يعمل التطبيق بقاعدة عادية ويُسجَّل السبب.
+  await ErrorBoundary.install();
   try {
-    DatabaseService.encryptionPassword =
-        await DbKeyStore(directory: dir).obtain();
-  } catch (_) {
-    DatabaseService.encryptionPassword = null;
+    final dir = await DatabaseService.appDatabasesDirectory();
+    // تشفير القاعدة على الجهاز: المفتاح مغلّف بـKeystore، ولا يُخزَّن صريحاً.
+    // أي فشل هنا لا يمنع التشغيل: يعمل التطبيق بقاعدة عادية ويُسجَّل السبب.
+    try {
+      DatabaseService.encryptionPassword =
+          await DbKeyStore(directory: dir).obtain();
+    } catch (_) {
+      DatabaseService.encryptionPassword = null;
+    }
+    final auth = AuthRepository(dir, dbPassword: DatabaseService.encryptionPassword);
+    final savedLang = await auth.getLang();
+    AppLanguage.instance.setLang(savedLang == 'fr' ? AppLang.fr : AppLang.ar);
+    AppThemeMode.instance.setFromString(await auth.getThemeMode());
+    runApp(HesabatiApp(auth: auth));
+  } catch (error, stack) {
+    await ErrorBoundary.record(error, stack, context: 'boot');
+    runApp(
+      MaterialApp(
+        debugShowCheckedModeBanner: false,
+        home: AppErrorScreen(message: '$error'),
+      ),
+    );
   }
-  final auth = AuthRepository(dir, dbPassword: DatabaseService.encryptionPassword);
-  final savedLang = await auth.getLang();
-  AppLanguage.instance.setLang(savedLang == 'fr' ? AppLang.fr : AppLang.ar);
-  AppThemeMode.instance.setFromString(await auth.getThemeMode());
-  runApp(HesabatiApp(auth: auth));
 }
 
 /// يتحقق من جلسة الاستعادة لدى Supabase **قبل** عرض شاشة الكود الجديد.
