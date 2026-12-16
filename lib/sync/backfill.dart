@@ -1,18 +1,27 @@
-/// تعبئة أولى (Backfill v1) — تحويل الصفوف القديمة إلى عمليات مزامنة قابلة للرفع.
+/// تعبئة أولى (Backfill) — تحويل الصفوف القديمة إلى عمليات مزامنة قابلة للرفع.
 ///
 /// المشكلة: كل كتابة جديدة تُسجَّل في `_ops`، لكن الصفوف التي أُنشئت قبل وجود
-/// نظام العمليات (مصاريف/سلع المحل، الأرصدة الافتتاحية، تاريخ البداية، سجل
-/// النشاط) موجودة محلياً بلا أي سجل ⇒ لا تصل السحابة أبداً ولا تعود بعد
-/// إعادة التثبيت.
+/// نظام العمليات (بيانات المحل والبيت، التحويلات البنكية والمدخرات، الأرصدة
+/// الافتتاحية، تاريخ البداية، سجل النشاط) موجودة محلياً بلا أي سجل ⇒ لا تصل
+/// السحابة أبداً ولا تعود بعد إعادة التثبيت.
+///
+/// **النطاق (v2):** كل ما يحتاجه الاسترجاع الكامل:
+/// - المصاريف والسلع: `shop_expenses`, `shop_goods`
+/// - بيت: `home_income`, `home_expenses`, `home_purchases`, `home_goods`
+/// - التحويلات: `transfers` **عدا** المشتقة (`shop_to_home`) — تُبنى محلياً
+/// - الأرصدة الافتتاحية: `openings` (كل صناديقها: shop/home/bank/savings)
+/// - تاريخ بداية التقارير: `meta.opening_start_date` (المفتاح الوحيد المسموح)
+/// - أيام المحل: `shop_days`
+/// - سجل النشاط: آخر [auditLimit] حدثاً فقط
 ///
 /// الضمانات:
 /// - **مرة واحدة لكل قاعدة**: مفتاح `sync_backfill_v1` في `_sync_state`.
 /// - **حتمية**: `op_id` = `bf1-<sha256>` من محتوى العملية، و`uuid` المفقود
-///   يُشتق من نفس المحتوى ⇒ جهازان يُنتجان نفس العملية ونفس المعرّف.
+///   يُشتق من نفس المحتوى ⇒ نفس الصف في قاعدتين يعطي نفس المعرّف.
 /// - **لا تكرار**: أي (entity, entity_key) له عملية بالفعل يُتخطّى، و`op_id`
 ///   مفتاح أساسي محلي والخادم يتجاهل المكرر (`on_conflict=op_id`).
 /// - **لا يمس أي مبلغ**: يُضيف سجلات عمليات فقط، ويُثبّت `uuid` الناقص.
-/// - داخل معاملة واحدة: إمّا تكتمل كلها أو لا شيء (ويُعاد المحاولة لاحقاً).
+/// - داخل معاملة واحدة: إما تكتمل كلها أو لا شيء (ويُعاد المحاولة لاحقاً).
 library;
 
 import 'dart:convert';
@@ -22,6 +31,99 @@ import 'package:sqflite/sqflite.dart';
 
 import 'op_log.dart';
 import 'op_recorder.dart';
+
+/// خطة الترحيل — **قراءة فقط**، تُعرض للموافقة قبل أي رفع.
+class BackfillPlan {
+  const BackfillPlan({
+    required this.alreadyDone,
+    required this.upload,
+    required this.skipped,
+    required this.scanned,
+    required this.derivedSkipped,
+    required this.auditBeyondLimit,
+    required this.opIdCollisions,
+    required this.pendingOps,
+    required this.conflicts,
+    required this.conflictEntities,
+    required this.auditLimit,
+  });
+
+  /// هل نُفِّذت التعبئة سابقاً على هذه القاعدة؟ (وجود مفتاح الحالة)
+  final bool alreadyDone;
+
+  /// جدول → عدد العمليات التي ستُضاف.
+  final Map<String, int> upload;
+
+  /// جدول → صفوف لها عملية بالفعل (تُتخطّى).
+  final Map<String, int> skipped;
+
+  /// جدول → إجمالي الصفوف المفحوصة في هذا المصدر.
+  final Map<String, int> scanned;
+
+  /// تحويلات مشتقة (`shop_to_home`) مستثناة عمداً.
+  final int derivedSkipped;
+
+  /// أحداث سجل نشاط أقدم من السقف (تبقى محلية).
+  final int auditBeyondLimit;
+
+  /// صفوف معرّفها الحتمي موجود مسبقاً في `_ops` (يجب أن يكون 0).
+  final int opIdCollisions;
+
+  /// عمليات معلّقة/فاشلة غير مرفوعة (لا علاقة لها بالتعبئة).
+  final int pendingOps;
+
+  /// عمليات موقوفة بحالة تعارض.
+  final int conflicts;
+
+  /// الكيانات التي عليها تعارض (مرتبة).
+  final List<String> conflictEntities;
+
+  /// سقف أحداث سجل النشاط المطبَّق.
+  final int auditLimit;
+
+  int get totalToUpload => upload.values.fold(0, (a, b) => a + b);
+
+  int get totalSkipped => skipped.values.fold(0, (a, b) => a + b);
+
+  int get totalScanned => scanned.values.fold(0, (a, b) => a + b);
+
+  /// نص عربي جاهز للنسخ/العرض — بلا أي مبلغ أو سرّ، أعداد فقط.
+  String toText() {
+    final b = StringBuffer();
+    b.writeln('خطة الترحيل (قراءة فقط) — لا رفع ولا تعديل');
+    if (alreadyDone) {
+      b.writeln('الحالة: نُفِّذت تعبئة سابقة على هذه القاعدة ⇒ لا شيء سيُرفع.');
+      return b.toString();
+    }
+    b.writeln('الحالة: لم تُنفَّذ تعبئة ⇒ ما يلي هو كل ما سيُرفع بعد موافقتك.');
+    b.writeln('إجمالي العمليات الجديدة: ${totalToUpload}');
+    b.writeln('إجمالي الصفوف المتخطّاة: $totalSkipped');
+    b.writeln('');
+    b.writeln('حسب النوع (سيُرفع / متخطّى / مفحوص):');
+    final keys = <String>{...upload.keys, ...skipped.keys, ...scanned.keys}.toList()
+      ..sort();
+    for (final k in keys) {
+      final label = LedgerBackfill.tableLabels[k] ?? k;
+      b.writeln(
+        '• $label ($k): '
+        '${upload[k] ?? 0} / ${skipped[k] ?? 0} / ${scanned[k] ?? 0}',
+      );
+    }
+    if (keys.isEmpty) b.writeln('• لا صفوف قديمة في أي مصدر.');
+    b.writeln('');
+    b.writeln('تحويلات مشتقة مستثناة (shop_to_home): $derivedSkipped');
+    b.writeln('أحداث سجل نشاط خارج السقف ($auditLimit): $auditBeyondLimit');
+    b.writeln('تصادم معرّفات (يجب أن يكون 0): $opIdCollisions');
+    b.writeln('عمليات معلّقة غير مرفوعة: $pendingOps');
+    b.writeln(
+      'تعارضات موقوفة: $conflicts'
+      '${conflictEntities.isEmpty ? '' : ' (${conflictEntities.join(', ')})'}',
+    );
+    b.writeln('');
+    b.writeln('لا يرفع هذا التقرير شيئاً ولا يعدّل أي صف.');
+    return b.toString();
+  }
+}
 
 class LedgerBackfill {
   const LedgerBackfill({this.auditLimit = 300});
@@ -39,6 +141,31 @@ class LedgerBackfill {
   /// حتى لا يتحول أول رفع إلى مئات الكيلوبايتات على شبكة ضعيفة).
   final int auditLimit;
 
+  /// جداول مفتاحها التلقائي `id` ومعرّفها الثابت `uuid`.
+  static const List<String> uuidTables = <String>[
+    'shop_expenses',
+    'shop_goods',
+    'home_income',
+    'home_expenses',
+    'home_purchases',
+    'home_goods',
+  ];
+
+  /// أسماء عربية للمصادر (للإسقاط والعرض).
+  static const Map<String, String> tableLabels = <String, String>{
+    'shop_expenses': 'مصاريف المحل',
+    'shop_goods': 'مشتريات سلع المحل',
+    'home_income': 'دخل البيت',
+    'home_expenses': 'مصاريف البيت',
+    'home_purchases': 'مشتريات البيت',
+    'home_goods': 'سلع البيت',
+    'transfers': 'التحويلات (بنك/مدخرات/معلّق/محل↔بيت)',
+    'openings': 'الأرصدة الافتتاحية',
+    'meta': 'تاريخ بداية التقارير',
+    'shop_days': 'أيام المحل',
+    'audit_log': 'سجل النشاط',
+  };
+
   /// يعيد عدد العمليات المكتوبة (`0` إن كانت التعبئة قد نُفِّذت سابقاً).
   Future<int> run(Database db, {OpRecorder? recorder}) async {
     final log = const OpLog();
@@ -49,23 +176,12 @@ class LedgerBackfill {
     var written = 0;
 
     await db.transaction((txn) async {
-      // 1) جداول المفتاح التلقائي: مصاريف وسلع المحل.
-      for (final table in const <String>['shop_expenses', 'shop_goods']) {
-        final rows = await txn.query(table);
-        for (final raw in rows) {
+      // 1) المصاريف والسلع (محل + بيت): مفتاحها `uuid`.
+      for (final table in uuidTables) {
+        for (final raw in await txn.query(table)) {
           final row = Map<String, Object?>.from(raw);
           final localId = row.remove('id');
-          var uid = (row['uuid'] as String?)?.trim() ?? '';
-          if (uid.isEmpty) {
-            uid = _uuidFromHash('$table|${jsonEncode(_sorted(row))}');
-            row['uuid'] = uid;
-            await txn.update(
-              table,
-              <String, Object?>{'uuid': uid},
-              where: 'id = ?',
-              whereArgs: <Object?>[localId],
-            );
-          }
+          final uid = await _ensureUuid(txn, table, row, localId);
           if (await _known(txn, table, uid)) continue;
           final op = await rec.record(
             txn,
@@ -79,9 +195,27 @@ class LedgerBackfill {
         }
       }
 
-      // 2) الأرصدة الافتتاحية (مفتاحها الطبيعي: box).
-      final openings = await txn.query('openings');
-      for (final raw in openings) {
+      // 2) التحويلات — عدا المشتقة (`shop_to_home`) فهي تُبنى محلياً.
+      for (final raw in await txn.query('transfers')) {
+        final row = Map<String, Object?>.from(raw);
+        final kind = (row['kind'] as String?)?.trim() ?? '';
+        if (OpRecorder.derivedTransferKinds.contains(kind)) continue;
+        final localId = row.remove('id');
+        final uid = await _ensureUuid(txn, 'transfers', row, localId);
+        if (await _known(txn, 'transfers', uid)) continue;
+        final op = await rec.record(
+          txn,
+          entity: 'transfers',
+          entityKey: uid,
+          type: OpType.insert,
+          after: row,
+          opId: _opId('transfers', uid, row),
+        );
+        if (op != null) written++;
+      }
+
+      // 3) الأرصدة الافتتاحية (مفتاحها الطبيعي: box).
+      for (final raw in await txn.query('openings')) {
         final box = (raw['box'] as String?)?.trim() ?? '';
         if (box.isEmpty) continue;
         if (await _known(txn, 'openings', box)) continue;
@@ -100,34 +234,32 @@ class LedgerBackfill {
         if (op != null) written++;
       }
 
-      // 3) تاريخ بداية التقارير — المفتاح الوحيد المسموح من `meta`.
+      // 4) تاريخ بداية التقارير — المفتاح الوحيد المسموح من `meta`.
       final metaRows = await txn.query(
         'meta',
         where: 'key = ?',
         whereArgs: const <Object?>['opening_start_date'],
         limit: 1,
       );
-      if (metaRows.isNotEmpty) {
+      if (metaRows.isNotEmpty &&
+          !await _known(txn, 'meta', 'opening_start_date')) {
         final row = <String, Object?>{
           'key': 'opening_start_date',
           'value': metaRows.first['value'],
         };
-        if (!await _known(txn, 'meta', 'opening_start_date')) {
-          final op = await rec.record(
-            txn,
-            entity: 'meta',
-            entityKey: 'opening_start_date',
-            type: OpType.insert,
-            after: row,
-            opId: _opId('meta', 'opening_start_date', row),
-          );
-          if (op != null) written++;
-        }
+        final op = await rec.record(
+          txn,
+          entity: 'meta',
+          entityKey: 'opening_start_date',
+          type: OpType.insert,
+          after: row,
+          opId: _opId('meta', 'opening_start_date', row),
+        );
+        if (op != null) written++;
       }
 
-      // 4) أيام المحل الحالية (مفتاحها: date).
-      final days = await txn.query('shop_days');
-      for (final raw in days) {
+      // 5) أيام المحل الحالية (مفتاحها: date).
+      for (final raw in await txn.query('shop_days')) {
         final date = (raw['date'] as String?)?.trim() ?? '';
         if (date.isEmpty) continue;
         if (await _known(txn, 'shop_days', date)) continue;
@@ -143,7 +275,7 @@ class LedgerBackfill {
         if (op != null) written++;
       }
 
-      // 5) سجل النشاط (آخر [auditLimit] صفاً فقط).
+      // 6) سجل النشاط (آخر [auditLimit] صفاً فقط).
       final audits = await txn.rawQuery(
         'SELECT * FROM audit_log ORDER BY id DESC LIMIT ?',
         <Object?>[auditLimit],
@@ -151,17 +283,7 @@ class LedgerBackfill {
       for (final raw in audits) {
         final row = Map<String, Object?>.from(raw);
         final localId = row.remove('id');
-        var uid = (row['uuid'] as String?)?.trim() ?? '';
-        if (uid.isEmpty) {
-          uid = _uuidFromHash('audit_log|${jsonEncode(_sorted(row))}');
-          row['uuid'] = uid;
-          await txn.update(
-            'audit_log',
-            <String, Object?>{'uuid': uid},
-            where: 'id = ?',
-            whereArgs: <Object?>[localId],
-          );
-        }
+        final uid = await _ensureUuid(txn, 'audit_log', row, localId);
         if (await _known(txn, 'audit_log', uid)) continue;
         final op = await rec.record(
           txn,
@@ -185,58 +307,117 @@ class LedgerBackfill {
   ///
   /// تُستخدم لموافقة المستخدم قبل أول رفع لبياناته الحقيقية: تُعرض الأعداد
   /// ومصدرها، ثم يُنفَّذ `run` بعد الموافقة.
-  Future<Map<String, int>> plan(Database db) async {
-    final out = <String, int>{};
-    if ((await const OpLog().getState(db, stateKey))?.isNotEmpty == true) {
-      return out; // نُفِّذت سابقاً ⇒ لا شيء سيُرفع.
+  Future<Map<String, int>> plan(DatabaseExecutor db) async {
+    final report = await planReport(db);
+    return report.upload;
+  }
+
+  /// تقرير مفصّل للقراءة فقط: ما سيُرفع، وما سيُتخطّى، والمشتق، والتعارضات.
+  ///
+  /// لا يكتب أي صف: لا `uuid` ولا `_ops` ولا `_sync_state`.
+  Future<BackfillPlan> planReport(DatabaseExecutor db) async {
+    final done = (await const OpLog().getState(db, stateKey))?.isNotEmpty == true;
+    final upload = <String, int>{};
+    final skipped = <String, int>{};
+    final scanned = <String, int>{};
+    var derived = 0;
+    var collisions = 0;
+
+    void tally(String table, {required bool known}) {
+      scanned[table] = (scanned[table] ?? 0) + 1;
+      final target = known ? skipped : upload;
+      target[table] = (target[table] ?? 0) + 1;
     }
-    for (final table in const <String>['shop_expenses', 'shop_goods']) {
-      var count = 0;
-      for (final row in await db.query(table)) {
-        final uid = (row['uuid'] as String?)?.trim() ?? '';
-        final key = uid.isEmpty ? 'pending-uuid:${row['id']}' : uid;
-        if (!await _known(db, table, key)) count++;
+
+    if (!done) {
+      for (final table in uuidTables) {
+        for (final raw in await db.query(table)) {
+          final row = Map<String, Object?>.from(raw)..remove('id');
+          final uid = _plannedUuid(table, row);
+          final known = await _known(db, table, uid);
+          if (!known && await _opIdExists(db, _opId(table, uid, row))) {
+            collisions++;
+          }
+          tally(table, known: known);
+        }
       }
-      if (count > 0) out[table] = count;
+      for (final raw in await db.query('transfers')) {
+        final row = Map<String, Object?>.from(raw)..remove('id');
+        final kind = (row['kind'] as String?)?.trim() ?? '';
+        if (OpRecorder.derivedTransferKinds.contains(kind)) {
+          derived++;
+          continue;
+        }
+        final uid = _plannedUuid('transfers', row);
+        final known = await _known(db, 'transfers', uid);
+        if (!known && await _opIdExists(db, _opId('transfers', uid, row))) {
+          collisions++;
+        }
+        tally('transfers', known: known);
+      }
+      for (final raw in await db.query('openings')) {
+        final box = (raw['box'] as String?)?.trim() ?? '';
+        if (box.isEmpty) continue;
+        tally('openings', known: await _known(db, 'openings', box));
+      }
+      final metaRows = await db.query(
+        'meta',
+        where: 'key = ?',
+        whereArgs: const <Object?>['opening_start_date'],
+        limit: 1,
+      );
+      if (metaRows.isNotEmpty) {
+        tally(
+          'meta',
+          known: await _known(db, 'meta', 'opening_start_date'),
+        );
+      }
+      for (final raw in await db.query('shop_days')) {
+        final date = (raw['date'] as String?)?.trim() ?? '';
+        if (date.isEmpty) continue;
+        tally('shop_days', known: await _known(db, 'shop_days', date));
+      }
+      final audits = await db.rawQuery(
+        'SELECT * FROM audit_log ORDER BY id DESC LIMIT ?',
+        <Object?>[auditLimit],
+      );
+      for (final raw in audits) {
+        final row = Map<String, Object?>.from(raw)..remove('id');
+        final uid = _plannedUuid('audit_log', row);
+        tally('audit_log', known: await _known(db, 'audit_log', uid));
+      }
     }
-    var openings = 0;
-    for (final row in await db.query('openings')) {
-      final box = (row['box'] as String?)?.trim() ?? '';
-      if (box.isNotEmpty && !await _known(db, 'openings', box)) openings++;
-    }
-    if (openings > 0) out['openings'] = openings;
 
-    final metaRows = await db.query(
-      'meta',
-      where: 'key = ?',
-      whereArgs: const <Object?>['opening_start_date'],
-      limit: 1,
+    final auditTotal = await _count(db, 'audit_log');
+    final pendingRows = await db.rawQuery(
+      "SELECT COUNT(*) AS c FROM _ops WHERE state IN ('pending','failed')",
     );
-    if (metaRows.isNotEmpty &&
-        !await _known(db, 'meta', 'opening_start_date')) {
-      out['meta'] = 1;
-    }
-
-    var days = 0;
-    for (final row in await db.query('shop_days')) {
-      final date = (row['date'] as String?)?.trim() ?? '';
-      if (date.isNotEmpty && !await _known(db, 'shop_days', date)) days++;
-    }
-    if (days > 0) out['shop_days'] = days;
-
-    final audits = await db.rawQuery(
-      'SELECT uuid, id FROM audit_log ORDER BY id DESC LIMIT ?',
-      <Object?>[auditLimit],
+    final conflictRows = await db.query(
+      '_ops',
+      columns: const <String>['entity'],
+      where: 'state = ?',
+      whereArgs: <Object?>[OpState.conflict.name],
     );
-    var auditCount = 0;
-    for (final row in audits) {
-      final uid = (row['uuid'] as String?)?.trim() ?? '';
-      final key = uid.isEmpty ? 'pending-uuid:${row['id']}' : uid;
-      if (!await _known(db, 'audit_log', key)) auditCount++;
-    }
-    if (auditCount > 0) out['audit_log'] = auditCount;
+    final conflictEntities = conflictRows
+        .map((r) => r['entity']?.toString() ?? '')
+        .where((e) => e.isNotEmpty)
+        .toSet()
+        .toList()
+      ..sort();
 
-    return out;
+    return BackfillPlan(
+      alreadyDone: done,
+      upload: upload,
+      skipped: skipped,
+      scanned: scanned,
+      derivedSkipped: derived,
+      auditBeyondLimit: auditTotal > auditLimit ? auditTotal - auditLimit : 0,
+      opIdCollisions: collisions,
+      pendingOps: _firstCount(pendingRows),
+      conflicts: conflictRows.length,
+      conflictEntities: conflictEntities,
+      auditLimit: auditLimit,
+    );
   }
 
   /// هل يوجد سجل عملية سابق لنفس الصف؟ (يمنع أي مضاعفة عند إعادة المحاولة)
@@ -255,20 +436,83 @@ class LedgerBackfill {
     return rows.isNotEmpty;
   }
 
-  /// `op_id` حتمي من محتوى العملية — نفس العملية على جهازين = نفس المعرّف.
-  static String _opId(String entity, String entityKey, Map<String, Object?> row) {
-    final digest = sha256.convert(
-      utf8.encode('bf1|$entity|$entityKey|${jsonEncode(_sorted(row))}'),
+  static Future<bool> _opIdExists(DatabaseExecutor db, String opId) async {
+    final rows = await db.query(
+      '_ops',
+      columns: const <String>['op_id'],
+      where: 'op_id = ?',
+      whereArgs: <Object?>[opId],
+      limit: 1,
     );
-    return 'bf1-${digest.toString().substring(0, 32)}';
+    return rows.isNotEmpty;
+  }
+
+  static Future<int> _count(DatabaseExecutor db, String table) async {
+    try {
+      final rows = await db.rawQuery('SELECT COUNT(*) AS c FROM $table');
+      return _firstCount(rows);
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  static int _firstCount(List<Map<String, Object?>> rows) {
+    if (rows.isEmpty) return 0;
+    final value = rows.first['c'];
+    if (value is int) return value;
+    if (value is num) return value.toInt();
+    return int.tryParse('$value') ?? 0;
+  }
+
+  /// يضمن وجود `uuid` للصف: يُعيد الموجود، وإلا يشتق واحداً من المحتوى ويكتبه.
+  Future<String> _ensureUuid(
+    DatabaseExecutor txn,
+    String table,
+    Map<String, Object?> row,
+    Object? localId,
+  ) async {
+    final existing = (row['uuid'] as String?)?.trim() ?? '';
+    if (existing.isNotEmpty) return existing;
+    final uid = _uuidContentOf(table, row);
+    row['uuid'] = uid;
+    if (localId != null) {
+      await txn.update(
+        table,
+        <String, Object?>{'uuid': uid},
+        where: 'id = ?',
+        whereArgs: <Object?>[localId],
+      );
+    }
+    return uid;
+  }
+
+  /// نفس الاشتقاق لكن **بلا كتابة** (لخطة القراءة فقط).
+  static String _plannedUuid(String table, Map<String, Object?> row) {
+    final existing = (row['uuid'] as String?)?.trim() ?? '';
+    if (existing.isNotEmpty) return existing;
+    return _uuidContentOf(table, row);
   }
 
   /// `uuid` بشكل v4 صالح مشتق من المحتوى (حتمي، لا عشوائية).
+  static String _uuidContentOf(String table, Map<String, Object?> row) {
+    final content = Map<String, Object?>.from(row)..remove('uuid');
+    return _uuidFromHash('$table|${jsonEncode(_sorted(content))}');
+  }
+
   static String _uuidFromHash(String seed) {
     final hex = sha256.convert(utf8.encode(seed)).toString();
     return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-4'
         '${hex.substring(13, 16)}-a${hex.substring(17, 20)}-'
         '${hex.substring(20, 32)}';
+  }
+
+  /// `op_id` حتمي من محتوى العملية — نفس العملية على جهازين = نفس المعرّف.
+  static String _opId(String entity, String entityKey, Map<String, Object?> row) {
+    final content = Map<String, Object?>.from(row)..remove('uuid');
+    final digest = sha256.convert(
+      utf8.encode('bf1|$entity|$entityKey|${jsonEncode(_sorted(content))}'),
+    );
+    return 'bf1-${digest.toString().substring(0, 32)}';
   }
 
   static Map<String, Object?> _sorted(Map<String, Object?> row) {

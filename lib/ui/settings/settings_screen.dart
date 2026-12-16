@@ -16,6 +16,7 @@ import '../../sync/cloud_sync_service.dart';
 import '../../services/backup_export_service.dart';
 import '../backup/backup_options_sheet.dart';
 import 'activity_screen.dart';
+import 'backfill_plan_screen.dart';
 import 'cloud_account_screen.dart';
 import '../update/update_dialog.dart';
 import '../widgets.dart';
@@ -793,6 +794,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         onTap: () => Navigator.of(context).push<void>(
                           MaterialPageRoute<void>(
                             builder: (_) => ActivityScreen(service: widget.service),
+                          ),
+                        ),
+                      ),
+                      const Divider(height: 1, indent: 16, endIndent: 16),
+                      _settingsMenuTile(
+                        context,
+                        icon: Icons.fact_check_outlined,
+                        title: 'تقرير الترحيل (قراءة فقط)',
+                        onTap: () => Navigator.of(context).push<void>(
+                          MaterialPageRoute<void>(
+                            builder: (_) =>
+                                BackfillPlanScreen(service: widget.service),
                           ),
                         ),
                       ),
