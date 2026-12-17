@@ -1,13 +1,13 @@
 Hesabati — أحدث حزمة معاينة
 ===========================
-file   : apk/hesabati-preview-v1.1.9+15-arm64.apk
-sha256 : 1d37cee8f36b5ea708a31a07380890c44a0df5b203bdce6f070df79a2d6a25f4
+file   : apk/hesabati-preview-v1.1.10+16-arm64.apk
+sha256 : 72bdbe5853175d8ef260ccfdecc70bc7d35923be303494acb7f9e2be894c78cc
 size   : 26,573,364 bytes
-built  : GitHub Actions run 50010838326 · APK build tests 99/99 · analyze + matrix 0 failures · code d6e7489
+built  : GitHub Actions run 50125678979 · APK build tests 99/99 · analyze (219) + matrix 76/76 · code 2ce5416
 cert   : 89:25:DC:7E:10:BA:55:74:43:E6:5C:1F:94:EA:47:CB:D6:F8:2B:D2:EB:55:9E:4B:61:AB:51:F1:FE:8F:04:51
-package: ma.hesabati.preview (1.1.9+15, arm64-v8a, Android 9+)
-changes: تحويل المحل ← البيت = كاش اليوم تلقائياً، يُخصم من لاكيس المحل ويُضاف للبيت، بلا تكرار ولا ربح إضافي
-url    : https://github.com/jadzd70-a11y/Hesabati/raw/arena/a2fb9b3b-hesabati/apk/hesabati-preview-v1.1.9%2B15-arm64.apk
-guide  : docs/CASH_TRANSFER_FIX_R36_AR.md (قاعدة التحويل + خطوات الهاتف) · docs/CASH_TRANSFER_AUDIT_AR.md
+package: ma.hesabati.preview (1.1.10+16, arm64-v8a, Android 9+)
+changes: النموذج B — الكاش اليوم لا يُخصم من لاكيس إطلاقاً، ويُسجَّل تحويلاً واحداً للبيت بلا تكرار ولا ربح إضافي
+url    : https://github.com/jadzd70-a11y/Hesabati/raw/arena/a2fb9b3b-hesabati/apk/hesabati-preview-v1.1.10%2B16-arm64.apk
+guide  : docs/CASH_MODEL_B_FIX_R38_AR.md · docs/LEGACY_DATA_CORRECTION_PLAN_R38_AR.md (خطة فقط) · docs/CASH_LACIS_DEDUCTION_AUDIT_R37_AR.md
 links  : https://jadzd70-a11y.github.io/auth-callback (Verified App Link, no page)
 unlock : device envelope -> else DEV1..DEV4 codes + advanced (old code / recovery key)
