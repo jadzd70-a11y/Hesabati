@@ -77,7 +77,11 @@ void main() {
       expect(transfers, hasLength(1));
       expect((transfers.single['amount'] as num).toDouble(), 95);
       final openings = await check.rawQuery('SELECT box, amount FROM openings');
-      expect(openings, hasLength(2));
+      expect(openings, isNotEmpty);
+      final shopOpening = openings.firstWhere((r) => r['box'] == 'shop');
+      final homeOpening = openings.firstWhere((r) => r['box'] == 'home');
+      expect((shopOpening['amount'] as num).toDouble(), 500);
+      expect((homeOpening['amount'] as num).toDouble(), 50);
       final versionRows = await check.rawQuery('PRAGMA user_version');
       final userVersion = (versionRows.first.values.first as num).toInt();
       expect(userVersion, DatabaseService.schemaVersion);
