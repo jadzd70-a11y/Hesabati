@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hesabati/data/app_database.dart';
-import 'package:hesabati/data/ledger_repository.dart';
 import 'package:hesabati/data/shop_repository.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -90,13 +89,6 @@ void main() {
   });
 
   test('كاش اليوم يُسجَّل على shop_days ولا يُسجَّل على transfers المشتق', () async {
-    final ledger = LedgerRepository(service);
-    await ledger.saveOpeningBalances(
-      shop: 200,
-      home: 0,
-      bank: 0,
-      startDate: '2026-12-01',
-    );
     await shop.saveCashToday(date: '2026-12-02', cashToday: 80.0);
     await shop.saveCashToday(date: '2026-12-02', cashToday: 95.0);
 

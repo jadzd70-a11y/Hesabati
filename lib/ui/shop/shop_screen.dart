@@ -102,6 +102,7 @@ class ShopScreenState extends State<ShopScreen> {
       title: S.lacisToday,
       icon: Icons.monetization_on_rounded,
       initialValue: _view.lacisToday,
+      helperText: S.lacisTodayHelper,
     );
     if (val == null) return;
     try {

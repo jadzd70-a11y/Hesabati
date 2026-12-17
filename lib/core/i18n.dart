@@ -175,7 +175,7 @@ class S {
   static String get bankReport => _s('البنك', 'Banque');
   static String get savingsReport => _s('المدخرات', 'Épargne');
   static String get lacisTotal => _s('مجموع لاكيس', 'Total des caisses');
-  static String get dailyProfitTotal => _s('مجموع الأرباح اليومية', 'Total bénéfices du jour');
+  static String get dailyProfitTotal => _s('مجموع الكاش المحوَّل للبيت', 'Total caisse transférée');
   static String get netTotal => _s('الربح الصافي', 'Bénéfice net');
   static String get workerTotal => _s('مجموع أجور العامل', 'Total salaires');
   static String get shopExpensesTotal => _s('مصروفات المحل', 'Dépenses boutique');
@@ -236,7 +236,7 @@ class S {
   static String get logoutConfirm => _s('هل تريد تسجيل الخروج من هذا الحساب؟', 'Se déconnecter de ce compte ?');
 
   // أنواع العمليات (آخر العمليات)
-  static String get opShopProfit => _s('ربح يومي ← البيت', 'Bénéfice du jour → Maison');
+  static String get opShopProfit => _s('كاش اليوم ← البيت', 'Caisse du jour → Maison');
   static String get opBankDeposit => _s('إيداع في البنك', 'Dépôt en banque');
   static String get opBankWithdrawal => _s('سحب من البنك', 'Retrait bancaire');
   static String get opBankToGoods => _s('سحب بنكي ← سلع', 'Retrait banque → Marchandises');
@@ -282,16 +282,22 @@ class S {
   static String get transferAutoAmountLabel =>
       _s('مبلغ التحويل (تلقائي)', 'Montant du virement (auto)');
   static String get transferAutoAmountExplain => _s(
-        'مبلغ التحويل يساوي «مجموع كاش اليوم» دائماً، ويُسجَّل تلقائياً عند حفظه. لا يمكن تعديل مبلغ التحويل يدوياً.',
-        'Le virement égale toujours la caisse du jour et s’enregistre automatiquement. Le montant n’est pas modifiable à la main.',
+        'مبلغ التحويل يساوي «مجموع كاش اليوم» دائماً ويُسجَّل تلقائياً. لا يُخصم من لاكيس الصندوق لأن لاكيس يمثّل المتبقي بعد الإخراج، ولا يمكن تعديل مبلغ التحويل يدوياً.',
+        'Le virement égale la caisse du jour, s’enregistre automatiquement et n’est pas déduit de la caisse (solde déjà net).',
       );
   static String get transferNoCashToday => _s(
         'لا يوجد كاش محفوظ لهذا اليوم بعد — سجّل «مجموع كاش اليوم» في شاشة المحل فيُسجَّل التحويل بنفس المبلغ.',
         'Aucune caisse enregistrée pour ce jour — saisissez la caisse du jour dans la boutique.',
       );
   static String get cashTodayHelper => _s(
-        'يُخصم هذا المبلغ من صندوق المحل ويُضاف لصندوق البيت تلقائياً (تحويل داخلي: لا دخل جديد ولا ربح إضافي).',
-        'Ce montant est retiré de la caisse boutique et ajouté à la maison automatiquement (virement interne).',
+        'يُضاف هذا المبلغ لصندوق البيت تلقائياً كتحويل داخلي، ولا يُخصم من لاكيس الصندوق — أدخل لاكيس بعد إخراج الكاش.',
+        'Ce montant est ajouté automatiquement à la maison (virement interne) et n’est pas déduit de la caisse.',
+      );
+
+  /// النموذج B: لاكيس = المال المتبقي في الصندوق بعد إخراج الكاش (لا يُخصم منه شيء).
+  static String get lacisTodayHelper => _s(
+        'أدخل المال المتبقي فعلياً في الصندوق بعد إخراج كاش اليوم — لا يُخصم منه أي مبلغ.',
+        'Saisissez l’argent réellement restant après avoir retiré la caisse du jour — aucune déduction.',
       );
   static String get transferDestLabel => _s('الوجهة', 'Destination');
   static String get confirmOperation => _s('تأكيد العملية', 'Confirmer l’opération');

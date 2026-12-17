@@ -232,9 +232,9 @@ class ShopRepository {
     await _service.audit(txn, 'transfers', 'upsert', 'shop_to_home $date amount=$cashToday');
   }
 
-  /// حفظ يوم المحل — `lacisToday` قيمة مطلقة لصندوق المحل **بعد** خصم الكاش
-  /// المحوَّل، و`dailyProfit` هو «الكاش اليوم» (مبلغ التحويل). لا يُعاد خصم
-  /// الكاش هنا (يُخصم مرة واحدة عند حفظه في `saveCashToday`) حتى لا يُحتسب مرتين.
+  /// حفظ يوم المحل — `lacisToday` قيمة مطلقة = المال **المتبقي** في الصندوق بعد
+  /// إخراج الكاش (النموذج B)، و`dailyProfit` هو «الكاش اليوم» (مبلغ التحويل).
+  /// لا يُخصم الكاش من `lacis` هنا ولا في `saveCashToday`، حتى لا يقع خصم مزدوج.
   /// المرآة «محل ← بيت» تُحدَّث لصف واحد فقط لنفس اليوم (لا تكرار أبداً).
   Future<void> saveDay({
     required String date,
@@ -294,19 +294,20 @@ class ShopRepository {
     });
   }
 
-  /// حفظ أو تعديل «مجموع الكاش اليوم».
+  /// حفظ أو تعديل «مجموع الكاش اليوم» — **النموذج B المعتمد**.
   ///
-  /// قاعدة التحويل الداخلي (R36):
-  /// 1. مبلغ التحويل «محل ← بيت» = «مجموع الكاش اليوم» **دائماً**.
-  /// 2. التحويل يُسجَّل تلقائياً عند الحفظ (صف مرآة واحد في `transfers`).
-  /// 3. لا يمكن تعديل مبلغ التحويل يدوياً — يُعدَّل الكاش اليوم فقط.
-  /// 4. تعديل الكاش يحدّث التحويل لنفس المبلغ بلا تكرار وبلا تجميع.
-  /// 5. التحويل الداخلي ليس دخلاً جديداً ولا ربحاً إضافياً.
-  /// 6. يُخصم من `lacis` (صندوق المحل) ويُضاف لصندوق البيت بنفس المبلغ.
+  /// طريقة العمل المعتمدة: يُخرج التاجر الكاش من المحل ويحوّله للبيت **أولاً**،
+  /// ثم يعدّ ما تبقّى في الصندوق ويسجّله في «مجموع لاكيس اليوم».
   ///
-  /// الحساب تفاضلي: `lacis` المسجَّل لا يحتوي الكاش القديم (خُصم عند حفظه)،
-  /// لذلك الخصم = (الكاش الجديد − الكاش القديم). إعادة حفظ نفس المبلغ لا تغيّر
-  /// شيئاً، والزيادة تُخصم من المتبقي، والتخفيض يُرجع الفرق للمحل.
+  /// قواعد هذا النموذج:
+  /// 1. **لا يُخصم الكاش من `lacis` إطلاقاً** — `lacis` يبقى مطابقاً للمبلغ
+  ///    المُدخل لأنه يمثّل المال المتبقي فعلياً في الصندوق بعد إخراج الكاش.
+  /// 2. `daily_profit` = «الكاش اليوم» = مبلغ التحويل «محل ← بيت» تلقائياً.
+  /// 3. التحويل يُسجَّل في صف مرآة واحد (`shop_to_home`) داخل نفس المعاملة،
+  ///    بلا تكرار ولا تجميع: تعديل الكاش يحدّث نفس الصف.
+  /// 4. التحويل الداخلي ليس دخلاً جديداً ولا ربحاً إضافياً: لا يُضاف إلى `lacis`
+  ///    ولا يُحسب مرتين في التقارير، ويظهر في تقرير البيت كـ«تحويل داخلي».
+  /// 5. لا يُحذف أي صف مالي قديم، ولا تُمسّ الأيام الأخرى.
   Future<void> saveCashToday({
     required String date,
     required num cashToday,
@@ -320,39 +321,23 @@ class ShopRepository {
     await db.transaction((txn) async {
       final existing = await txn.query('shop_days', where: 'date = ?', whereArgs: [date], limit: 1);
       final now = DateTime.now().toIso8601String();
-      final double baseLacis;
-      final double oldCash;
-      final double worker;
       if (existing.isEmpty) {
-        baseLacis = await _prevLacisBeforeEx(txn, date);
-        oldCash = 0.0;
-        worker = 0.0;
-      } else {
-        final r = existing.first;
-        baseLacis = (r['lacis'] as num).toDouble();
-        oldCash = (r['daily_profit'] as num).toDouble();
-        worker = (r['worker'] as num).toDouble();
-      }
-      final available = baseLacis + oldCash;
-      final newLacis = available - cash;
-      if (newLacis < -1e-6) {
-        throw HesabatiException(
-          'رصيد صندوق المحل غير كافٍ لهذا الكاش — المتوفر ${available.toStringAsFixed(2)} DH',
-        );
-      }
-      if (existing.isEmpty) {
+        // لا يوجد صف لليوم بعد: يُنشأ بلاكيس البارحة كما هو (لا يُخترع رقم ولا
+        // يُخصم شيء)، ثم يعدّله التاجر عند إدخال لاكيس الصندوق المتبقي.
+        final baseLacis = await _prevLacisBeforeEx(txn, date);
         await txn.insert('shop_days', {
           'date': date,
-          'lacis': newLacis,
-          'worker': worker,
+          'lacis': baseLacis,
+          'worker': 0.0,
           'daily_profit': cash,
           'created_at': now,
           'updated_at': now,
         });
       } else {
+        // `lacis` لا يُمسّ: هو المال المتبقي بعد إخراج الكاش.
         await txn.update(
           'shop_days',
-          {'lacis': newLacis, 'daily_profit': cash, 'updated_at': now},
+          {'daily_profit': cash, 'updated_at': now},
           where: 'date = ?',
           whereArgs: [date],
         );
@@ -361,14 +346,16 @@ class ShopRepository {
         txn,
         'shop_days',
         existing.isEmpty ? 'create' : 'update',
-        'date=$date cashToday=$cash deducted_from_lacis=true lacis=$newLacis',
+        'date=$date cashToday=$cash lacis_untouched=true (model B)',
       );
 
-      // سجل للمزامنة: «كاش اليوم» وخصمه من لاكيس هما تغيير صف اليوم نفسه.
+      // سجل للمزامنة: «كاش اليوم» هو التغيير الوحيد على صف اليوم.
       final dayRow = <String, Object?>{
         'date': date,
-        'lacis': newLacis,
-        'worker': worker,
+        'lacis': existing.isEmpty
+            ? await _prevLacisBeforeEx(txn, date)
+            : (existing.first['lacis'] as num).toDouble(),
+        'worker': existing.isEmpty ? 0.0 : (existing.first['worker'] as num).toDouble(),
         'daily_profit': cash,
         'created_at':
             existing.isEmpty ? now : (existing.first['created_at'] as String? ?? now),
@@ -396,10 +383,9 @@ class ShopRepository {
 
   /// التحويل «محل ← بيت» لم يبقَ عملية مستقلة: مبلغه = «مجموع الكاش اليوم».
   ///
-  /// هذه الدالة مُبقاة للتوافق مع الاستدعاءات القديمة والاختبارات، وتُحوِّل
-  /// العملية إلى حفظ «الكاش اليوم» بنفس المبلغ — أي أن كتابة التحويل تُعادل
-  /// كتابة الكاش، بلا مضاعفة الرصيد ولا تضخيم الربح.
-  /// الواجهة لم تعد تعرض حقلاً لتعديل مبلغ التحويل إطلاقاً.
+  /// مُبقاة للتوافق مع الاستدعاءات القديمة والاختبارات، وتُحوِّل العملية إلى حفظ
+  /// «الكاش اليوم» بنفس المبلغ — بلا أي خصم من `lacis` (النموذج B).
+  /// الواجهة لا تعرض حقلاً لتعديل مبلغ التحويل إطلاقاً.
   Future<void> transferToHome({
     required String date,
     required num amount,

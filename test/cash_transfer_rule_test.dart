@@ -9,14 +9,13 @@ import 'package:hesabati/services/profit_calculator.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
-/// R36 — قاعدة التحويل الداخلي «محل ← بيت»:
-/// 1) مبلغ التحويل = «مجموع كاش اليوم» دائماً.
-/// 2) يُسجَّل تلقائياً عند حفظ الكاش اليوم (صف مرآة واحد).
-/// 3) لا يوجد تعديل يدوي لمبلغ التحويل.
-/// 4) تعديل الكاش يحدّث التحويل لنفس المبلغ بلا تكرار.
+/// R38 — النموذج B المعتمد لتحويل «المحل ← البيت»:
+/// 1) التاجر يُخرج الكاش أولاً، ثم يسجّل **المتبقي** في «مجموع لاكيس اليوم».
+/// 2) لا يُخصم الكاش من `lacis` إطلاقاً (لا خصم مزدوج).
+/// 3) `daily_profit` = «الكاش اليوم» = مبلغ التحويل إلى البيت تلقائياً.
+/// 4) تعديل الكاش يحدّث نفس صف التحويل بلا تكرار وبلا تجميع.
 /// 5) التحويل الداخلي ليس دخلاً جديداً ولا ربحاً إضافياً.
-/// 6) يُخصم من صندوق المحل ويُضاف لصندوق البيت بنفس المبلغ.
-/// 7) لا يُحذف أي صف مالي سابق.
+/// 6) لا يُحذف أي صف مالي قديم.
 void main() {
   sqfliteFfiInit();
   databaseFactory = databaseFactoryFfi;
@@ -49,89 +48,92 @@ void main() {
     );
   }
 
-  test('1) حفظ الكاش = تحويل تلقائي واحد: خصم من المحل وإضافة للبيت', () async {
+  test('1) الكاش لا يُخصم من لاكيس: lacis يبقى مطابقاً للمُدخل', () async {
     await ledger.saveOpeningBalances(shop: 500, home: 50, bank: 0, startDate: '2026-12-01');
-    await shop.saveDay(date: '2026-12-16', lacisToday: 500, worker: 0, dailyProfit: 0);
+    // التاجر أخرج 95 ثم عدّ المتبقي في الصندوق
+    await shop.saveDay(date: '2026-12-16', lacisToday: 405, worker: 0, dailyProfit: 0);
 
-    // لا يوجد تحويل قبل تسجيل الكاش
     expect(await mirror('2026-12-16'), isEmpty);
-
     await shop.saveCashToday(date: '2026-12-16', cashToday: 95);
 
     final view = await shop.getDay('2026-12-16');
-    expect(view.lacisToday, 405, reason: 'الكاش المسحوب خُصم من صندوق المحل');
+    expect(view.lacisToday, 405, reason: 'لا خصم تلقائي — lacis هو المتبقي فعلياً');
     expect(view.cashToday, 95);
     expect(await shop.shopBalance(), 405);
     expect(await ledger.homeBalance(), 145, reason: 'الافتتاحي 50 + التحويل 95');
 
     final rows = await mirror('2026-12-16');
-    expect(rows.length, 1, reason: 'صف تحويل واحد فقط لنفس اليوم');
-    expect((rows.single['amount'] as num).toDouble(), 95,
-        reason: 'مبلغ التحويل = مبلغ الكاش اليوم بالضبط');
+    expect(rows, hasLength(1));
+    expect((rows.single['amount'] as num).toDouble(), 95);
   });
 
-  test('2) تعديل الكاش يحدّث التحويل بلا تكرار ولا تجميع', () async {
+  test('2) تعديل 100 → 120 → 60: البيت يتبع المبلغ ولا يتكرر ولا يتغيّر لاكيس', () async {
+    await ledger.saveOpeningBalances(shop: 500, home: 0, bank: 0, startDate: '2026-12-01');
+    await shop.saveDay(date: '2026-12-17', lacisToday: 300, worker: 0, dailyProfit: 0);
+
+    await shop.saveCashToday(date: '2026-12-17', cashToday: 100);
+    expect(await ledger.homeBalance(), 100);
+    expect((await shop.getDay('2026-12-17')).lacisToday, 300);
+
+    await shop.saveCashToday(date: '2026-12-17', cashToday: 120);
+    expect(await ledger.homeBalance(), 120, reason: 'تحديث لا تجميع (100 + 120 ممنوع)');
+    expect((await shop.getDay('2026-12-17')).lacisToday, 300);
+
+    await shop.saveCashToday(date: '2026-12-17', cashToday: 60);
+    expect(await ledger.homeBalance(), 60);
+    expect((await shop.getDay('2026-12-17')).lacisToday, 300);
+
+    // إعادة الحفظ بنفس المبلغ: لا تغيير
+    await shop.saveCashToday(date: '2026-12-17', cashToday: 60);
+    expect(await ledger.homeBalance(), 60);
+
+    final rows = await mirror('2026-12-17');
+    expect(rows, hasLength(1), reason: 'صف تحويل واحد فقط لنفس اليوم');
+    expect((rows.single['amount'] as num).toDouble(), 60);
+    expect(await shop.shopBalance(), 300);
+  });
+
+  test('3) كاش كبير لا يخصم ولا يلمس لاكيس (النموذج B)', () async {
+    await ledger.saveOpeningBalances(shop: 40, home: 0, bank: 0, startDate: '2026-12-01');
+    await shop.saveDay(date: '2026-12-18', lacisToday: 40, worker: 0, dailyProfit: 0);
+
+    await shop.saveCashToday(date: '2026-12-18', cashToday: 200);
+
+    final view = await shop.getDay('2026-12-18');
+    expect(view.lacisToday, 40);
+    expect(view.cashToday, 200);
+    expect(await ledger.homeBalance(), 200);
+    expect((await mirror('2026-12-18')), hasLength(1));
+  });
+
+  test('4) تصفير الكاش يزيل التحويل فقط ولا يغيّر لاكيس', () async {
     await ledger.saveOpeningBalances(shop: 500, home: 50, bank: 0, startDate: '2026-12-01');
-    await shop.saveDay(date: '2026-12-16', lacisToday: 500, worker: 0, dailyProfit: 0);
+    await shop.saveDay(date: '2026-12-19', lacisToday: 405, worker: 0, dailyProfit: 0);
 
-    await shop.saveCashToday(date: '2026-12-16', cashToday: 95);
-    await shop.saveCashToday(date: '2026-12-16', cashToday: 140);
-    await shop.saveCashToday(date: '2026-12-16', cashToday: 60);
-    await shop.saveCashToday(date: '2026-12-16', cashToday: 60);
+    await shop.saveCashToday(date: '2026-12-19', cashToday: 95);
+    await shop.saveCashToday(date: '2026-12-19', cashToday: 0);
 
-    final view = await shop.getDay('2026-12-16');
-    expect(view.cashToday, 60);
-    expect(view.lacisToday, 440, reason: 'إعادة الحفظ لا تخصم مرتين');
-    expect(await ledger.homeBalance(), 110);
-    expect((await mirror('2026-12-16')).length, 1);
-    expect(((await mirror('2026-12-16')).single['amount'] as num).toDouble(), 60);
-  });
-
-  test('3) الكاش أكبر من المتوفر يُرفض بلا أثر على المحل أو البيت', () async {
-    await ledger.saveOpeningBalances(shop: 120, home: 50, bank: 0, startDate: '2026-12-01');
-    await shop.saveDay(date: '2026-12-16', lacisToday: 120, worker: 0, dailyProfit: 0);
-
-    await expectLater(
-      shop.saveCashToday(date: '2026-12-16', cashToday: 200),
-      throwsA(isA<HesabatiException>()),
-    );
-
-    final view = await shop.getDay('2026-12-16');
-    expect(view.cashToday, 0);
-    expect(view.lacisToday, 120);
+    expect((await shop.getDay('2026-12-19')).lacisToday, 405);
     expect(await ledger.homeBalance(), 50);
-    expect(await mirror('2026-12-16'), isEmpty);
+    expect(await mirror('2026-12-19'), isEmpty);
   });
 
-  test('4) تصفير الكاش يعيد المبلغ للمحل ويزيل التحويل (لا يترك أثراً مزدوجاً)', () async {
+  test('5) transferToHome لم يبقَ يضخّم الكاش ولا يخصم من لاكيس', () async {
     await ledger.saveOpeningBalances(shop: 500, home: 50, bank: 0, startDate: '2026-12-01');
-    await shop.saveDay(date: '2026-12-16', lacisToday: 500, worker: 0, dailyProfit: 0);
+    await shop.saveDay(date: '2026-12-20', lacisToday: 405, worker: 0, dailyProfit: 0);
 
-    await shop.saveCashToday(date: '2026-12-16', cashToday: 95);
-    await shop.saveCashToday(date: '2026-12-16', cashToday: 0);
+    await shop.transferToHome(date: '2026-12-20', amount: 100);
 
-    expect((await shop.getDay('2026-12-16')).lacisToday, 500);
-    expect(await ledger.homeBalance(), 50);
-    expect(await mirror('2026-12-16'), isEmpty);
-  });
-
-  test('5) transferToHome لم يبقَ يضخّم الكاش: يُعامَل كحفظ كاش بنفس المبلغ', () async {
-    await ledger.saveOpeningBalances(shop: 500, home: 50, bank: 0, startDate: '2026-12-01');
-    await shop.saveDay(date: '2026-12-16', lacisToday: 500, worker: 0, dailyProfit: 0);
-
-    await shop.transferToHome(date: '2026-12-16', amount: 100);
-
-    final view = await shop.getDay('2026-12-16');
-    expect(view.cashToday, 100, reason: 'لا جمع مع كاش سابق (95) ولا قيمة 195');
-    expect(view.lacisToday, 400);
+    final view = await shop.getDay('2026-12-20');
+    expect(view.cashToday, 100, reason: 'لا جمع مع قيمة سابقة (195 ممنوع)');
+    expect(view.lacisToday, 405);
     expect(await ledger.homeBalance(), 150);
-    expect(((await mirror('2026-12-16')).single['amount'] as num).toDouble(), 100);
   });
 
-  test('6) نهار 16 دجنبر بعد الإصلاح: محل 405 / بيت 145 / مجموع 550 / ربح حقيقي 400', () async {
-    // معطيات المستخدم: كاش اليوم 95، رصيد افتتاحي للبيت 50، لاكيس البارحة 100
+  test('6) نهار 16 دجنبر بالنموذج B: محل 405 / بيت 145 / مجموع 550 / ربح 400', () async {
+    // معطيات المستخدم: لاكيس المتبقي 405 (بعد إخراج 95)، بيت افتتاحي 50، لاكيس البارحة 100
     await ledger.saveOpeningBalances(shop: 100, home: 50, bank: 0, startDate: '2026-12-01');
-    await shop.saveDay(date: '2026-12-16', lacisToday: 500, worker: 20, dailyProfit: 0);
+    await shop.saveDay(date: '2026-12-16', lacisToday: 405, worker: 20, dailyProfit: 0);
     await shop.saveCashToday(date: '2026-12-16', cashToday: 95);
     await shop.addExpense('2026-12-16', 25.50, 'مصاريف');
     await shop.addGoods('2026-12-16', 40, 'سلع');
@@ -144,9 +146,9 @@ void main() {
 
     expect(bundle.shopBalanceNow, 405);
     expect(bundle.homeBalanceNow, 145);
-    expect(bundle.totalCurrentWealth, 550, reason: '645 كانت بسبب احتساب 95 مرتين');
+    expect(bundle.totalCurrentWealth, 550, reason: 'لا خصم مزدوج ولا ضياع');
 
-    // دخل المحل (مبيعات) لا يتغيّر بالتحويل الداخلي: (405 + 95 + 20 + 25.5 + 40) - 100
+    // دخل المحل (مبيعات) = (405 + 95 + 20 + 25.5 + 40) − 100
     final view = await shop.getDay('2026-12-16');
     expect(view.net, 485.50);
     expect(
@@ -161,13 +163,13 @@ void main() {
       485.50,
     );
 
-    // الربح الحقيقي = الدخل − مصاريف المحل الفعلية = 400 (لا يتضخّم بالتحويل)
+    // التحويل الداخلي لا يتضخّم ربحاً: 485.50 − 85.50 = 400
     expect(bundle.totalRealIncomes, 485.50);
     expect(bundle.totalRealExpenses, 85.50);
     expect(bundle.netProfitOverall, 400);
 
-    // التحويل الداخلي لا يُحتسب مدخولاً في تقرير البيت
+    // في تقرير البيت يظهر كتحويل داخلي لا كدخل جديد
     expect(bundle.home.otherIncome, 0);
-    expect(bundle.home.fromShop, 95, reason: 'يُعرض كتحويل داخلي، وليس كدخل جديد');
+    expect(bundle.home.fromShop, 95);
   });
 }
