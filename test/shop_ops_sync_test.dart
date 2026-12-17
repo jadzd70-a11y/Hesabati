@@ -106,7 +106,7 @@ void main() {
         reason: 'الصف المشتق نفسه يجب أن يبقى موجوداً محلياً');
   });
 
-  test('تحويل محل ← بيت يُسجَّل على صف اليوم فقط', () async {
+  test('تحويل محل ← بيت يُسجَّل على صف اليوم فقط (بلا خصم من لاكيس)', () async {
     await shop.saveDay(
       date: '2026-12-03',
       lacisToday: 500,
@@ -119,7 +119,8 @@ void main() {
     expect(days, hasLength(2));
     expect(days.last['op_type'], 'update');
     final payload = payloadOf(days.last);
-    expect(payload['lacis'], 400.0);
+    // النموذج B: لاكيس = المتبقي المُدخل يدوياً، لا يُخصم منه الكاش
+    expect(payload['lacis'], 500.0);
     expect(payload['daily_profit'], 100.0);
     expect(await ops('transfers'), isEmpty);
   });
