@@ -408,8 +408,30 @@ class DatabaseService {
         try {
           final db = await _openUnlocked();
           var exportedViaVacuum = false;
+          final encryptedAtRest = await _fileIsEncryptedAtRest();
 
-          if (allowVacuumInto) {
+          // قاعدة مشفّرة على القرص (SQLCipher): لا VACUUM INTO ولا نسخ بايتات —
+          // كلاهما يُنتج ملفاً مشفّراً لا يمكن التحقق منه كـSQLite، وهو سبب رسالة
+          // «هذا الملف ليس قاعدة SQLite صالحة». الحل: نسخة صريحة عبر الاتصال نفسه.
+          if (encryptedAtRest) {
+            try {
+              await exportPlainSnapshotFrom(db, tmpPath);
+              await validateSqliteFile(tmpPath, requireLedgerTables: true);
+              exportedViaVacuum = true;
+            } catch (e) {
+              final partial = File(tmpPath);
+              if (await partial.exists()) {
+                try {
+                  await partial.delete();
+                } catch (_) {}
+              }
+              throw HesabatiException(
+                'تعذّر إنشاء نسخة صريحة من قاعدة البيانات المشفّرة: $e',
+              );
+            }
+          }
+
+          if (!exportedViaVacuum && allowVacuumInto && !encryptedAtRest) {
             try {
               final existingTmp = File(tmpPath);
               if (await existingTmp.exists()) {
@@ -431,6 +453,13 @@ class DatabaseService {
           }
 
           if (!exportedViaVacuum) {
+            // المسار التالي صالح للقواعد الصريحة فقط: نسخ ملف مشفّر بايتاً بايت
+            // ينتج نسخة لا تُفتح ولا تُسترجع؛ لذلك يُمنع صراحةً.
+            if (encryptedAtRest) {
+              throw const HesabatiException(
+                'قاعدة البيانات مشفّرة: تعذّر إنتاج نسخة صريحة قابلة للاسترجاع',
+              );
+            }
             // مسار متوافق مع جميع أجهزة Android: تفريغ WAL ثم إغلاق الاتصال لدفع كل الإطارات للملف الرئيسي
             try {
               await db.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
@@ -458,6 +487,100 @@ class DatabaseService {
     } finally {
       _lifecycleOps--;
     }
+  }
+
+  /// هل الملف الحالي على القرص مشفّر (ليس ترويسة SQLite صريحة)؟
+  ///
+  /// يُستخدم لمنع تصدير/نسخ ملف مشفّر كما هو، لأن أي فحص SQLite سيفشل عليه.
+  Future<bool> _fileIsEncryptedAtRest() async {
+    final file = File(dbPath);
+    if (!await file.exists() || await file.length() < 16) return false;
+    return !(await isPlainSqliteFile(dbPath));
+  }
+
+  /// إنشاء نسخة **صريحة** (غير مشفّرة) من قاعدة مفتوحة — تعمل سواء كانت القاعدة
+  /// الأم مشفّرة (SQLCipher) أم صريحة، لأن النسخ يمرّ عبر الاتصال نفسه (صفوفاً
+  /// وجدولاً جدولاً) لا عبر نسخ الملف.
+  ///
+  /// بعد النسخ يُتحقّق من عدد صفوف كل جدول في المصدر والهدف، ثم تُضبط
+  /// `user_version` كي يبقى إصدار المخطط معروفاً عند الاسترجاع.
+  static Future<void> exportPlainSnapshotFrom(
+    Database src,
+    String destPath,
+  ) async {
+    final dest = File(destPath);
+    for (final suffix in <String>['', '-wal', '-shm', '-journal']) {
+      final f = File('$destPath$suffix');
+      if (await f.exists()) {
+        try {
+          await f.delete();
+        } catch (_) {}
+      }
+    }
+    if (await dest.exists()) {
+      try {
+        await dest.delete();
+      } catch (_) {}
+    }
+
+    Database? dst;
+    try {
+      dst = await openDatabase(destPath);
+      final schemaRows = await src.rawQuery(
+        'SELECT type, name, sql FROM sqlite_master '
+        "WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' "
+        "ORDER BY CASE type WHEN 'table' THEN 0 ELSE 1 END",
+      );
+
+      await dst.transaction((txn) async {
+        for (final row in schemaRows) {
+          final sql = (row['sql'] as String?)?.trim() ?? '';
+          if (sql.isEmpty) continue;
+          await txn.execute(sql);
+        }
+        for (final row in schemaRows) {
+          if ((row['type'] as String?) != 'table') continue;
+          final name = row['name'] as String;
+          final rows = await src.query(name);
+          for (final r in rows) {
+            await txn.insert(name, r);
+          }
+        }
+      });
+
+      // التحقق: لا صف مفقود في أي جدول
+      for (final row in schemaRows) {
+        if ((row['type'] as String?) != 'table') continue;
+        final name = row['name'] as String;
+        final srcCount = await _countRows(src, name);
+        final dstCount = await _countRows(dst, name);
+        if (srcCount != dstCount) {
+          throw HesabatiException('نسخ الصفوف غير مكتمل في الجدول $name ($srcCount != $dstCount)');
+        }
+      }
+
+      final versionRows = await src.rawQuery('PRAGMA user_version');
+      final userVersion = versionRows.isEmpty
+          ? 0
+          : ((versionRows.first.values.first as num?) ?? 0).toInt();
+      await dst.execute('PRAGMA user_version = $userVersion');
+    } finally {
+      await dst?.close();
+      for (final suffix in <String>['-wal', '-shm', '-journal']) {
+        final f = File('$destPath$suffix');
+        if (await f.exists()) {
+          try {
+            await f.delete();
+          } catch (_) {}
+        }
+      }
+    }
+  }
+
+  static Future<int> _countRows(Database db, String table) async {
+    final rows = await db.rawQuery('SELECT COUNT(*) AS c FROM "$table"');
+    if (rows.isEmpty) return 0;
+    return ((rows.first['c'] as num?) ?? 0).toInt();
   }
 
   /// استبدال ملف القاعدة بملف آخر بعد التحقق من سلامته مع حماية كاملة وتراجع تلقائي عند الفشل

@@ -34,7 +34,9 @@ class BackupRepository {
     await for (final entity in dir.list(followLinks: false)) {
       if (entity is File) {
         final name = p.basename(entity.path);
-        if (name.startsWith('hesabati_safety_') && name.endsWith('.db')) {
+        final isSafety = name.startsWith('hesabati_safety_') &&
+            (name.endsWith('.db') || name.endsWith('.db.enc'));
+        if (isSafety) {
           final len = await entity.length();
           if (len >= 100) {
             files.add(entity);
@@ -54,10 +56,26 @@ class BackupRepository {
     final targetDir = safetyDir ?? defaultSafetyDirectory();
     await Directory(targetDir).create(recursive: true);
 
-    final safetyPath = await _uniqueSafetyPath(targetDir);
-    await exportDatabaseTo(safetyPath, allowVacuumInto: allowVacuumInto);
-    await DatabaseService.validateSqliteFile(safetyPath, requireLedgerTables: true);
-    return safetyPath;
+    final plainPath = await _uniqueSafetyPath(targetDir);
+    await exportDatabaseTo(plainPath, allowVacuumInto: allowVacuumInto);
+    await DatabaseService.validateSqliteFile(plainPath, requireLedgerTables: true);
+
+    // على الأجهزة المشفّرة (SQLCipher): لا نُبقي نسخة أمان **صريحة** على القرص،
+    // لأن ذلك يُبطل التشفير عند السكون. تُشفَّر النسخة بمفتاح الجهاز نفسه
+    // (نفس المفتاح المستخدم لفتح القاعدة — لا مفتاح جديد ولا تغيير في المفاتيح).
+    final deviceKey = DatabaseService.encryptionPassword;
+    if (deviceKey == null || deviceKey.isEmpty) {
+      return plainPath;
+    }
+    final encPath = '$plainPath.enc';
+    await BackupCrypto.encryptFile(
+      sourcePath: plainPath,
+      targetPath: encPath,
+      password: deviceKey,
+    );
+    final plain = File(plainPath);
+    if (await plain.exists()) await plain.delete();
+    return encPath;
   }
 
   /// استرجاع نسخة أمان سابقة بأمان تام مع الحفاظ على ملف نسخة الأمان نفسه دون مسح أو تعديل
@@ -65,12 +83,39 @@ class BackupRepository {
     String safetyFilePath, {
     String? safetyDir,
   }) async {
-    await DatabaseService.validateSqliteFile(safetyFilePath, requireLedgerTables: true);
-    final preRestoreSafety = await createSafetyBackup(safetyDir: safetyDir);
-    await _service.replaceWithFile(safetyFilePath);
-    final db = await _service.database;
-    await _service.audit(db, 'meta', 'restore_safety', 'safety from ${p.basename(safetyFilePath)}', syncOp: false);
-    return RestoreResult(source: 'sqlite', safetyBackupPath: preRestoreSafety);
+    var sourcePath = safetyFilePath;
+    Directory? tempDir;
+    // نسخة أمان مشفّرة بمفتاح الجهاز: تُفكّ إلى ملف مؤقت صريح قبل التحقق والاستبدال.
+    if (safetyFilePath.endsWith('.enc')) {
+      final deviceKey = DatabaseService.encryptionPassword;
+      if (deviceKey == null || deviceKey.isEmpty) {
+        throw const HesabatiException(
+          'نسخة الأمان مشفّرة ومفتاح هذا الجهاز غير متاح — لا يمكن استرجاعها هنا',
+        );
+      }
+      tempDir = await Directory.systemTemp.createTemp('hesabati_safety_dec_');
+      final tmpPath = p.join(tempDir.path, 'safety.db');
+      await BackupCrypto.decryptFile(
+        sourcePath: safetyFilePath,
+        targetPath: tmpPath,
+        password: deviceKey,
+      );
+      sourcePath = tmpPath;
+    }
+    try {
+      await DatabaseService.validateSqliteFile(sourcePath, requireLedgerTables: true);
+      final preRestoreSafety = await createSafetyBackup(safetyDir: safetyDir);
+      await _service.replaceWithFile(sourcePath);
+      final db = await _service.database;
+      await _service.audit(db, 'meta', 'restore_safety', 'safety from ${p.basename(safetyFilePath)}', syncOp: false);
+      return RestoreResult(source: 'sqlite', safetyBackupPath: preRestoreSafety);
+    } finally {
+      if (tempDir != null) {
+        try {
+          if (await tempDir.exists()) await tempDir.delete(recursive: true);
+        } catch (_) {}
+      }
+    }
   }
 
   /// تصدير نسخة JSON مقروءة من كل الجداول بطريقة ذرية (ملف مؤقت ثم استبدال)
