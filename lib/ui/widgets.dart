@@ -1596,6 +1596,7 @@ Future<double?> showSingleValueDialog(
   required IconData icon,
   required double initialValue,
   bool allowZero = true,
+  String? helperText,
 }) async {
   final ctrl = TextEditingController(
     text: initialValue == 0
@@ -1652,6 +1653,19 @@ Future<double?> showSingleValueDialog(
                   suffixText: 'DH',
                 ),
               ),
+              if (helperText != null) ...[
+                const SizedBox(height: 10),
+                Text(
+                  helperText,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    height: 1.5,
+                    fontWeight: FontWeight.w700,
+                    color: night ? kNightMuted : kMuted,
+                  ),
+                ),
+              ],
               if (error != null) ...[
                 const SizedBox(height: 8),
                 Text(

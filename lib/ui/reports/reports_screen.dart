@@ -194,9 +194,11 @@ class ReportsScreenState extends State<ReportsScreen> {
         amount: op.amount,
         note: op.note,
       );
+      // تحويل «محل ← بيت» ليس قيداً مستقلاً: تعديل قيمته = تعديل «كاش اليوم»
+      // نفسه (المصدر الوحيد)، ولا يُسمح بحذف معلومة اليوم من هنا.
       await showEditEntryDialog(
         context,
-        title: title,
+        title: S.cashTodayCard,
         entry: entry,
         onUpdate: (newAmount, newNote) async {
           await _shopRepo.saveCashToday(
@@ -204,11 +206,6 @@ class ReportsScreenState extends State<ReportsScreen> {
             cashToday: newAmount,
             note: newNote,
           );
-          await _load();
-          widget.onDataChanged?.call();
-        },
-        onDelete: () async {
-          await _shopRepo.saveCashToday(date: op.date, cashToday: 0);
           await _load();
           widget.onDataChanged?.call();
         },

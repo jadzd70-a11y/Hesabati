@@ -140,7 +140,7 @@ void main() {
   );
 
   test(
-    '3 & 4 & 5) استقلالية مجموع لاكيس اليوم عن مجموع الكاش اليوم + تحويل وحيد لصندوق البيت + دقة معادلة الربح الصافي',
+    '3 & 4 & 5) الكاش اليوم يُخصم من لاكيس المحل ويُضاف للبيت مرة واحدة بلا تكرار ولا ربح إضافي',
     () async {
       final dir = await Directory.systemTemp.createTemp('hesabati_shop_calc_');
       final service = DatabaseService('${dir.path}/ledger.db');
@@ -155,35 +155,50 @@ void main() {
         dailyProfit: 0,
       );
 
-      // اليوم: الصرف المتبقي في الصندوق = 15 درهم فقط (بدايةً بدون كاش)
+      // اليوم: صندوق المحل قبل سحب الكاش = 515 درهم
       await shop.saveDay(
         date: '2026-12-04',
-        lacisToday: 15,
+        lacisToday: 515,
         worker: 0,
         dailyProfit: 0,
       );
       var view = await shop.getDay('2026-12-04');
-      expect(view.lacisToday, 15);
+      expect(view.lacisToday, 515);
       expect(view.cashToday, 0);
       expect(view.prevLacis, 20);
-      expect(view.net, -5); // (15 + 0 + 0 + 0 + 0) - 20 = -5
+      expect(view.net, 495); // (515 + 0 + 0 + 0 + 0) - 20 = 495
 
-      // إدخال «مجموع الكاش اليوم» = 500 درهم (المسحوب من المحل والمحوّل لصندوق البيت)
+      // سحب الكاش اليوم = 500 درهم: يُخصم من لاكيس المحل ويُضاف لصندوق البيت
       await shop.saveCashToday(date: '2026-12-04', cashToday: 500);
       view = await shop.getDay('2026-12-04');
-      expect(view.lacisToday, 15, reason: 'إدخال الكاش لا يغيّر مجموع لاكيس اليوم');
+      expect(view.lacisToday, 15, reason: 'الكاش المسحوب لم يبقَ في صندوق المحل');
       expect(view.cashToday, 500);
-      expect(view.net, 495); // (15 + 500) - 20 = 495
       expect(await ledger.homeBalance(), 500);
+      expect(view.net, 495, reason: 'التحويل الداخلي لا يضيف ربحاً (515 = 15 + 500)');
 
-      // تعديل «مجموع الكاش اليوم» إلى 750 درهم -> تحديث بدون مضاعفة الرصيد في البيت
-      await shop.saveCashToday(date: '2026-12-04', cashToday: 750);
+      // تخفيض الكاش إلى 450: يُرجَع الفرق للمحل ويُحدَّث التحويل بلا تكرار
+      await shop.saveCashToday(date: '2026-12-04', cashToday: 450);
       view = await shop.getDay('2026-12-04');
-      expect(view.lacisToday, 15);
-      expect(view.cashToday, 750);
-      expect(await ledger.homeBalance(), 750);
+      expect(view.lacisToday, 65);
+      expect(view.cashToday, 450);
+      expect(await ledger.homeBalance(), 450, reason: 'تحويل واحد فقط لنفس اليوم');
 
-      // تعديل «مجموع لاكيس اليوم» إلى 25 درهم -> لا يغيّر الكاش ولا يضاعف تحويل البيت
+      // إعادة حفظ نفس المبلغ: لا تغيير إطلاقاً (عملية idempotent)
+      await shop.saveCashToday(date: '2026-12-04', cashToday: 450);
+      view = await shop.getDay('2026-12-04');
+      expect(view.lacisToday, 65);
+      expect(await ledger.homeBalance(), 450);
+
+      // كاش أكبر من المتوفر في الصندوق يُرفض بلا أي أثر
+      await expectLater(
+        shop.saveCashToday(date: '2026-12-04', cashToday: 750),
+        throwsA(isA<HesabatiException>()),
+      );
+      view = await shop.getDay('2026-12-04');
+      expect(view.lacisToday, 65);
+      expect(view.cashToday, 450);
+
+      // تعديل لاكيس اليوم لا يغيّر الكاش ولا يضاعف تحويل البيت
       await shop.saveDay(
         date: '2026-12-04',
         lacisToday: 25,
@@ -192,10 +207,10 @@ void main() {
       );
       view = await shop.getDay('2026-12-04');
       expect(view.lacisToday, 25);
-      expect(view.cashToday, 750, reason: 'تعديل لاكيس اليوم لا يغيّر كاش اليوم');
-      expect(await ledger.homeBalance(), 750);
+      expect(view.cashToday, 450, reason: 'تعديل لاكيس اليوم لا يغيّر كاش اليوم');
+      expect(await ledger.homeBalance(), 450);
 
-      // إضافة بقية عناصر معادلة الربح الصافي والتحقق من التحديث المباشر
+      // بقية عناصر المعادلة: العامل + المصاريف + السلع
       await shop.saveDay(
         date: '2026-12-04',
         lacisToday: 25,
@@ -206,21 +221,21 @@ void main() {
       await shop.addGoods('2026-12-04', 235, 'سلعة يومية');
 
       view = await shop.getDay('2026-12-04');
-      // المعادلة الحرفية: (25 + 750 + 100 + 40 + 235) - 20 = 1130
-      expect(view.net, 1130);
+      // المعادلة الحرفية بعد خصم الكاش: (25 + 450 + 100 + 40 + 235) - 20 = 830
+      expect(view.net, 830);
       expect(
         ProfitCalculator.netProfit(
           lacisToday: 25,
-          cashToday: 750,
+          cashToday: 450,
           worker: 100,
           expensesTotal: 40,
           goodsTotal: 235,
           prevLacis: 20,
         ),
-        1130,
+        830,
       );
 
-      // التحقق من وجود سجل تحويل واحد فقط في جدول transfers لهذا التاريخ
+      // صف تحويل واحد فقط في جدول transfers لهذا التاريخ
       final rawDb = await service.database;
       final transfers = await rawDb.query(
         'transfers',
@@ -228,7 +243,7 @@ void main() {
         whereArgs: ['2026-12-04'],
       );
       expect(transfers.length, 1);
-      expect((transfers.first['amount'] as num).toDouble(), 750);
+      expect((transfers.first['amount'] as num).toDouble(), 450);
 
       await service.close();
     },
@@ -257,7 +272,8 @@ void main() {
         todayIso = isoDate(today);
 
         await shop.saveDay(date: isoDate(yesterday), lacisToday: 10, worker: 0, dailyProfit: 0);
-        await shop.saveDay(date: todayIso, lacisToday: 20, worker: 100, dailyProfit: 0);
+      // صندوق المحل قبل سحب الكاش = 620 درهم (يُخصم منه 600 لاحقاً فيبقى 20)
+      await shop.saveDay(date: todayIso, lacisToday: 620, worker: 100, dailyProfit: 0);
         await shop.addExpense(todayIso, 30, 'أكياس');
         await shop.addGoods(todayIso, 200, 'بضاعة');
       });
@@ -284,8 +300,8 @@ void main() {
       });
       await tester.pump();
 
-      // قبل إدخال الكاش: صافي الربح = (20 + 0 + 100 + 30 + 200) - 10 = 340.00 DH
-      expect(find.text(fmtMoney(340)), findsOneWidget);
+      // قبل إدخال الكاش: دخل اليوم = (620 + 0 + 100 + 30 + 200) - 10 = 940.00 DH
+      expect(find.text(fmtMoney(940)), findsOneWidget);
 
       // النقر على بطاقة «مجموع كاش اليوم» وإدخال 600 درهم
       await tester.tap(find.text('مجموع كاش اليوم'));
@@ -302,7 +318,8 @@ void main() {
       });
       await tester.pump();
 
-      // صافي الربح يتحدث حياً = (20 + 600 + 100 + 30 + 200) - 10 = 940.00 DH
+      // بعد إدخال الكاش: لاكيس 20 + كاش 600 = 620 ⇒ الدخل لا يتغيّر (تحويل داخلي)
+      // (20 + 600 + 100 + 30 + 200) - 10 = 940.00 DH
       expect(find.text(fmtMoney(940)), findsOneWidget);
 
       // إغلاق الصفحة وإعادة فتحها عدة مرات للتأكد من عدم تكرار التحويل لصندوق البيت

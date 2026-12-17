@@ -198,6 +198,7 @@ class ShopScreenState extends State<ShopScreen> {
       title: S.cashTodayCard,
       icon: Icons.account_balance_wallet_rounded,
       initialValue: _view.cashToday,
+      helperText: S.cashTodayHelper,
     );
     if (val == null) return;
     try {
@@ -315,7 +316,6 @@ class ShopScreenState extends State<ShopScreen> {
                                     amount: _view.cashToday,
                                     icon: Icons.swap_horiz_rounded,
                                     iconColor: kEmerald,
-                                    onTap: _editCashToday,
                                   ),
                                 ),
                               ],

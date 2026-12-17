@@ -103,7 +103,7 @@ class S {
   static String get todaySummary => _s('ملخص اليوم', 'Résumé du jour');
   static String get todayIncome => _s('مداخيل اليوم', 'Revenus du jour');
   static String get todayExpenses => _s('مصاريف اليوم', 'Dépenses du jour');
-  static String get todayNet => _s('الربح الصافي لليوم', 'Bénéfice net du jour');
+  static String get todayNet => _s('دخل اليوم', 'Recettes du jour');
   static String get latestOperations => _s('آخر العمليات', 'Dernières opérations');
   static String get noOperations => _s('لا توجد عمليات بعد — ابدأ بالدفتر اليومي للمحل', 'Aucune opération — commencez par le journal de la boutique');
   static String get backupAction => _s('نسخ احتياطي', 'Sauvegarde');
@@ -267,16 +267,32 @@ class S {
   static String get workerWeeklyCard => _s('أجرة العامل الأسبوعية', 'Salaire hebdo ouvrier');
   static String get shopExpensesCard => _s('مصاريف المحل', 'Dépenses boutique');
   static String get goodsPurchasesCard => _s('مشتريات السلع', 'Achats marchandises');
-  static String get netProfitCard => _s('الربح الصافي', 'Bénéfice net');
+  static String get netProfitCard => _s('دخل اليوم (مبيعات)', 'Recettes du jour');
   static String get shopOpsLogTitle => _s('سجل عمليات المحل لليوم', 'Journal du jour — Boutique');
   static String get noShopOpsToday => _s('لا توجد عمليات مضافة لهذا اليوم بعد', 'Aucune opération enregistrée pour ce jour');
   static String get tapToEditHint => _s('اضغط للتعديل أو الإضافة', 'Appuyez pour modifier ou ajouter');
 
   // البيت والتحويل بين المحل والبيت
   static String get homeHeaderSubtitle => _s('ميزانية البيت العائلية', 'Budget familial de la maison');
-  static String get transferFromShopCard => _s('تحويل من المحل', 'Virement boutique');
+  static String get transferFromShopCard => _s('تحويل من المحل (تلقائي)', 'Virement boutique (auto)');
   static String get transferShopHomeTitle => _s('التحويل بين المحل والبيت', 'Virement Boutique et Maison');
   static String get transferSourceLabel => _s('المصدر', 'Source');
+
+  /// قاعدة التحويل الداخلي: المبلغ = «كاش اليوم»، تلقائي، غير قابل للتعديل اليدوي.
+  static String get transferAutoAmountLabel =>
+      _s('مبلغ التحويل (تلقائي)', 'Montant du virement (auto)');
+  static String get transferAutoAmountExplain => _s(
+        'مبلغ التحويل يساوي «مجموع كاش اليوم» دائماً، ويُسجَّل تلقائياً عند حفظه. لا يمكن تعديل مبلغ التحويل يدوياً.',
+        'Le virement égale toujours la caisse du jour et s’enregistre automatiquement. Le montant n’est pas modifiable à la main.',
+      );
+  static String get transferNoCashToday => _s(
+        'لا يوجد كاش محفوظ لهذا اليوم بعد — سجّل «مجموع كاش اليوم» في شاشة المحل فيُسجَّل التحويل بنفس المبلغ.',
+        'Aucune caisse enregistrée pour ce jour — saisissez la caisse du jour dans la boutique.',
+      );
+  static String get cashTodayHelper => _s(
+        'يُخصم هذا المبلغ من صندوق المحل ويُضاف لصندوق البيت تلقائياً (تحويل داخلي: لا دخل جديد ولا ربح إضافي).',
+        'Ce montant est retiré de la caisse boutique et ajouté à la maison automatiquement (virement interne).',
+      );
   static String get transferDestLabel => _s('الوجهة', 'Destination');
   static String get confirmOperation => _s('تأكيد العملية', 'Confirmer l’opération');
   static String get homeSavingsBannerTitle => _s('مدخرات البيت', 'Épargne de la maison');
@@ -374,7 +390,7 @@ class S {
   static String get realIncomeBadge => _s('مدخول حقيقي', 'Revenu réel');
   static String get shopCashToHomeLabel => _s('مجموع الكاش اليوم المحوّل للبيت', 'Total cash transféré à la maison');
   static String get shopSalesAndIncomesLabel => _s('المبيعات والمداخيل المحققة', 'Ventes et entrées réalisées');
-  static String get shopNetProfitLabel => _s('صافي ربح المحل', 'Bénéfice net de la boutique');
+  static String get shopNetProfitLabel => _s('دخل المحل (مبيعات)', 'Recettes de la boutique');
   static String get shopFormulaExplain => _s('(مجموع لاكيس اليوم + مجموع الكاش اليوم + أجرة العامل + مصاريف المحل + مشتريات السلع) − مجموع لاكيس البارحة', '(Caisse du jour + Cash transféré + Ouvrier + Dépenses + Marchandises) − Caisse d’hier');
   static String get homeRemainingBalanceLabel => _s('الرصيد المتبقي (صندوق البيت)', 'Solde restant (caisse maison)');
   static String get homeTransfersFromShopLabel => _s('التحويلات القادمة من المحل', 'Virements reçus de la boutique');
