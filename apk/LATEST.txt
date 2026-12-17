@@ -1,13 +1,14 @@
 Hesabati — أحدث حزمة معاينة
 ===========================
-file   : apk/hesabati-preview-v1.1.10+16-arm64.apk
-sha256 : 72bdbe5853175d8ef260ccfdecc70bc7d35923be303494acb7f9e2be894c78cc
-size   : 26,573,364 bytes
-built  : GitHub Actions run 50125678979 · APK build tests 99/99 · analyze (219) + matrix 76/76 · code 2ce5416
+file   : apk/hesabati-preview-v1.1.11+17-arm64.apk
+sha256 : 91995293f89eddf2aa18201b2cfb1b543188c2de2cd183b37b0e98105b717a2a
+size   : 26,638,900 bytes
+built  : GitHub Actions run 50171328105 · APK build tests 99/99 · analyze + matrix ✅ · code e1de174
 cert   : 89:25:DC:7E:10:BA:55:74:43:E6:5C:1F:94:EA:47:CB:D6:F8:2B:D2:EB:55:9E:4B:61:AB:51:F1:FE:8F:04:51
-package: ma.hesabati.preview (1.1.10+16, arm64-v8a, Android 9+)
-changes: النموذج B — الكاش اليوم لا يُخصم من لاكيس إطلاقاً، ويُسجَّل تحويلاً واحداً للبيت بلا تكرار ولا ربح إضافي
-url    : https://github.com/jadzd70-a11y/Hesabati/raw/arena/a2fb9b3b-hesabati/apk/hesabati-preview-v1.1.10%2B16-arm64.apk
-guide  : docs/CASH_MODEL_B_FIX_R38_AR.md · docs/LEGACY_DATA_CORRECTION_PLAN_R38_AR.md (خطة فقط) · docs/CASH_LACIS_DEDUCTION_AUDIT_R37_AR.md
+package: ma.hesabati.preview (1.1.11+17, arm64-v8a, Android 9+)
+changes: R40 — إصلاح «هذا الملف ليس قاعدة SQLite صالحة»: تصدير نسخة صريحة عبر الاتصال المفتوح من قاعدة SQLCipher، ثم تشفيرها بكلمة مرور (.hsbenc) قابلة للاسترجاع
+url    : https://github.com/jadzd70-a11y/Hesabati/raw/arena/a2fb9b3b-hesabati/apk/hesabati-preview-v1.1.11%2B17-arm64.apk
+guide  : docs/BACKUP_SQLITE_ERROR_R40_AR.md (تشخيص + إصلاح + إثبات) · docs/CASH_MODEL_B_FIX_R38_AR.md
 links  : https://jadzd70-a11y.github.io/auth-callback (Verified App Link, no page)
 unlock : device envelope -> else DEV1..DEV4 codes + advanced (old code / recovery key)
+note   : التثبيت فوق 1.1.10+16 مباشرة (نفس package ونفس التوقيع) — لا مسح بيانات ولا إعادة ضبط
