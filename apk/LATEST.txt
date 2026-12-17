@@ -1,12 +1,13 @@
 Hesabati — أحدث حزمة معاينة
 ===========================
-file   : apk/hesabati-preview-v1.1.8+14-arm64.apk
-sha256 : 75059a5e612a44ab2ccebee719f4e61f4bc59f2b5dfbba83b78fe89b8632722b
-size   : 26,573,380 bytes
-built  : GitHub Actions run 49914386675 · gate 219 tests · matrix 77/77 · code 4ae63db
+file   : apk/hesabati-preview-v1.1.9+15-arm64.apk
+sha256 : 1d37cee8f36b5ea708a31a07380890c44a0df5b203bdce6f070df79a2d6a25f4
+size   : 26,573,364 bytes
+built  : GitHub Actions run 50010838326 · APK build tests 99/99 · analyze + matrix 0 failures · code d6e7489
 cert   : 89:25:DC:7E:10:BA:55:74:43:E6:5C:1F:94:EA:47:CB:D6:F8:2B:D2:EB:55:9E:4B:61:AB:51:F1:FE:8F:04:51
-package: ma.hesabati.preview (1.1.8+14, arm64-v8a, Android 9+)
-url    : https://github.com/jadzd70-a11y/Hesabati/raw/arena/a2fb9b3b-hesabati/apk/hesabati-preview-v1.1.8%2B14-arm64.apk
-guide  : docs/PHONE_READY_2026-12-14_AR.md (phone readiness) · docs/RECOVERY_UNLOCK_FIX_2026-12-14_AR.md
+package: ma.hesabati.preview (1.1.9+15, arm64-v8a, Android 9+)
+changes: تحويل المحل ← البيت = كاش اليوم تلقائياً، يُخصم من لاكيس المحل ويُضاف للبيت، بلا تكرار ولا ربح إضافي
+url    : https://github.com/jadzd70-a11y/Hesabati/raw/arena/a2fb9b3b-hesabati/apk/hesabati-preview-v1.1.9%2B15-arm64.apk
+guide  : docs/CASH_TRANSFER_FIX_R36_AR.md (قاعدة التحويل + خطوات الهاتف) · docs/CASH_TRANSFER_AUDIT_AR.md
 links  : https://jadzd70-a11y.github.io/auth-callback (Verified App Link, no page)
 unlock : device envelope -> else DEV1..DEV4 codes + advanced (old code / recovery key)
