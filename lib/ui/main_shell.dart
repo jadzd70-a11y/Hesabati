@@ -180,10 +180,14 @@ class _MainShellState extends State<MainShell> {
     if (_backingUp) return;
     setState(() => _backingUp = true);
     try {
+      // نفس سؤال التشفير كالإعدادات: لا تُنشأ نسخة صريحة (.db) بالخطأ من الزر السريع.
+      final password = await askBackupEncryptionPassword(context);
+      if (password == null || !mounted) return;
       await showBackupOptionsSheet(
         context,
         databaseService: widget.service,
         exportService: widget.backupExportService,
+        encryptionPassword: password.isEmpty ? null : password,
       );
     } finally {
       if (mounted) setState(() => _backingUp = false);

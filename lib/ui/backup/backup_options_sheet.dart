@@ -14,6 +14,51 @@ enum _SelectedBackupAction {
   shareJson,
 }
 
+/// يسأل المستخدم عن كلمة مرور التشفير **قبل** أي نسخة احتياطية.
+///
+/// يعيد `null` إذا ألغى المستخدم، أو نصاً فارغاً إذا اختار نسخة بلا تشفير.
+/// وجود هذه الخطوة في كل مدخل للنسخ يمنع إنشاء ملف `.db` صريح بالخطأ.
+Future<String?> askBackupEncryptionPassword(BuildContext context) async {
+  final controller = TextEditingController();
+  final result = await showDialog<String>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('تشفير النسخة الاحتياطية'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          const Text(
+            'أدخل كلمة مرور لتشفير الملف (ChaCha20-Poly1305): لن يُقرأ إلا بها، '
+            'وبفقدانها لا يمكن فكّه. اتركه فارغاً لنسخة عادية غير مشفّرة.',
+            style: TextStyle(fontSize: 13),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: controller,
+            obscureText: true,
+            decoration: const InputDecoration(
+              labelText: 'كلمة مرور النسخة (اختياري)',
+            ),
+          ),
+        ],
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(null),
+          child: Text(S.cancel),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(ctx).pop(controller.text),
+          child: Text(S.confirm),
+        ),
+      ],
+    ),
+  );
+  controller.dispose();
+  return result;
+}
+
 /// عرض نافذة خيارات النسخ الاحتياطي الموحّدة (حفظ مباشر في الهاتف عبر Save As أو مشاركة عبر تطبيقات أندرويد)
 Future<BackupExportOutcome?> showBackupOptionsSheet(
   BuildContext context, {
