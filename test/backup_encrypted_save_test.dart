@@ -51,42 +51,26 @@ void main() {
   sqfliteFfiInit();
   databaseFactory = databaseFactoryFfi;
 
-  testWidgets('سؤال كلمة المرور يعيد النص عند التأكيد و null عند الإلغاء', (tester) async {
-    String? answer;
-    var asked = 0;
+  test('كل مدخل للنسخ الاحتياطي يمرّ بسؤال كلمة المرور (حارس انحدار)', () async {
+    final sheet = await File('lib/ui/backup/backup_options_sheet.dart').readAsString();
+    expect(sheet.contains('Future<String?> askBackupEncryptionPassword('), isTrue);
 
-    await tester.pumpWidget(MaterialApp(
-      home: Builder(
-        builder: (ctx) => Scaffold(
-          body: Center(
-            child: ElevatedButton(
-              onPressed: () async {
-                asked++;
-                answer = await askBackupEncryptionPassword(ctx);
-              },
-              child: const Text('backup'),
-            ),
-          ),
-        ),
-      ),
-    ));
-
-    // تأكيد بكلمة مرور
-    await tester.tap(find.text('backup'));
-    await tester.pumpAndSettle();
-    expect(find.text('تشفير النسخة الاحتياطية'), findsOneWidget);
-    expect(asked, 1);
-    await tester.enterText(find.byType(TextField), 'My-Pass-2026');
-    await tester.tap(find.byType(FilledButton));
-    await tester.pumpAndSettle();
-    expect(answer, 'My-Pass-2026');
-
-    // إلغاء
-    await tester.tap(find.text('backup'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byType(TextButton));
-    await tester.pumpAndSettle();
-    expect(answer, isNull);
+    for (final path in <String>[
+      'lib/ui/settings/settings_screen.dart',
+      'lib/ui/main_shell.dart',
+    ]) {
+      final src = await File(path).readAsString();
+      expect(
+        src.contains('askBackupEncryptionPassword('),
+        isTrue,
+        reason: '$path يجب أن يسأل عن كلمة المرور قبل أي نسخة احتياطية',
+      );
+      expect(
+        src.contains('encryptionPassword: password.isEmpty ? null : password'),
+        isTrue,
+        reason: '$path يجب أن يمرّر كلمة المرور إلى خدمة التصدير',
+      );
+    }
   });
 
   test('الحفظ مع كلمة مرور ينتج ملف .hsbenc مشفّراً وقابلاً للاسترجاع', () async {

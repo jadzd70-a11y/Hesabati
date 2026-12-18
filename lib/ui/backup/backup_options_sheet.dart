@@ -24,24 +24,26 @@ Future<String?> askBackupEncryptionPassword(BuildContext context) async {
     context: context,
     builder: (ctx) => AlertDialog(
       title: const Text('تشفير النسخة الاحتياطية'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          const Text(
-            'أدخل كلمة مرور لتشفير الملف (ChaCha20-Poly1305): لن يُقرأ إلا بها، '
-            'وبفقدانها لا يمكن فكّه. اتركه فارغاً لنسخة عادية غير مشفّرة.',
-            style: TextStyle(fontSize: 13),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: controller,
-            obscureText: true,
-            decoration: const InputDecoration(
-              labelText: 'كلمة مرور النسخة (اختياري)',
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            const Text(
+              'أدخل كلمة مرور لتشفير الملف (ChaCha20-Poly1305): لن يُقرأ إلا بها، '
+              'وبفقدانها لا يمكن فكّه. اتركه فارغاً لنسخة عادية غير مشفّرة.',
+              style: TextStyle(fontSize: 13),
             ),
-          ),
-        ],
+            const SizedBox(height: 12),
+            TextField(
+              controller: controller,
+              obscureText: true,
+              decoration: const InputDecoration(
+                labelText: 'كلمة مرور النسخة (اختياري)',
+              ),
+            ),
+          ],
+        ),
       ),
       actions: <Widget>[
         TextButton(
