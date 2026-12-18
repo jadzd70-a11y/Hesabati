@@ -52,6 +52,9 @@ void main() {
   test('كل مدخل للنسخ الاحتياطي يمرّ بسؤال كلمة المرور (حارس انحدار)', () async {
     final sheet = await File('lib/ui/backup/backup_options_sheet.dart').readAsString();
     expect(sheet.contains('Future<String?> askBackupEncryptionPassword('), isTrue);
+    // كلمة المرور اختيارية، لكن النسخة الصريحة تتطلب تحذيراً وتأكيداً صريحاً
+    expect(sheet.contains('نسخة غير مشفّرة'), isTrue);
+    expect(sheet.contains('متابعة بدون تشفير'), isTrue);
 
     for (final path in <String>[
       'lib/ui/settings/settings_screen.dart',
@@ -134,6 +137,63 @@ void main() {
     });
     final res = await BackupRepository(serviceB)
         .restoreFromFile(saved, password: 'My-Pass-2026');
+    expect(res.source, 'sqlite');
+    final dayB = await ShopRepository(serviceB).getDay('2026-12-18');
+    expect(dayB.lacisToday, 405);
+    expect(dayB.cashToday, 95);
+    expect(await LedgerRepository(serviceB).homeBalance(), 145);
+  });
+
+  test('بدون كلمة مرور: نسخة .db صريحة صالحة وقابلة للاسترجاع (بعد تأكيد التحذير)', () async {
+    final dir = await Directory.systemTemp.createTemp('hesabati_plain_');
+    addTearDown(() => dir.deleteSync(recursive: true));
+
+    final service = DatabaseService(p.join(dir.path, 'ledger.db'));
+    addTearDown(service.close);
+    final shop = ShopRepository(service);
+    final ledger = LedgerRepository(service);
+    await ledger.saveOpeningBalances(
+      shop: 500,
+      home: 50,
+      bank: 0,
+      startDate: '2026-12-01',
+    );
+    await shop.saveDay(
+      date: '2026-12-18',
+      lacisToday: 405,
+      worker: 20,
+      dailyProfit: 0,
+    );
+    await shop.saveCashToday(date: '2026-12-18', cashToday: 95);
+
+    final platform = _FakePlatform(Directory(p.join(dir.path, 'phone')));
+    final svc = BackupExportService(
+      databaseService: service,
+      platform: platform,
+      stagingDirProvider: () async => Directory(p.join(dir.path, 'staging')),
+    );
+
+    // encryptionPassword == null هو ما يعيده الحوار بعد تأكيد التحذير
+    final outcome = await svc.saveBackupToPhone(BackupFileFormat.sqlite);
+
+    expect(outcome.status, BackupExportStatus.saved);
+    expect(outcome.fileName, endsWith('.db'));
+    expect(await BackupCrypto.isEncryptedFile(platform.lastBytesPath!), isFalse);
+
+    final head = <int>[];
+    await for (final chunk in File(platform.lastBytesPath!).openRead(0, 16)) {
+      head.addAll(chunk);
+    }
+    expect(head, equals(DatabaseService.sqliteMagicHeader));
+
+    final dirB = await Directory.systemTemp.createTemp('hesabati_plain_target_');
+    final serviceB = DatabaseService(p.join(dirB.path, 'other.db'));
+    addTearDown(() async {
+      await serviceB.close();
+      dirB.deleteSync(recursive: true);
+    });
+    final res = await BackupRepository(serviceB)
+        .restoreFromFile(platform.lastBytesPath!);
     expect(res.source, 'sqlite');
     final dayB = await ShopRepository(serviceB).getDay('2026-12-18');
     expect(dayB.lacisToday, 405);
