@@ -61,6 +61,11 @@ jobs:
           for name, importance, state, effect in rows:
               print(f'| `{name}` | {importance} | {state} | {effect} |')
 
+          # ملاحظة لكل سر على حدة: تُقرأ عبر واجهة GitHub (annotations) بلا قيم.
+          for name, _importance, state, _effect in rows:
+              marker = 'present' if state == 'موجود' else 'missing'
+              print(f'::notice title={name}::{marker}')
+
           summary = os.environ.get('GITHUB_STEP_SUMMARY')
           if summary:
               with open(summary, 'a', encoding='utf-8') as fh:
