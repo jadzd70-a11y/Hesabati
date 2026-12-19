@@ -26,165 +26,29 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
       - name: Set up JDK 17
         uses: actions/setup-java@v6
         with:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Inspect the signing keystore (in memory, public data only)
+      - name: Inspect the signing keystores (public data only, no secrets printed)
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          PREVIEW_KEYSTORE_BASE64: ${{ secrets.PREVIEW_KEYSTORE_BASE64 }}
+          PREVIEW_KEYSTORE_PASSWORD: ${{ secrets.PREVIEW_KEYSTORE_PASSWORD }}
+          PREVIEW_KEY_ALIAS: ${{ secrets.PREVIEW_KEY_ALIAS }}
+          PREVIEW_KEY_PASSWORD: ${{ secrets.PREVIEW_KEY_PASSWORD }}
           EXPECTED_CERT_SHA256: ${{ secrets.EXPECTED_CERT_SHA256 }}
         run: |
           set +x
-          set -o pipefail
-          if [ -z "${KEYSTORE_BASE64:-}" ]; then
-            echo "::notice title=KEYSTORE_STATUS::absent"
-            exit 0
-          fi
-          cat <<'JAVA' > /tmp/InspectKeystore.java
-          import java.io.ByteArrayInputStream;
-          import java.security.Key;
-          import java.security.KeyStore;
-          import java.security.MessageDigest;
-          import java.security.PrivateKey;
-          import java.security.cert.X509Certificate;
-          import java.util.Base64;
-          import java.util.HexFormat;
-          import java.util.Locale;
-
-          public class InspectKeystore {
-              static void note(String title, String value) {
-                  System.out.println("::notice title=" + title + "::" + value);
-              }
-
-              public static void main(String[] args) {
-                  try {
-                      String b64 = System.getenv("KEYSTORE_BASE64");
-                      String compact = b64.replaceAll("\\s+", "");
-                      byte[] bytes;
-                      try {
-                          bytes = Base64.getDecoder().decode(compact);
-                          note("KEYSTORE_BASE64_FORMAT", "strict");
-                      } catch (IllegalArgumentException e) {
-                          try {
-                              bytes = Base64.getMimeDecoder().decode(b64);
-                              note("KEYSTORE_BASE64_FORMAT", "lenient");
-                          } catch (IllegalArgumentException e2) {
-                              System.out.println("::error title=KEYSTORE_BASE64_FORMAT::not-base64");
-                              System.exit(1);
-                              return;
-                          }
-                      }
-                      note("KEYSTORE_BYTES", String.valueOf(bytes.length));
-
-                      // تمييز النوع من البايتات الأولى (JKS = FE ED FE ED، PKCS12 = 30 82..)
-                      String magic = "unknown";
-                      if (bytes.length > 4 && (bytes[0] & 0xFF) == 0xFE && (bytes[1] & 0xFF) == 0xED
-                              && (bytes[2] & 0xFF) == 0xFE && (bytes[3] & 0xFF) == 0xED) {
-                          magic = "jks";
-                      } else if (bytes.length > 2 && (bytes[0] & 0xFF) == 0x30 && (bytes[1] & 0xFF) == 0x82) {
-                          magic = "pkcs12-der";
-                      } else if (bytes.length > 2 && (bytes[0] & 0xFF) == 0x30) {
-                          magic = "der-other";
-                      }
-                      note("KEYSTORE_MAGIC", magic);
-
-                      String rawPass = System.getenv("KEYSTORE_PASSWORD");
-                      String rawKeyPass = System.getenv("KEY_PASSWORD");
-                      String alias = System.getenv("KEY_ALIAS");
-
-                      // كلمة المرور قد تصل بمسافة/سطر جديد بسبب اللصق — نجرّب الصيغ دون طباعة أي شيء.
-                      java.util.LinkedHashMap<String, char[]> passVariants = new java.util.LinkedHashMap<>();
-                      passVariants.put("exact", rawPass.toCharArray());
-                      passVariants.put("trailing-whitespace-removed", rawPass.replaceAll("\\s+$", "").toCharArray());
-                      passVariants.put("all-whitespace-removed", rawPass.replaceAll("\\s+", "").toCharArray());
-
-                      KeyStore ks = null;
-                      String type = "unknown";
-                      String passVariant = "none";
-                      for (java.util.Map.Entry<String, char[]> entry : passVariants.entrySet()) {
-                          for (String candidate : new String[] {"PKCS12", "JKS"}) {
-                              try (ByteArrayInputStream in = new ByteArrayInputStream(bytes)) {
-                                  KeyStore probe = KeyStore.getInstance(candidate);
-                                  probe.load(in, entry.getValue());
-                                  ks = probe;
-                                  type = candidate;
-                                  passVariant = entry.getKey();
-                                  break;
-                              } catch (Exception ignored) {
-                                  // نوع آخر أو كلمة مرور مختلفة: نجرّب التالي
-                              }
-                          }
-                          if (ks != null) break;
-                      }
-                      note("KEYSTORE_PASSWORD_VARIANT", passVariant);
-                      if (ks == null) {
-                          System.out.println("::error title=KEYSTORE_STATUS::cannot-open-with-given-password");
-                          System.exit(1);
-                          return;
-                      }
-                      note("KEYSTORE_TYPE", type);
-
-                      char[] storePass = passVariants.get(passVariant);
-                      char[] keyPass = (passVariant.equals("exact"))
-                              ? rawKeyPass.toCharArray()
-                              : rawKeyPass.replaceAll("\\s+", "").toCharArray();
-
-                      if (!ks.containsAlias(alias)) {
-                          System.out.println("::error title=KEYSTORE_ALIAS::missing-in-keystore");
-                          System.exit(1);
-                          return;
-                      }
-                      if (!ks.isKeyEntry(alias)) {
-                          System.out.println("::error title=KEYSTORE_ALIAS::not-a-private-key-entry");
-                          System.exit(1);
-                          return;
-                      }
-                      Key key = ks.getKey(alias, keyPass);
-                      if (!(key instanceof PrivateKey)) {
-                          System.out.println("::error title=KEYSTORE_KEY::cannot-unlock-private-key");
-                          System.exit(1);
-                          return;
-                      }
-                      note("KEYSTORE_KEY", key.getAlgorithm() + "/" + ((PrivateKey) key).getFormat());
-
-                      X509Certificate cert = (X509Certificate) ks.getCertificate(alias);
-                      byte[] digest = MessageDigest.getInstance("SHA-256").digest(cert.getEncoded());
-                      String hex = HexFormat.of().withUpperCase().formatHex(digest);
-                      String colon = HexFormat.ofDelimiter(":").withUpperCase().formatHex(digest);
-
-                      String subject = cert.getSubjectX500Principal().getName();
-                      note("KEYSTORE_SUBJECT", subject);
-                      note("KEYSTORE_CERT_SHA256", colon);
-                      note("KEYSTORE_VALIDITY",
-                              cert.getNotBefore().toInstant() + " .. " + cert.getNotAfter().toInstant());
-
-                      if (subject.toUpperCase(Locale.ROOT).contains("CN=ANDROID DEBUG")) {
-                          System.out.println("::error title=KEYSTORE_STATUS::debug-key-detected");
-                          System.exit(1);
-                      }
-
-                      String expected = System.getenv("EXPECTED_CERT_SHA256");
-                      if (expected != null && !expected.isBlank()) {
-                          String clean = expected.replaceAll("[^0-9A-Fa-f]", "").toUpperCase(Locale.ROOT);
-                          note("KEYSTORE_EXPECTED_MATCH", clean.equals(hex) ? "yes" : "no");
-                      }
-                      note("KEYSTORE_STATUS", "present-and-unlocked");
-                  } catch (Exception e) {
-                      System.out.println("::error title=KEYSTORE_STATUS::inspection-failed-"
-                              + e.getClass().getSimpleName());
-                      System.exit(1);
-                  }
-              }
-          }
-          JAVA
-          java /tmp/InspectKeystore.java
-          rm -f /tmp/InspectKeystore.java
+          java tools/InspectKeystore.java --diag
 
       - name: Report presence of each required secret
         env:
