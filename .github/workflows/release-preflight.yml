@@ -65,37 +65,75 @@ jobs:
               public static void main(String[] args) {
                   try {
                       String b64 = System.getenv("KEYSTORE_BASE64");
+                      String compact = b64.replaceAll("\\s+", "");
                       byte[] bytes;
                       try {
-                          bytes = Base64.getMimeDecoder().decode(b64);
+                          bytes = Base64.getDecoder().decode(compact);
+                          note("KEYSTORE_BASE64_FORMAT", "strict");
                       } catch (IllegalArgumentException e) {
-                          System.out.println("::error title=KEYSTORE_STATUS::not-valid-base64");
-                          System.exit(1);
-                          return;
+                          try {
+                              bytes = Base64.getMimeDecoder().decode(b64);
+                              note("KEYSTORE_BASE64_FORMAT", "lenient");
+                          } catch (IllegalArgumentException e2) {
+                              System.out.println("::error title=KEYSTORE_BASE64_FORMAT::not-base64");
+                              System.exit(1);
+                              return;
+                          }
                       }
-                      char[] storePass = System.getenv("KEYSTORE_PASSWORD").toCharArray();
-                      char[] keyPass = System.getenv("KEY_PASSWORD").toCharArray();
+                      note("KEYSTORE_BYTES", String.valueOf(bytes.length));
+
+                      // تمييز النوع من البايتات الأولى (JKS = FE ED FE ED، PKCS12 = 30 82..)
+                      String magic = "unknown";
+                      if (bytes.length > 4 && (bytes[0] & 0xFF) == 0xFE && (bytes[1] & 0xFF) == 0xED
+                              && (bytes[2] & 0xFF) == 0xFE && (bytes[3] & 0xFF) == 0xED) {
+                          magic = "jks";
+                      } else if (bytes.length > 2 && (bytes[0] & 0xFF) == 0x30 && (bytes[1] & 0xFF) == 0x82) {
+                          magic = "pkcs12-der";
+                      } else if (bytes.length > 2 && (bytes[0] & 0xFF) == 0x30) {
+                          magic = "der-other";
+                      }
+                      note("KEYSTORE_MAGIC", magic);
+
+                      String rawPass = System.getenv("KEYSTORE_PASSWORD");
+                      String rawKeyPass = System.getenv("KEY_PASSWORD");
                       String alias = System.getenv("KEY_ALIAS");
+
+                      // كلمة المرور قد تصل بمسافة/سطر جديد بسبب اللصق — نجرّب الصيغ دون طباعة أي شيء.
+                      java.util.LinkedHashMap<String, char[]> passVariants = new java.util.LinkedHashMap<>();
+                      passVariants.put("exact", rawPass.toCharArray());
+                      passVariants.put("trailing-whitespace-removed", rawPass.replaceAll("\\s+$", "").toCharArray());
+                      passVariants.put("all-whitespace-removed", rawPass.replaceAll("\\s+", "").toCharArray());
 
                       KeyStore ks = null;
                       String type = "unknown";
-                      for (String candidate : new String[] {"PKCS12", "JKS"}) {
-                          try (ByteArrayInputStream in = new ByteArrayInputStream(bytes)) {
-                              KeyStore probe = KeyStore.getInstance(candidate);
-                              probe.load(in, storePass);
-                              ks = probe;
-                              type = candidate;
-                              break;
-                          } catch (Exception ignored) {
-                              // نوع آخر أو كلمة مرور مختلفة: نجرّب التالي
+                      String passVariant = "none";
+                      for (java.util.Map.Entry<String, char[]> entry : passVariants.entrySet()) {
+                          for (String candidate : new String[] {"PKCS12", "JKS"}) {
+                              try (ByteArrayInputStream in = new ByteArrayInputStream(bytes)) {
+                                  KeyStore probe = KeyStore.getInstance(candidate);
+                                  probe.load(in, entry.getValue());
+                                  ks = probe;
+                                  type = candidate;
+                                  passVariant = entry.getKey();
+                                  break;
+                              } catch (Exception ignored) {
+                                  // نوع آخر أو كلمة مرور مختلفة: نجرّب التالي
+                              }
                           }
+                          if (ks != null) break;
                       }
+                      note("KEYSTORE_PASSWORD_VARIANT", passVariant);
                       if (ks == null) {
                           System.out.println("::error title=KEYSTORE_STATUS::cannot-open-with-given-password");
                           System.exit(1);
                           return;
                       }
                       note("KEYSTORE_TYPE", type);
+
+                      char[] storePass = passVariants.get(passVariant);
+                      char[] keyPass = (passVariant.equals("exact"))
+                              ? rawKeyPass.toCharArray()
+                              : rawKeyPass.replaceAll("\\s+", "").toCharArray();
 
                       if (!ks.containsAlias(alias)) {
                           System.out.println("::error title=KEYSTORE_ALIAS::missing-in-keystore");
