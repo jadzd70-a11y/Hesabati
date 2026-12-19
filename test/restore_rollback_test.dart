@@ -93,8 +93,8 @@ void main() {
     expect((days.first['c'] as num).toInt(), 1);
     final transfers = await db.rawQuery('SELECT COUNT(*) AS c FROM transfers');
     expect((transfers.first['c'] as num).toInt(), 1);
-    final rows = await db.rawQuery('SELECT amount FROM shop_days');
-    expect((rows.first['amount'] as num).toDouble(), 405);
+    final rows = await db.rawQuery('SELECT lacis FROM shop_days');
+    expect((rows.first['lacis'] as num).toDouble(), 405);
   }
 
   test('1) فشل بعد الاستبدال ⇒ تراجع فعلي إلى نسخة الأمان (قاعدة صريحة)', () async {
@@ -160,7 +160,9 @@ void main() {
       afterReplaceForTest: () async {
         // محاكاة استرجاع ناقص: حذف صف من الجدول بعد الاستبدال
         final db = await origin.database;
-        await db.delete('shop_days', where: 'id = (SELECT MIN(id) FROM shop_days)');
+        await db.rawDelete(
+          'DELETE FROM shop_days WHERE rowid = (SELECT MIN(rowid) FROM shop_days)',
+        );
       },
     );
 
