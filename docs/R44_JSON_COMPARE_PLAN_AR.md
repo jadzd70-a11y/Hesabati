@@ -83,3 +83,48 @@ python3 backup_report.py compare current.json reference.json
   - تقرير أعداد + بصمات لجداول الدفتر الـ11 من **`.hsbenc` مشفّر** (SQLite أو JSON) أو من ملف صريح.
   - مقارنة تقريرين مع تفسير `audit_log +1` وتمييز الفروق غير المتوقعة.
 - اختبار الأداة محلياً على بيانات اصطناعية: تقرير من نسخة SQLite مشفّرة + تقرير من JSON بنفس الملح ⇒ تطابق تام (0 فروق)؛ إضافة سطر `audit_log` ⇒ يُصنَّف «متوقع»؛ حذف صف تحويل ⇒ يُصنَّف **⚠️ فرق يحتاج تفسيراً**; والتقرير لا يحتوي أي مبلغ.
+
+---
+
+## 8. توضيح نهائي قبل التنفيذ (أربعة أسئلة)
+
+### س1: هل تقرأ الأداة `.hsbenc` مباشرة أم تحتاج JSON مفكوكاً؟
+**مباشرة.** `backup_report.py` يقرأ أول 8 بايت: إن كانت `HSBTENC1` يطلب كلمة المرور عبر `getpass`، يفكّها **في الذاكرة**، ثم يكتشف تلقائياً ما بداخلها:
+- `SQLite format 3` ⇒ يقرأ الجداول من القاعدة في الذاكرة،
+- يبدأ بـ `{` ⇒ يقرأ `tables` من JSON.
+لا حاجة لأي فكّ يدوي، ولا يُنشأ ملف مفكوك. (لو أدخلت كلمة مرور خاطئة: رسالة صريحة، بلا أي مخرج.)
+
+### س2: خطوات Android فقط (بلا حاسوب) — عبر Termux
+1. ثبّت **Termux** من F-Droid (نسخة Google Play قديمة/معطّلة).
+2. `pkg update && pkg install python curl`
+3. `termux-setup-storage` ثم اسمح بالوصول ⇒ يصبح `/sdcard/Download` مقروءاً.
+4. نزّل السكربتين **في نفس المجلد** (كود عام فقط، لا يُرفع شيء من جهازك):
+   ```bash
+   mkdir -p ~/backup-tools && cd ~/backup-tools
+   curl -L -O https://raw.githubusercontent.com/jadzd70-a11y/Hesabati/arena/a2fb9b3b-hesabati/tools/backup_report.py
+   curl -L -O https://raw.githubusercontent.com/jadzd70-a11y/Hesabati/arena/a2fb9b3b-hesabati/tools/verify_hsbenc_backup.py
+   ```
+5. تقرير مرجعي من النسخة التي استرعدتها:
+   ```bash
+   python backup_report.py report --file "/sdcard/Download/zdjawadhesabati_backup_2026-12-19_2003.hsbenc" --json > reference.json
+   ```
+6. من التطبيق: الإعدادات ← «نسخ احتياطي للبيانات» ← كلمة مرور ← «حفظ JSON في الهاتف» ← `Download`. ثم:
+   ```bash
+   python backup_report.py report --file "/sdcard/Download/hesabati_backup_….hsbenc" --salt-from reference.json --json > current.json
+   python backup_report.py compare current.json reference.json
+   ```
+7. أرسل لي **`reference.json` و`current.json`** (أو مخرجات الأمر الثالث فقط). لا ترسل `.hsbenc` ولا أي صورة شاشة فيها مبالغ.
+
+> ملاحظة: `>` في الأوامر يكتب ملفَي التقرير على جهازك؛ السكربت نفسه لا يكتب أي ملف.
+
+### س3: هل يمكن المقارنة دون إرسال النسخة أو بيانات مالية؟
+**نعم.** ما يُرسل هو تقرير صغير: لكل جدول `count` + بصمتان (SHA-256) + الملح. ولا حاجة لإرسال اسم الملف أيضاً: `compare` يقبل تقريراً يحتوي `{salt, tables}` فقط (تحقّقنا من ذلك عملياً)، فاحذف أي حقول أخرى إن أردت.
+
+### س4: إثبات قابلية المقارنة وعدم طباعة أي أسرار
+| الفحص | النتيجة |
+|---|---|
+| نفس الملف، **نفس الملح** مرتين | `salt equal: True` · **كل بصمات الجداول متطابقة** (`tables` متساوٍ بالكامل) |
+| نفس الملف، **ملح مختلف** | البصمات **تختلف**، بينما **الأعداد تبقى متساوية** ⇒ الأعداد مستقلة عن الملح، والبصمات لا تُقارن إلا بنفس الملح (لهذا `--salt-from`) |
+| قيم رقمية داخل التقرير | **13 رقماً فقط**: 11 عدد جداول + `total_rows` + `file_size`. **لا يوجد أي مبلغ** (420/110/25.5 ⇒ غير موجود) |
+| بحث عن الملاحظات وكلمة المرور والترويسة | `'سري'` غير موجود · `'Pw-2026'` غير موجود · `'HSBTENC1'` غير موجود |
+| المقارنة بتقرير مختصر `{salt, tables}` | تعمل بشكل صحيح |

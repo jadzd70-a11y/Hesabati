@@ -193,8 +193,8 @@ def compare(current_path, reference_path):
         raise ValueError("أحد الملفين ليس تقريراً صادراً عن هذا السكربت")
 
     print("== مقارنة تقريرين ==")
-    print(f"المرجع : {reference['file']} ({reference['kind']})")
-    print(f"الحالي : {current['file']} ({current['kind']})")
+    print(f"المرجع : {reference.get('file', '(بلا اسم)')} ({reference.get('kind', '?')})")
+    print(f"الحالي : {current.get('file', '(بلا اسم)')} ({current.get('kind', '?')})")
     same_salt = current.get("salt") == reference.get("salt")
     print(f"نفس الملح: {'نعم' if same_salt else 'لا — البصمات غير قابلة للمقارنة، الأعداد فقط'}")
     print()
