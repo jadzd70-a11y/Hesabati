@@ -109,6 +109,30 @@ jobs:
                       fh.write(f'| `{name}` | {importance} | {state} | {effect} |\n')
                   fh.write('\n')
 
+          # فحص «شكل» القيم بلا طباعتها: يكشف قيمة فارغة أو مفتاحاً سرياً أو رابطاً خاطئاً.
+          import re
+
+          url = (os.environ.get('SUPABASE_URL') or '').strip()
+          key = (os.environ.get('SUPABASE_ANON_KEY') or '').strip()
+          google = (os.environ.get('GOOGLE_WEB_CLIENT_ID') or '').strip()
+
+          url_shape = 'ok' if re.fullmatch(r'https://[a-z0-9]+\.supabase\.co/?', url) else ('empty' if not url else 'bad')
+          if key.startswith('sb_secret_'):
+              key_shape = 'SECRET-KEY-REJECTED'
+          elif key.startswith('sb_publishable_'):
+              key_shape = 'publishable'
+          elif key.count('.') == 2 and key.startswith('eyJ'):
+              key_shape = 'jwt'
+          else:
+              key_shape = 'empty' if not key else 'unknown'
+          google_shape = 'ok' if google.endswith('.apps.googleusercontent.com') else ('empty' if not google else 'bad')
+          print(f'::notice title=SHAPE::url={url_shape}; key={key_shape}; google={google_shape}')
+
+          if key_shape == 'SECRET-KEY-REJECTED':
+              print('::error::SUPABASE_ANON_KEY holds a SECRET key; a publishable key is required.',
+                    file=sys.stderr)
+              sys.exit(1)
+
           if missing_required:
               print('::error::Missing required secret(s): ' + ', '.join(missing_required),
                     file=sys.stderr)
