@@ -62,3 +62,5 @@ android/hesabati-release.jks
 
 # أسرار محلية — لا تُرفع أبداً
 .secrets/
+supabase_env.json
+

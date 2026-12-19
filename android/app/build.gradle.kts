@@ -60,6 +60,10 @@ android {
         }
         manifestPlaceholders["appLabel"] =
             if (isIsolatedPreviewBuild) "حساباتي (معاينة)" else "حساباتي — Hesabati"
+        // مخطط روابط العودة: قناة المعاينة تبقى على مخططها القديم، والرسمي
+        // يستخدم ma.hesabati.app. Dart يقرأ نفس القيمة عبر --dart-define.
+        manifestPlaceholders["authCallbackScheme"] =
+            if (isIsolatedPreviewBuild) "ma.hesabati.preview" else "ma.hesabati.app"
     }
 
     signingConfigs {

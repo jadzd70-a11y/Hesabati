@@ -9,9 +9,9 @@ on:
         default: true
         type: boolean
       publish_github_release:
-        description: 'Publish APK + version.json to GitHub Releases for automatic In-App OTA Updates'
+        description: 'Publish APK + version.json to GitHub Releases for automatic In-App OTA Updates (keep false until the first official APK is verified on the phone)'
         required: false
-        default: true
+        default: false
         type: boolean
       min_supported_version_code:
         description: 'Minimum supported versionCode (older versions require mandatory update)'
@@ -296,6 +296,46 @@ jobs:
       - name: Install Flutter dependencies
         run: flutter pub get --enforce-lockfile
 
+      - name: Write cloud config from secrets (values never printed)
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, sys
+
+          cfg = {
+              'SUPABASE_URL': (os.environ.get('SUPABASE_URL') or '').strip(),
+              'SUPABASE_ANON_KEY': (os.environ.get('SUPABASE_ANON_KEY') or '').strip(),
+          }
+          key = cfg['SUPABASE_ANON_KEY']
+          google = (os.environ.get('GOOGLE_WEB_CLIENT_ID') or '').strip()
+
+          if key.startswith('sb_secret_'):
+              print('::error::SUPABASE_ANON_KEY holds a SECRET key. A publishable/anon key is required.', file=sys.stderr)
+              sys.exit(1)
+
+          key_type = ('publishable' if key.startswith('sb_publishable_')
+                      else ('jwt' if key.startswith('eyJ') else 'none'))
+          print('cloud config -> url set:', bool(cfg['SUPABASE_URL']),
+                '| key set:', bool(key), '| key type:', key_type,
+                '| google web client id set:', bool(google))
+
+          missing = [name for name, value in cfg.items() if not value]
+          if missing:
+              print('::error::Official build aborted: missing GitHub Secret(s): '
+                    + ', '.join(missing)
+                    + ' — the APK would ship with login/sync disabled (isConfigured=false).',
+                    file=sys.stderr)
+              sys.exit(1)
+
+          with open('supabase_env.json', 'w', encoding='utf-8') as fh:
+              json.dump(cfg, fh)
+          PY
+          # لا يُطبع أي سر، والملف يُحذف في خطوة التنظيف (وهو مستثنى في .gitignore).
+
       - name: Run Flutter analyze & full test suite
         if: ${{ inputs.run_tests }}
         run: |
@@ -305,7 +345,13 @@ jobs:
           flutter test test/hesabati_test.dart test/auth_test.dart test/savings_test.dart test/ledger_redesign_test.dart test/shop_screen_test.dart test/backup_safety_test.dart test/auth_and_shop_cash_test.dart test/reports_and_numerals_test.dart test/update_service_test.dart test/ed25519_test.dart test/auth_security_test.dart test/ledger_integrity_test.dart test/session_gate_test.dart test/design_system_test.dart test/ui_navigation_test.dart test/ui_screens_smoke_test.dart test/ui_dark_theme_test.dart test/backup_save_and_restore_test.dart test/upgrade_preserves_data_test.dart
 
       - name: Build Signed Official Release APK (ma.hesabati.app, arm64)
-        run: flutter build apk --release --target-platform android-arm64
+        run: |
+          set -o pipefail
+          flutter build apk --release --target-platform android-arm64 \
+            --dart-define-from-file=supabase_env.json \
+            --dart-define=GOOGLE_WEB_CLIENT_ID=${{ secrets.GOOGLE_WEB_CLIENT_ID }} \
+            --dart-define=AUTH_CALLBACK_SCHEME=ma.hesabati.app \
+            2>&1 | tee /tmp/flutter_build.log
 
       - name: Verify APK signature, generate centralized version.json & prepare OTA bundle
         env:
@@ -449,4 +495,4 @@ jobs:
 
       - name: Clean up temporary signing files
         if: always()
-        run: rm -f android/hesabati-release.jks android/key.properties /tmp/VerifyKeystore.java
+        run: rm -f android/hesabati-release.jks android/key.properties supabase_env.json /tmp/VerifyKeystore.java

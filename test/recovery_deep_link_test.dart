@@ -111,7 +111,7 @@ void main() {
       delivered = true;
       return buildLink().replaceFirst(
         'https://jadzd70-a11y.github.io/auth-callback/',
-        'ma.hesabati.preview://auth-callback',
+        'ma.hesabati.app://auth-callback',
       );
     });
 

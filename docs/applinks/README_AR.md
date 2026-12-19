@@ -28,3 +28,18 @@
 
 
 <!-- applink verify 2026-12-13T22:25:03Z -->
+
+---
+
+## إضافة الحزمة الرسمية (`ma.hesabati.app`)
+
+بعد إنشاء مفتاح Release الرسمي، صار `assetlinks.json` يحمل **حزمتين**: المعاينة (كما هي) والرسمية.
+البصمة لا تُخترع — تُشتق من الشهادة:
+
+```bash
+python3 tools/make_assetlinks.py --fingerprint "<SHA256 من keytool -list -v>" --write
+python3 tools/make_assetlinks.py --check
+```
+
+ثم يُنشر نفس المحتوى في مستودع `jadzd70-a11y/jadzd70-a11y.github.io` (فرع `main`).
+حذف حزمة المعاينة ممنوع: النسخة المثبتة على الهاتف تعمل بروابطها.

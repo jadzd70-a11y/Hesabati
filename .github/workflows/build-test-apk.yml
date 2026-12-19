@@ -274,6 +274,7 @@ jobs:
           if ! flutter build apk --release --target-platform android-arm64 \
               --dart-define-from-file=supabase_env.json \
               --dart-define=GOOGLE_WEB_CLIENT_ID=${{ secrets.GOOGLE_WEB_CLIENT_ID }} \
+              --dart-define=AUTH_CALLBACK_SCHEME=ma.hesabati.preview \
               2>&1 | tee /tmp/flutter_build.log; then
             TAIL_MSG="$(tail -n 45 /tmp/flutter_build.log | sed 's/%/%25/g; s/\r//g' | awk '{printf "%s%%0A", $0}')"
             echo "::error title=Flutter APK Build Error::${TAIL_MSG}"

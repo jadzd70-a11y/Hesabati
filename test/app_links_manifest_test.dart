@@ -28,8 +28,21 @@ void main() {
     // يقوم بدور المتصفح لا بديلاً عنه
     expect(RegExp(r'android.intent.category.BROWSABLE').allMatches(manifest).length,
         greaterThanOrEqualTo(2));
-    // المخطط المخصّص يبقى مدعوماً
-    expect(manifest.contains('android:scheme="ma.hesabati.preview"'), isTrue);
+    // المخطط المخصّص يبقى مدعوماً، وقيمته تأتي من Gradle (مصدر واحد لكل قناة)
+    expect(
+      manifest.contains('android:scheme="\${authCallbackScheme}"'),
+      isTrue,
+      reason: 'المخطط يجب أن يأتي من placeholder لا من نص مكرّر',
+    );
+    final gradle = File('android/app/build.gradle.kts').readAsStringSync();
+    expect(gradle.contains('manifestPlaceholders["authCallbackScheme"]'), isTrue);
+    expect(
+      gradle.contains(
+        'if (isIsolatedPreviewBuild) "ma.hesabati.preview" else "ma.hesabati.app"',
+      ),
+      isTrue,
+      reason: 'الرسمي = ma.hesabati.app، المعاينة تحتفظ بمخططها القديم',
+    );
     // مسار App Link يُستقبل في التطبيق مباشرة (autoVerify) — بلا صفحة.
     expect(manifest.contains('android:autoVerify="true"'), isTrue);
     expect(manifest.contains('android:host="auth-callback"'), isTrue);
@@ -52,20 +65,54 @@ void main() {
     expect(file.existsSync(), isTrue);
     final data = jsonDecode(file.readAsStringSync()) as List<dynamic>;
     expect(data, isNotEmpty);
-    final entry = data.first as Map<String, dynamic>;
-    expect(entry['relation'], contains('delegate_permission/common.handle_all_urls'));
-    final target = entry['target'] as Map<String, dynamic>;
-    expect(target['namespace'], 'android_app');
-    expect(target['package_name'], 'ma.hesabati.preview');
-    final fps = (target['sha256_cert_fingerprints'] as List<dynamic>).cast<String>();
-    expect(fps, isNotEmpty);
-    // بصمة شهادة APK المنشور (مستخرجة بـopenssl من حزمة v2 signature).
+
+    Map<String, dynamic>? targetOf(String package) {
+      for (final raw in data) {
+        final entry = raw as Map<String, dynamic>;
+        final target = entry['target'] as Map<String, dynamic>;
+        if (target['package_name'] == package) return target;
+      }
+      return null;
+    }
+
+    // قناة المعاينة تبقى دائماً: النسخة المثبتة على الهاتف تعمل بروابطها.
+    final preview = targetOf('ma.hesabati.preview');
+    expect(preview, isNotNull, reason: 'حذف المعاينة يكسر الروابط القديمة');
+    expect(preview!['namespace'], 'android_app');
+    final previewFps =
+        (preview['sha256_cert_fingerprints'] as List<dynamic>).cast<String>();
+    expect(previewFps, isNotEmpty);
+    // بصمة شهادة APK المعاينة المنشور (مستخرجة بـopenssl من حزمة v2 signature).
     expect(
-      fps.first.toUpperCase(),
+      previewFps.first.toUpperCase(),
       '89:25:DC:7E:10:BA:55:74:43:E6:5C:1F:94:EA:47:CB:D6:F8:2B:D2:EB:55:9E:4B:61:AB:51:F1:FE:8F:04:51',
     );
-    // صيغة صحيحة: 32 بايت بصيغة XX:XX:...
-    expect(RegExp(r'^([0-9A-F]{2}:){31}[0-9A-F]{2}$').hasMatch(fps.first), isTrue);
+
+    // القناة الرسمية: تُفحص صيغتها فقط — البصمة الحقيقية تُشتق من مفتاح Release
+    // ولا تُخترع هنا. غيابها يعني أن مهمة B4 لم تُنفّذ بعد.
+    final official = targetOf('ma.hesabati.app');
+    if (official != null) {
+      expect(official['namespace'], 'android_app');
+      final fps = (official['sha256_cert_fingerprints'] as List<dynamic>).cast<String>();
+      expect(fps, isNotEmpty);
+      for (final fp in fps) {
+        expect(RegExp(r'^([0-9A-F]{2}:){31}[0-9A-F]{2}$').hasMatch(fp.toUpperCase()),
+            isTrue);
+      }
+    }
+
+    // كل البصمات بصيغة صحيحة: 32 بايت بصيغة XX:XX:...
+    for (final raw in data) {
+      final entry = raw as Map<String, dynamic>;
+      expect(entry['relation'], contains('delegate_permission/common.handle_all_urls'));
+      final target = entry['target'] as Map<String, dynamic>;
+      expect(target['namespace'], 'android_app');
+      for (final fp in (target['sha256_cert_fingerprints'] as List<dynamic>)) {
+        expect(RegExp(r'^([0-9A-F]{2}:){31}[0-9A-F]{2}$').hasMatch(fp.toString().toUpperCase()),
+            isTrue,
+            reason: '$fp');
+      }
+    }
   });
 
   test('حزمة النشر: assetlinks.json فقط — لا صفحة وسيط ولا زر', () {
@@ -75,11 +122,17 @@ void main() {
     final al = File('docs/applinks/site/.well-known/assetlinks.json');
     expect(al.existsSync(), isTrue, reason: 'assetlinks.json غير موجود في المسار الصحيح');
     final parsed = jsonDecode(al.readAsStringSync()) as List<dynamic>;
-    final target = (parsed.first as Map<String, dynamic>)['target'] as Map<String, dynamic>;
-    expect(target['package_name'], 'ma.hesabati.preview');
+    final packages = parsed
+        .map((raw) =>
+            (((raw as Map<String, dynamic>)['target'] as Map<String, dynamic>)
+                ['package_name'] as String))
+        .toSet();
+    expect(packages, contains('ma.hesabati.preview'));
+    // النسخة المحلية هنا نسخة تحضير؛ يجب أن تطابق نسخة النشر حرفياً.
     expect(
-      (target['sha256_cert_fingerprints'] as List<dynamic>).first,
-      '89:25:DC:7E:10:BA:55:74:43:E6:5C:1F:94:EA:47:CB:D6:F8:2B:D2:EB:55:9E:4B:61:AB:51:F1:FE:8F:04:51',
+      al.readAsStringSync(),
+      File('docs/applinks/assetlinks.json').readAsStringSync(),
+      reason: 'نسختا assetlinks يجب أن تتطابقا قبل النشر',
     );
 
     // بدون .nojekyll يتجاهل Jekyll مجلد .well-known ⇒ 404
@@ -124,11 +177,15 @@ void main() {
     expect(manifest.contains('android:host="${uri.host}"'), isTrue);
     expect(manifest.contains('android:pathPrefix="${RecoveryRedirect.appLinkPath}"'), isTrue);
 
-    // 4) وملف assetlinks يحمل الحزمة نفسها.
+    // 4) وملف assetlinks يحمل حزمة المعاينة (والرسمية عند إضافتها).
     final al = jsonDecode(File('docs/applinks/assetlinks.json').readAsStringSync())
         as List<dynamic>;
-    final target = (al.first as Map<String, dynamic>)['target'] as Map<String, dynamic>;
-    expect(target['package_name'], 'ma.hesabati.preview');
+    final packages = al
+        .map((raw) =>
+            (((raw as Map<String, dynamic>)['target'] as Map<String, dynamic>)
+                ['package_name'] as String))
+        .toSet();
+    expect(packages, contains('ma.hesabati.preview'));
   });
 
   test('التطبيق يقبل الشرطة النهائية وغيرها (سبب فشل صامت سابق)', () {
@@ -138,6 +195,7 @@ void main() {
       'https://jadzd70-a11y.github.io/auth-callback/',
       'https://jadzd70-a11y.github.io/auth-callback',
       'https://jadzd70-a11y.github.io/auth-callback/#access_token=x&type=recovery',
+      'ma.hesabati.app://auth-callback#access_token=x&type=recovery',
       'ma.hesabati.preview://auth-callback#access_token=x&type=recovery',
       'https://ivdkenslvyvlzkggvpjq.supabase.co/functions/v1/hesabati-recovery#access_token=x',
     ];
@@ -149,6 +207,8 @@ void main() {
       'https://jadzd70-a11y.github.io/other',
       'https://jadzd70-a11y.github.io.evil.com/auth-callback',
       'ma.hesabati.preview://other',
+      'ma.hesabati.app://other',
+      'ma.hesabati.app.evil://auth-callback',
     ];
     for (final f in rejects) {
       expect(RecoveryRedirect.accepts(Uri.parse(f)), isFalse, reason: f);

@@ -5,6 +5,7 @@ import '../../core/theme.dart';
 import '../../data/app_database.dart';
 import '../../data/auth_repository.dart';
 import '../../sync/account_service.dart';
+import '../../sync/auth_callback.dart';
 import '../../sync/http_transport.dart';
 import '../../sync/sync_coordinator.dart';
 import '../widgets.dart';
@@ -105,7 +106,7 @@ class _EmailRegisterScreenState extends State<EmailRegisterScreen> {
         password: password,
         fullName: name,
         deviceName: 'هاتف',
-        emailRedirectTo: 'ma.hesabati.preview://auth-callback',
+        emailRedirectTo: kAuthCallbackUri,
       );
 
       if (result.needsEmailConfirmation) {

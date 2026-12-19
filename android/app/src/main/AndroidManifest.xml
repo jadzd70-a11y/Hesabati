@@ -58,7 +58,8 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="ma.hesabati.preview" android:host="auth-callback" />
+                <!-- المخطط يأتي من Gradle: رسمي = ma.hesabati.app، معاينة = ma.hesabati.preview -->
+                <data android:scheme="${authCallbackScheme}" android:host="auth-callback" />
             </intent-filter>
 </activity>
 

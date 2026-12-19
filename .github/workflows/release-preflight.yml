@@ -1,0 +1,79 @@
+name: Official release preflight (secret presence only)
+
+# فحص «هل الأسرار موجودة؟» فقط — بلا بناء APK وبلا طباعة أي قيمة.
+# يُشغَّل يدوياً من تبويب Actions، ويطبع جدولاً بأسماء الأسرار و«موجود/ناقص».
+# سبب وجوده: رمز الوصول الآلي لا يملك صلاحية قراءة قائمة الأسرار (403)،
+# وهذه هي الطريقة الوحيدة للتحقق دون كشف القيم أو طلبها في المحادثة.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    name: Check required secrets (presence only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Report presence of each required secret
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID }}
+          EXPECTED_CERT_SHA256: ${{ secrets.EXPECTED_CERT_SHA256 }}
+          PREVIEW_KEYSTORE_BASE64: ${{ secrets.PREVIEW_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import sys
+
+          # (الاسم، إلزامي؟، ما الذي يتعطّل إن كان ناقصاً)
+          required = [
+              ('KEYSTORE_BASE64', True, 'B1 — لا مفتاح Release ⇒ البناء يفشل عمداً'),
+              ('KEYSTORE_PASSWORD', True, 'B1 — لا مفتاح Release'),
+              ('KEY_ALIAS', True, 'B1 — لا مفتاح Release'),
+              ('KEY_PASSWORD', True, 'B1 — لا مفتاح Release'),
+              ('SUPABASE_URL', True, 'B2 — isConfigured=false ⇒ لا دخول ولا مزامنة'),
+              ('SUPABASE_ANON_KEY', True, 'B2 — isConfigured=false ⇒ لا دخول ولا مزامنة'),
+              ('GOOGLE_WEB_CLIENT_ID', False, 'دخول Google فقط (البريد يعمل بدونه)'),
+              ('EXPECTED_CERT_SHA256', False, 'تثبيت البصمة في CI (يُشتق من المفتاح نفسه)'),
+              ('PREVIEW_KEYSTORE_BASE64', False, 'قناة المعاينة فقط — لا علاقة لها بالرسمي'),
+          ]
+
+          rows = []
+          missing_required = []
+          for name, is_required, effect in required:
+              present = bool((os.environ.get(name) or '').strip())
+              state = 'موجود' if present else 'ناقص'
+              if is_required and not present:
+                  missing_required.append(name)
+              rows.append((name, 'إلزامي' if is_required else 'اختياري', state, effect))
+
+          print('| السر | الأهمية | الحالة | الأثر إن كان ناقصاً |')
+          print('|---|---|---|---|')
+          for name, importance, state, effect in rows:
+              print(f'| `{name}` | {importance} | {state} | {effect} |')
+
+          summary = os.environ.get('GITHUB_STEP_SUMMARY')
+          if summary:
+              with open(summary, 'a', encoding='utf-8') as fh:
+                  fh.write('### فحص أسرار الإصدار الرسمي (وجود فقط — بلا قيم)\n\n')
+                  fh.write('| السر | الأهمية | الحالة | الأثر إن كان ناقصاً |\n|---|---|---|---|\n')
+                  for name, importance, state, effect in rows:
+                      fh.write(f'| `{name}` | {importance} | {state} | {effect} |\n')
+                  fh.write('\n')
+
+          if missing_required:
+              print('::error::Missing required secret(s): ' + ', '.join(missing_required),
+                    file=sys.stderr)
+              sys.exit(1)
+
+          print('::notice::All required secrets are present (values were never read or printed).')
+          PY

@@ -77,7 +77,7 @@ void main() {
     final params = errorCode.isEmpty
         ? 'access_token=$jwt&refresh_token=refresh-1&type=$type&expires_in=3600'
         : 'error=$errorCode&error_description=Invalid+or+has+expired&type=$type';
-    return 'ma.hesabati.preview://auth-callback#$params';
+    return 'ma.hesabati.app://auth-callback#$params';
   }
 
   test('رابط الاسترجاع: يُقرأ ويُبنى منه الجلسة، ويُرفض غير الاسترجاع والمنتهي', () {
@@ -106,7 +106,7 @@ void main() {
 
     // رابط بلا رموز.
     expect(
-      () => RecoveryLink.sessionFrom(Uri.parse('ma.hesabati.preview://auth-callback')),
+      () => RecoveryLink.sessionFrom(Uri.parse('ma.hesabati.app://auth-callback')),
       throwsA(isA<AccountException>()),
     );
   });
@@ -116,7 +116,7 @@ void main() {
     final token = server.addRecoveryLinkToken(email);
     final verifyUrl = Uri.parse(
       '${server.url}/auth/v1/verify?token=$token&type=recovery'
-      '&redirect_to=ma.hesabati.preview%3A%2F%2Fauth-callback',
+      '&redirect_to=ma.hesabati.app%3A%2F%2Fauth-callback',
     );
 
     // قراءة الرابط: رابط رسالة (verify) وليس رابط العودة للتطبيق.

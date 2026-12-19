@@ -6,6 +6,8 @@
 /// التطبيق. الآن العنوان ثابت واحد يستهلكه الطرفان، ويُقارَن به ما يصل فعلًا.
 library;
 
+import 'auth_callback.dart';
+
 class RecoveryRedirect {
   const RecoveryRedirect._();
 
@@ -25,7 +27,7 @@ class RecoveryRedirect {
   static const String legacyHandoffPath = '/functions/v1/hesabati-recovery';
 
   /// المخطط المخصّص — توافق فقط (Chrome يمنع فتحه من إعادة توجيه خادم).
-  static const String customSchemeUri = 'ma.hesabati.preview://auth-callback';
+  static const String customSchemeUri = kAuthCallbackUri;
 
   /// يحذف الشرطة النهائية كي تتطابق `/auth-callback` و`/auth-callback/`.
   static String normalizePath(String path) {
@@ -50,7 +52,7 @@ class RecoveryRedirect {
 
   /// مخطط التطبيق المخصّص.
   static bool isCustomScheme(Uri uri) =>
-      uri.scheme == 'ma.hesabati.preview' && uri.host == 'auth-callback';
+      isOurCallbackScheme(uri.scheme) && uri.host == kAuthCallbackHost;
 
   /// كل أشكال الروابط التي يستقبلها التطبيق — بلا شرط على الشرطة النهائية.
   static bool accepts(Uri uri) =>

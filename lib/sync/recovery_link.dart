@@ -1,6 +1,7 @@
 /// قراءة رابط استرجاع كلمة المرور القادم من بريد Supabase (Deep Link).
 ///
-/// الرابط يعود إلى التطبيق عبر `ma.hesabati.preview://auth-callback` ويحمل
+/// الرابط يعود إلى التطبيق عبر `ma.hesabati.app://auth-callback` (المخطط
+/// الرسمي؛ والمعاينة القديمة تبقى مقبولة للقراءة) ويحمل
 /// رموز الجلسة في الـfragment (Implicit flow)، مثل:
 /// `.../auth-callback#access_token=...&refresh_token=...&type=recovery`.
 ///

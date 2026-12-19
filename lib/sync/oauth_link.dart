@@ -8,6 +8,8 @@ import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 
+import 'auth_callback.dart';
+
 class PkcePair {
   final String verifier;
   final String challenge;
@@ -17,8 +19,8 @@ class PkcePair {
 class OAuthLink {
   const OAuthLink._();
 
-  /// المخطط الذي يجب أن يعود إليه المتصفح.
-  static const String redirectUri = 'ma.hesabati.preview://auth-callback';
+  /// المخطط الذي يجب أن يعود إليه المتصفح (مصدر واحد: auth_callback.dart).
+  static const String redirectUri = kAuthCallbackUri;
 
   static const String provider = 'google';
 
