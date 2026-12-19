@@ -7,6 +7,11 @@ name: Official release preflight (secret presence only)
 
 on:
   workflow_dispatch:
+  # يُشغَّل تلقائياً عند تغيير هذا الملف فقط (GitHub لا يسمح بتشغيل
+  # workflow_dispatch قبل أن يوجد الملف في الفرع الافتراضي).
+  push:
+    paths:
+      - '.github/workflows/release-preflight.yml'
 
 permissions:
   contents: read
