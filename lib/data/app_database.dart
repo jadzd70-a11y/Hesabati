@@ -489,6 +489,43 @@ class DatabaseService {
     }
   }
 
+  /// عدد السجلات لكل جدول في الدفتر — يُستخدم للتحقق الفعلي بعد الاسترجاع
+  /// وللتحقق من التراجع. جداول غير موجودة تُحسب صفراً بدل رمي استثناء.
+  static Future<Map<String, int>> countLedgerTables(DatabaseExecutor db) async {
+    final existing = <String>{};
+    for (final row in await db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table'",
+    )) {
+      final name = row['name'] as String?;
+      if (name != null) existing.add(name);
+    }
+    final counts = <String, int>{};
+    for (final table in ledgerTables) {
+      if (!existing.contains(table)) {
+        counts[table] = 0;
+        continue;
+      }
+      final rows = await db.rawQuery('SELECT COUNT(*) AS c FROM "$table"');
+      counts[table] = rows.isEmpty ? 0 : ((rows.first['c'] as num?) ?? 0).toInt();
+    }
+    return counts;
+  }
+
+  /// عدد السجلات لكل جدول في القاعدة النشطة الآن.
+  Future<Map<String, int>> tableCounts() async {
+    return countLedgerTables(await database);
+  }
+
+  /// عدد السجلات لكل جدول داخل ملف نسخة صريح (يُفتح للقراءة فقط ثم يُغلق).
+  static Future<Map<String, int>> tableCountsOfFile(String path) async {
+    final db = await openDatabase(path, readOnly: true, singleInstance: false);
+    try {
+      return await countLedgerTables(db);
+    } finally {
+      await db.close();
+    }
+  }
+
   /// هل الملف الحالي على القرص مشفّر (ليس ترويسة SQLite صريحة)؟
   ///
   /// يُستخدم لمنع تصدير/نسخ ملف مشفّر كما هو، لأن أي فحص SQLite سيفشل عليه.
