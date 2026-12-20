@@ -1,11 +1,25 @@
 [
   {
-    "relation": ["delegate_permission/common.handle_all_urls"],
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
     "target": {
       "namespace": "android_app",
       "package_name": "ma.hesabati.preview",
       "sha256_cert_fingerprints": [
         "89:25:DC:7E:10:BA:55:74:43:E6:5C:1F:94:EA:47:CB:D6:F8:2B:D2:EB:55:9E:4B:61:AB:51:F1:FE:8F:04:51"
+      ]
+    }
+  },
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "ma.hesabati.app",
+      "sha256_cert_fingerprints": [
+        "B9:1D:46:1A:51:87:F7:48:EB:AB:C4:BC:76:F6:25:B3:81:7C:89:07:D2:2B:A4:A8:A4:ED:77:AD:4A:9A:5A:04"
       ]
     }
   }
