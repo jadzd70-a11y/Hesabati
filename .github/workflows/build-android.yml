@@ -89,6 +89,17 @@ jobs:
         run: |
           set +x
           set -euo pipefail
+          STEP5_LOG="$(mktemp)"
+          exec 2> >(tee -a "$STEP5_LOG" >&2)
+          step5_report() {
+            rc=$?
+            if [ "$rc" -ne 0 ] && [ -s "$STEP5_LOG" ]; then
+              msg=$(tail -c 1500 "$STEP5_LOG" | tr '\n' '|' | sed -E 's/(storePassword|keyPassword)=[^|]*/\1=<redacted>/g; s/[A-Za-z0-9+\/=]{32,}/<redacted>/g' | cut -c1-900)
+              echo "::error title=STEP5::rc=$rc :: $msg"
+            fi
+            return 0
+          }
+          trap step5_report EXIT
 
           python3 - <<'PY'
           import base64
