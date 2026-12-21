@@ -5,6 +5,11 @@ name: Publish Hesabati Official Release (from a verified build artifact)
 # لا أسرار ولا مفاتيح هنا: التوقيع تم مسبقاً داخل تشغيل البناء.
 
 on:
+  # مُشغِّل احتياطي: GitHub لا يسمح بـworkflow_dispatch لملف لم يصل بعد إلى الفرع الافتراضي.
+  # يكفي تعديل هذا الملف الوحيد لإطلاق النشر بنفس القيم الافتراضية أدناه.
+  push:
+    paths:
+      - '.ci/publish-release-trigger'
   workflow_dispatch:
     inputs:
       run_id:
