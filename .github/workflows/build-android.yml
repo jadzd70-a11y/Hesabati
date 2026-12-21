@@ -169,6 +169,7 @@ jobs:
 
           public class VerifyKeystore {
               public static void main(String[] args) {
+                  System.setErr(System.out); // CI reads annotations from stdout only
                   try {
                       File ksFile = new File("android/hesabati-release.jks");
                       char[] storePass = System.getenv("KEYSTORE_PASSWORD").toCharArray();
@@ -227,7 +228,7 @@ jobs:
                           }
                       }
                   } catch (Exception e) {
-                      System.err.println("::error::Keystore validation failed (" + e.getClass().getSimpleName() + ").");
+                      System.err.println("::error::Keystore validation failed: " + e.getClass().getName() + " :: " + e.getMessage());
                       System.exit(1);
                   }
               }
