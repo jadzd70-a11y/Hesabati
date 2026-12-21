@@ -200,10 +200,11 @@ jobs:
                       }
 
                       Certificate cert = ks.getCertificate(alias);
-                      if (!(cert instanceof X509Certificate x509)) {
+                      if (!(cert instanceof X509Certificate)) {
                           System.err.println("::error::Keystore entry does not contain an X.509 certificate.");
                           System.exit(1);
                       }
+                      X509Certificate x509 = (X509Certificate) cert;
 
                       String subject = x509.getSubjectX500Principal().getName();
                       if (subject.toUpperCase(Locale.ROOT).contains("CN=ANDROID DEBUG")) {
