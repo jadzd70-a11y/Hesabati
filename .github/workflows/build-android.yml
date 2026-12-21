@@ -450,6 +450,7 @@ jobs:
 
           APK_SHA256="$(cut -d' ' -f1 "${OUT_APK}.sha256" | tr '[:lower:]' '[:upper:]')"
           APK_BYTES="$(stat -c%s "${OUT_APK}")"
+          echo "::notice title=APK_READY::file=${APK_FILENAME} bytes=${APK_BYTES} sha256=${APK_SHA256} version=${VER_NAME}+${VER_CODE} cert=${APK_CERT_SHA256}"
           RELEASE_TAG="v${VER_NAME}+${VER_CODE}"
           RELEASE_TAG_ENCODED="v${VER_NAME}%2B${VER_CODE}"
           APK_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG_ENCODED}/${APK_FILENAME}"
