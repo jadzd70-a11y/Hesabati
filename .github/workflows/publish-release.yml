@@ -1,12 +1,12 @@
 name: Publish Hesabati Official Release (from a verified build artifact)
 
 # ينشر **نفس** ملف APK الذي بناه وتحقق منه build-android.yml في تشغيل محدّد.
-# لا يعيد البناء إطلاقاً: يحمّل الـartifact المخزَّن ثم يتحقق من بصمته ويصدر الإصدار.
+# لا يعيد البناء إطلاقاً: يحمّل الـartifact المخزَّن، يتحقق من بصمته، ثم يصدر الإصدار.
 # لا أسرار ولا مفاتيح هنا: التوقيع تم مسبقاً داخل تشغيل البناء.
 
 on:
   # مُشغِّل احتياطي: GitHub لا يسمح بـworkflow_dispatch لملف لم يصل بعد إلى الفرع الافتراضي.
-  # يكفي تعديل هذا الملف الوحيد لإطلاق النشر بنفس القيم الافتراضية أدناه.
+  # تعديل هذا الملف الوحيد يُطلق النشر بنفس القيم أدناه.
   push:
     paths:
       - '.ci/publish-release-trigger'
@@ -14,19 +14,19 @@ on:
     inputs:
       run_id:
         description: 'Run ID لتشغيل build-android.yml الناجح الذي يحوي الـAPK المتحقق منه'
-        required: true
+        required: false
         default: '50920740973'
       tag:
         description: 'وسم الإصدار (Release tag)'
-        required: true
+        required: false
         default: 'v1.1.13+19'
       release_name:
         description: 'عنوان الإصدار'
-        required: true
+        required: false
         default: 'Hesabati v1.1.13+19 — Official Signed Release'
       expected_sha256:
         description: 'SHA-256 المتوقع لملف APK (من تحقق البناء)'
-        required: true
+        required: false
         default: 'F7602907BE44DF54ACFF17C27943A20E03F45CB6B568163A47B3DB42BC7985DF'
       prerelease:
         description: 'إصدار تجريبي (pre-release)'
@@ -41,13 +41,19 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # قيم افتراضية صريحة: تعمل أيضاً عند الإطلاق بالـpush (حيث لا توجد inputs).
+    env:
+      RUN_ID: ${{ inputs.run_id || '50920740973' }}
+      RELEASE_TAG: ${{ inputs.tag || 'v1.1.13+19' }}
+      RELEASE_NAME: ${{ inputs.release_name || 'Hesabati v1.1.13+19 — Official Signed Release' }}
+      EXPECTED_SHA256: ${{ inputs.expected_sha256 || 'F7602907BE44DF54ACFF17C27943A20E03F45CB6B568163A47B3DB42BC7985DF' }}
+      PRERELEASE: ${{ inputs.prerelease || 'false' }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: تنزيل حزمة OTA المتحقق منها من تشغيل البناء
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RUN_ID: ${{ inputs.run_id }}
         run: |
           set -euo pipefail
+          echo "run_id=${RUN_ID} tag=${RELEASE_TAG}"
           tmp="$(mktemp -d)"
           gh run download "${RUN_ID}" --repo "${GITHUB_REPOSITORY}" -n hesabati-official-ota-release -D "${tmp}"
           rm -rf dist && mkdir -p dist
@@ -55,12 +61,9 @@ jobs:
           echo "المحتويات بعد التنزيل:"; ls -l dist
 
       - name: التحقق من الملف قبل النشر (بصمة + حجم + توقيع)
-        env:
-          EXPECTED_SHA256: ${{ inputs.expected_sha256 }}
         run: |
           set -euo pipefail
           cd dist
-          echo "المحتويات:"; ls -l
           APK="$(ls *.apk | head -n1)"
           test -s "${APK}" || { echo "::error::APK missing in artifact"; exit 1; }
           sha256sum -c "${APK}.sha256"
@@ -84,8 +87,6 @@ jobs:
           fi
 
       - name: إنشاء الإصدار ورفع نفس الملفات
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           cat > /tmp/notes.md <<'NOTES'
@@ -113,22 +114,19 @@ jobs:
           NOTES
           cd dist
           EXTRA=""
-          if [ "${{ inputs.prerelease }}" = "true" ]; then EXTRA="--prerelease"; fi
-          gh release create "${{ inputs.tag }}" ./*.apk ./*.json ./*.sha256 \
+          if [ "${PRERELEASE}" = "true" ]; then EXTRA="--prerelease"; fi
+          gh release create "${RELEASE_TAG}" ./*.apk ./*.json ./*.sha256 \
             --repo "${GITHUB_REPOSITORY}" \
-            --title "${{ inputs.release_name }}" \
+            --title "${RELEASE_NAME}" \
             --notes-file /tmp/notes.md \
             --latest ${EXTRA}
 
       - name: التحقق من الملف المنشور على GitHub (تنزيله ومقارنة البصمة)
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          EXPECTED_SHA256: ${{ inputs.expected_sha256 }}
         run: |
           set -euo pipefail
           rm -rf /tmp/published && mkdir -p /tmp/published
           cd /tmp/published
-          gh release download "${{ inputs.tag }}" --repo "${GITHUB_REPOSITORY}" --pattern '*.apk'
+          gh release download "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" --pattern '*.apk'
           APK="$(ls *.apk | head -n1)"
           PUB_SHA="$(sha256sum "${APK}" | cut -d' ' -f1 | tr '[:lower:]' '[:upper:]')"
           EXP_SHA="$(printf '%s' "${EXPECTED_SHA256}" | tr -d ':' | tr '[:lower:]' '[:upper:]')"
@@ -136,9 +134,7 @@ jobs:
             echo "::error::Published APK SHA-256 ${PUB_SHA} != expected ${EXP_SHA}"
             exit 1
           fi
-          ASSET_URL="$(gh release view "${{ inputs.tag }}" --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[] | select(.name|endswith(".apk")) | .url' | head -n1)"
-          REL_URL="$(gh release view "${{ inputs.tag }}" --repo "${GITHUB_REPOSITORY}" --json url --jq '.url')"
+          REL_URL="$(gh release view "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" --json url --jq '.url')"
           echo "::notice title=PUBLISHED::file=${APK} bytes=$(stat -c%s "${APK}") sha256=${PUB_SHA}"
           echo "::notice title=RELEASE_URL::${REL_URL}"
-          echo "::notice title=APK_ASSET::${ASSET_URL}"
           echo "::notice title=APK_DOWNLOAD::https://github.com/${GITHUB_REPOSITORY}/releases/download/v1.1.13%2B19/${APK}"
