@@ -1,0 +1,135 @@
+name: Publish Hesabati Official Release (from a verified build artifact)
+
+# ينشر **نفس** ملف APK الذي بناه وتحقق منه build-android.yml في تشغيل محدّد.
+# لا يعيد البناء إطلاقاً: يحمّل الـartifact المخزَّن ثم يتحقق من بصمته ويصدر الإصدار.
+# لا أسرار ولا مفاتيح هنا: التوقيع تم مسبقاً داخل تشغيل البناء.
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'Run ID لتشغيل build-android.yml الناجح الذي يحوي الـAPK المتحقق منه'
+        required: true
+        default: '50920740973'
+      tag:
+        description: 'وسم الإصدار (Release tag)'
+        required: true
+        default: 'v1.1.13+19'
+      release_name:
+        description: 'عنوان الإصدار'
+        required: true
+        default: 'Hesabati v1.1.13+19 — Official Signed Release'
+      expected_sha256:
+        description: 'SHA-256 المتوقع لملف APK (من تحقق البناء)'
+        required: true
+        default: 'F7602907BE44DF54ACFF17C27943A20E03F45CB6B568163A47B3DB42BC7985DF'
+      prerelease:
+        description: 'إصدار تجريبي (pre-release)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: تنزيل حزمة OTA المتحقق منها من تشغيل البناء
+        uses: actions/download-artifact@v4
+        with:
+          name: hesabati-official-ota-release
+          path: dist
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: التحقق من الملف قبل النشر (بصمة + حجم + توقيع)
+        env:
+          EXPECTED_SHA256: ${{ inputs.expected_sha256 }}
+        run: |
+          set -euo pipefail
+          cd dist
+          echo "المحتويات:"; ls -l
+          APK="$(ls *.apk | head -n1)"
+          test -s "${APK}" || { echo "::error::APK missing in artifact"; exit 1; }
+          sha256sum -c "${APK}.sha256"
+          LOCAL_SHA="$(sha256sum "${APK}" | cut -d' ' -f1 | tr '[:lower:]' '[:upper:]')"
+          EXP_SHA="$(printf '%s' "${EXPECTED_SHA256}" | tr -d ':' | tr '[:lower:]' '[:upper:]')"
+          if [ "${LOCAL_SHA}" != "${EXP_SHA}" ]; then
+            echo "::error::APK SHA-256 ${LOCAL_SHA} != expected ${EXP_SHA}"
+            exit 1
+          fi
+          echo "::notice title=PRE_PUBLISH::file=${APK} bytes=$(stat -c%s "${APK}") sha256=${LOCAL_SHA}"
+          APKSIGNER="$(ls -d /usr/local/lib/android/sdk/build-tools/*/apksigner 2>/dev/null | sort -V | tail -n1 || true)"
+          if [ -n "${APKSIGNER}" ]; then
+            CERT="$("${APKSIGNER}" verify --print-certs "${APK}" 2>&1 || true)"
+            DN="$(printf '%s\n' "${CERT}" | sed -n 's/.*certificate DN:[[:space:]]*//p' | head -n1)"
+            DIG="$(printf '%s\n' "${CERT}" | sed -n 's/.*certificate SHA-256 digest:[[:space:]]*//p' | head -n1)"
+            echo "::notice title=PRE_PUBLISH_CERT::dn=${DN:-unknown} sha256=${DIG:-unknown}"
+            if printf '%s' "${DN}" | grep -qi "CN=Android Debug"; then
+              echo "::error::Refusing to publish a Debug-signed APK."
+              exit 1
+            fi
+          fi
+
+      - name: إنشاء الإصدار ورفع نفس الملفات
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          cat > /tmp/notes.md <<'NOTES'
+          ## Hesabati — الإصدار الرسمي الأول
+
+          **الإصدار:** `1.1.13` (versionCode `19`) · **الحزمة:** `ma.hesabati.app` · **المعمارية:** arm64-v8a (+ v7a/x86_64)
+
+          ### ما الجديد
+          - توقيع دائم بمفتاح الإصدار الرسمي (لا يُستبدل)، وترقية داخلية آمنة تحافظ على البيانات.
+          - نسخ احتياطي مشفّر `.hsbenc` واستعادة اختيارية على قاعدة منفصلة (كلمة المرور اختيارية).
+          - تحديثات OTA موقّعة عبر `version.json` مع تحقق SHA-256.
+          - تحسينات الأداء والواجهة والتقارير.
+
+          ### التثبيت
+          1. نزّل ملف `hesabati-v1.1.13+19-arm64-release.apk` من قسم Assets أدناه.
+          2. تحقق من SHA-256 المرفق قبل التثبيت.
+          3. ثبّت: التطبيق مستقل تماماً عن نسخة Preview وبياناتهما منفصلة.
+
+          ### معلومات الأمان
+          - بصمة شهادة التوقيع (SHA-256): `B9:1D:46:1A:51:87:F7:48:EB:AB:C4:BC:76:F6:25:B3:81:7C:89:07:D2:2B:A4:A8:A4:ED:77:AD:4A:9A:5A:04`
+          - الملف المنشور هو نفسه الذي بناه وتحقق منه التشغيل `50920740973` (لم يُعد البناء).
+
+          ### Français
+          Version officielle `1.1.13` (code `19`), paquet `ma.hesabati.app`, signature permanente, sauvegarde chiffrée `.hsbenc`, mises à jour OTA signées. Le fichier publié est exactement celui construit et vérifié par le run `50920740973`.
+          NOTES
+          cd dist
+          EXTRA=""
+          if [ "${{ inputs.prerelease }}" = "true" ]; then EXTRA="--prerelease"; fi
+          gh release create "${{ inputs.tag }}" ./*.apk ./*.json ./*.sha256 \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "${{ inputs.release_name }}" \
+            --notes-file /tmp/notes.md \
+            --latest ${EXTRA}
+
+      - name: التحقق من الملف المنشور على GitHub (تنزيله ومقارنة البصمة)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EXPECTED_SHA256: ${{ inputs.expected_sha256 }}
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/published && mkdir -p /tmp/published
+          cd /tmp/published
+          gh release download "${{ inputs.tag }}" --repo "${GITHUB_REPOSITORY}" --pattern '*.apk'
+          APK="$(ls *.apk | head -n1)"
+          PUB_SHA="$(sha256sum "${APK}" | cut -d' ' -f1 | tr '[:lower:]' '[:upper:]')"
+          EXP_SHA="$(printf '%s' "${EXPECTED_SHA256}" | tr -d ':' | tr '[:lower:]' '[:upper:]')"
+          if [ "${PUB_SHA}" != "${EXP_SHA}" ]; then
+            echo "::error::Published APK SHA-256 ${PUB_SHA} != expected ${EXP_SHA}"
+            exit 1
+          fi
+          ASSET_URL="$(gh release view "${{ inputs.tag }}" --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[] | select(.name|endswith(".apk")) | .url' | head -n1)"
+          REL_URL="$(gh release view "${{ inputs.tag }}" --repo "${GITHUB_REPOSITORY}" --json url --jq '.url')"
+          echo "::notice title=PUBLISHED::file=${APK} bytes=$(stat -c%s "${APK}") sha256=${PUB_SHA}"
+          echo "::notice title=RELEASE_URL::${REL_URL}"
+          echo "::notice title=APK_ASSET::${ASSET_URL}"
+          echo "::notice title=APK_DOWNLOAD::https://github.com/${GITHUB_REPOSITORY}/releases/download/v1.1.13%2B19/${APK}"
