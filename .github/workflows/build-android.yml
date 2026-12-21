@@ -373,6 +373,17 @@ jobs:
           CHANGELOG_FR_RAW: ${{ inputs.changelog_fr }}
         run: |
           set -euo pipefail
+          STEP14_LOG="$(mktemp)"
+          exec 2> >(tee -a "$STEP14_LOG" >&2)
+          step14_report() {
+            rc=$?
+            if [ "$rc" -ne 0 ] && [ -s "$STEP14_LOG" ]; then
+              msg=$(tail -c 1500 "$STEP14_LOG" | tr '\n' '|' | sed -E 's/(storePassword|keyPassword)=[^|]*/\1=<redacted>/g; s/[A-Za-z0-9+\/=]{32,}/<redacted>/g' | cut -c1-900)
+              echo "::error title=STEP14::rc=$rc :: $msg"
+            fi
+            return 0
+          }
+          trap step14_report EXIT
           APK_PATH="build/app/outputs/flutter-apk/app-release.apk"
           if [ ! -s "${APK_PATH}" ]; then
             echo "::error::Expected signed APK not found at ${APK_PATH}"
@@ -392,15 +403,16 @@ jobs:
 
           APK_CERT_SHA256="$(printf '%s\n' "${CERT_INFO}" | sed -n 's/.*Signer #1 certificate SHA-256 digest:[[:space:]]*//p' | head -n 1 | tr -d ':\r' | tr '[:lower:]' '[:upper:]')"
           if [ -z "${APK_CERT_SHA256}" ]; then
-            APK_CERT_SHA256="$(printf '%s\n' "${CERT_INFO}" | grep -Eo '([0-9A-Fa-f]{2}:){31}[0-9A-Fa-f]{2}' | head -n 1 | tr -d ':' | tr '[:lower:]' '[:upper:]')"
+            APK_CERT_SHA256="$(printf '%s\n' "${CERT_INFO}" | grep -Eo '([0-9A-Fa-f]{2}:){31}[0-9A-Fa-f]{2}' | head -n 1 | tr -d ':' | tr '[:lower:]' '[:upper:]' || true)"
           fi
           if [ -z "${APK_CERT_SHA256}" ]; then
-            APK_CERT_SHA256="$(keytool -printcert -jarfile "${APK_PATH}" 2>/dev/null | sed -n 's/.*SHA256:[[:space:]]*//p' | head -n 1 | tr -d ':\r' | tr '[:lower:]' '[:upper:]')"
+            APK_CERT_SHA256="$(keytool -printcert -jarfile "${APK_PATH}" 2>/dev/null | sed -n 's/.*SHA256:[[:space:]]*//p' | head -n 1 | tr -d ':\r' | tr '[:lower:]' '[:upper:]' || true)"
           fi
           if [ -z "${APK_CERT_SHA256}" ]; then
             echo "::error title=SIGPARSE::no SHA-256 digest found in apksigner output :: $(printf '%s' "${CERT_INFO}" | tr '\n' '|' | cut -c1-600)"
             exit 1
           fi
+          echo "::notice title=STEP14::fingerprint apk=${APK_CERT_SHA256:-empty} keystore=${KEYSTORE_CERT_SHA256_HEX:-empty}"
           if [ "${APK_CERT_SHA256}" != "${KEYSTORE_CERT_SHA256_HEX}" ]; then
             echo "::error::APK certificate SHA-256 (${APK_CERT_SHA256}) does not match configured release keystore (${KEYSTORE_CERT_SHA256_HEX})!"
             exit 1
@@ -413,6 +425,7 @@ jobs:
           VER_CODE="$(echo "${PKG_LINE}" | sed -n "s/.* versionCode='\([^']*\)'.*/\1/p")"
           VER_NAME="$(echo "${PKG_LINE}" | sed -n "s/.* versionName='\([^']*\)'.*/\1/p")"
 
+          echo "::notice title=STEP14::badging pkg=${PKG_NAME:-empty} code=${VER_CODE:-empty} name=${VER_NAME:-empty} native=${NATIVE_LINE:-none}"
           if [ "${PKG_NAME}" != "ma.hesabati.app" ]; then
             echo "::error::Unexpected package name '${PKG_NAME}' (expected 'ma.hesabati.app')."
             exit 1
