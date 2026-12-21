@@ -43,12 +43,16 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: تنزيل حزمة OTA المتحقق منها من تشغيل البناء
-        uses: actions/download-artifact@v4
-        with:
-          name: hesabati-official-ota-release
-          path: dist
-          run-id: ${{ inputs.run_id }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          gh run download "${RUN_ID}" --repo "${GITHUB_REPOSITORY}" -n hesabati-official-ota-release -D "${tmp}"
+          rm -rf dist && mkdir -p dist
+          find "${tmp}" -type f -exec cp -n {} dist/ \;
+          echo "المحتويات بعد التنزيل:"; ls -l dist
 
       - name: التحقق من الملف قبل النشر (بصمة + حجم + توقيع)
         env:
