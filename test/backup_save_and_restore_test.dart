@@ -101,6 +101,18 @@ Future<void> _pumpUntil(
   await _pumpRealAsync(tester, steps: 10);
 }
 
+/// يمرّ بحوار كلمة المرور (اتركها فارغة) ثم يؤكّد تحذير النسخة غير المشفّرة.
+Future<void> _confirmPlainBackupPasswordDialog(WidgetTester tester) async {
+  await _pumpUntil(
+    tester,
+    () => find.text('تشفير النسخة الاحتياطية').evaluate().isNotEmpty,
+  );
+  await tester.tap(find.text(S.confirm));
+  await _pumpUntil(tester, () => find.text('نسخة غير مشفّرة').evaluate().isNotEmpty);
+  await tester.tap(find.text('متابعة بدون تشفير'));
+  await _pumpRealAsync(tester, steps: 8);
+}
+
 Future<void> _seedCompleteOperations(
   ShopRepository shop,
   LedgerRepository ledger,
@@ -373,6 +385,8 @@ void main() {
     await tester.ensureVisible(find.text(S.backupDataItem));
     await tester.pump(const Duration(milliseconds: 100));
     await tester.tap(find.text(S.backupDataItem));
+    // كلمة المرور اختيارية: تُترك فارغة ⇒ تحذير + تأكيد صريح لنسخة .db عادية.
+    await _confirmPlainBackupPasswordDialog(tester);
     await _pumpUntil(tester, () => find.text(S.saveDbToPhoneBtn).evaluate().isNotEmpty);
 
     expect(find.text(S.saveDbToPhoneBtn), findsOneWidget);
@@ -397,6 +411,7 @@ void main() {
     await tester.ensureVisible(find.text(S.backupDataItem));
     await tester.pump(const Duration(milliseconds: 100));
     await tester.tap(find.text(S.backupDataItem));
+    await _confirmPlainBackupPasswordDialog(tester);
     await _pumpUntil(tester, () => find.text(S.saveDbToPhoneBtn).evaluate().isNotEmpty);
 
     await tester.ensureVisible(find.text(S.saveDbToPhoneBtn));
@@ -414,6 +429,7 @@ void main() {
     await tester.ensureVisible(find.text(S.backupDataItem));
     await tester.pump(const Duration(milliseconds: 100));
     await tester.tap(find.text(S.backupDataItem));
+    await _confirmPlainBackupPasswordDialog(tester);
     await _pumpUntil(tester, () => find.text(S.shareDbBtn).evaluate().isNotEmpty);
 
     await tester.ensureVisible(find.text(S.shareDbBtn));

@@ -27,14 +27,11 @@ class _ShopHomeTransferScreenState extends State<ShopHomeTransferScreen> {
   late final ShopRepository _shop;
   late final LedgerRepository _ledger;
   late DateTime _date;
-  final _amountCtrl = TextEditingController();
-  final _noteCtrl = TextEditingController();
 
   double _shopAvailable = 0;
   double _homeBalance = 0;
+  double _cashToday = 0;
   bool _loading = true;
-  bool _submitting = false;
-  String? _error;
 
   @override
   void initState() {
@@ -44,13 +41,6 @@ class _ShopHomeTransferScreenState extends State<ShopHomeTransferScreen> {
     final init = widget.initialDate ?? DateTime.now();
     _date = DateTime(init.year, init.month, init.day);
     _loadBalances();
-  }
-
-  @override
-  void dispose() {
-    _amountCtrl.dispose();
-    _noteCtrl.dispose();
-    super.dispose();
   }
 
   String get _dateIso => isoDate(_date);
@@ -69,6 +59,7 @@ class _ShopHomeTransferScreenState extends State<ShopHomeTransferScreen> {
     setState(() {
       _shopAvailable = shopAvail;
       _homeBalance = homeBal;
+      _cashToday = dayView.exists ? dayView.cashToday : 0;
       _loading = false;
     });
   }
@@ -86,41 +77,8 @@ class _ShopHomeTransferScreenState extends State<ShopHomeTransferScreen> {
       setState(() {
         _date = picked;
         _loading = true;
-        _error = null;
       });
       await _loadBalances();
-    }
-  }
-
-  Future<void> _submit() async {
-    final val = parseAmount(_amountCtrl.text);
-    if (val == null || val <= 0) {
-      setState(() {
-        _error = AppLanguage.instance.value == AppLang.ar
-            ? 'يرجى إدخال مبلغ أكبر من الصفر'
-            : 'Veuillez saisir un montant supérieur à zéro';
-      });
-      return;
-    }
-    setState(() {
-      _submitting = true;
-      _error = null;
-    });
-    try {
-      await _shop.transferToHome(
-        date: _dateIso,
-        amount: val,
-        note: _noteCtrl.text.trim().isEmpty ? null : _noteCtrl.text.trim(),
-      );
-      if (!mounted) return;
-      await showHesabatiSuccessDialog(context);
-      if (mounted) Navigator.of(context).pop(true);
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _error = e.toString();
-        _submitting = false;
-      });
     }
   }
 
@@ -182,9 +140,9 @@ class _ShopHomeTransferScreenState extends State<ShopHomeTransferScreen> {
                       ),
                       const SizedBox(height: 22),
 
-                      // حقل المبلغ
+                      // مبلغ التحويل: للعرض فقط — مشتق من «مجموع كاش اليوم»، لا حقل ولا زر تعديل
                       Text(
-                        S.amountShort,
+                        S.transferAutoAmountLabel,
                         style: TextStyle(
                           fontWeight: FontWeight.w800,
                           fontSize: 14,
@@ -193,7 +151,7 @@ class _ShopHomeTransferScreenState extends State<ShopHomeTransferScreen> {
                       ),
                       const SizedBox(height: 8),
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
                         decoration: BoxDecoration(
                           color: night ? kNightSurface : kWhite,
                           borderRadius: BorderRadius.circular(18),
@@ -203,39 +161,44 @@ class _ShopHomeTransferScreenState extends State<ShopHomeTransferScreen> {
                               : const [BoxShadow(color: Color(0x0F033629), blurRadius: 12, offset: Offset(0, 4))],
                         ),
                         child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
                           children: [
+                            Icon(
+                              Icons.lock_rounded,
+                              size: 18,
+                              color: night ? kNightMuted : kMuted,
+                            ),
+                            const SizedBox(width: 10),
+                            Text(
+                              fmtMoney(_cashToday),
+                              textDirection: TextDirection.ltr,
+                              style: TextStyle(
+                                fontWeight: FontWeight.w900,
+                                fontSize: 24,
+                                color: night ? kNightGold : const Color(0xFF8A6D1B),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
                             Text(
                               'DH',
                               style: TextStyle(
                                 fontWeight: FontWeight.w800,
-                                fontSize: 16,
+                                fontSize: 15,
                                 color: night ? kNightMuted : kMuted,
                               ),
                             ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: TextField(
-                                controller: _amountCtrl,
-                                inputFormatters: const [westernDigitsInputFormatter],
-                                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                                textDirection: TextDirection.ltr,
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  fontWeight: FontWeight.w900,
-                                  fontSize: 24,
-                                  color: night ? kNightText : kEmeraldDark,
-                                ),
-                                decoration: const InputDecoration(
-                                  hintText: '0.00',
-                                  border: InputBorder.none,
-                                  enabledBorder: InputBorder.none,
-                                  focusedBorder: InputBorder.none,
-                                  filled: false,
-                                ),
-                                onSubmitted: (_) => _submit(),
-                              ),
-                            ),
                           ],
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        _cashToday == 0 ? S.transferNoCashToday : S.transferAutoAmountExplain,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 12,
+                          height: 1.6,
+                          fontWeight: FontWeight.w700,
+                          color: night ? kNightMuted : kMuted,
                         ),
                       ),
                       const SizedBox(height: 18),
@@ -290,55 +253,34 @@ class _ShopHomeTransferScreenState extends State<ShopHomeTransferScreen> {
                       ),
                       const SizedBox(height: 16),
 
-                      // ملاحظة اختيارية
-                      TextField(
-                        controller: _noteCtrl,
-                        decoration: InputDecoration(
-                          labelText: S.note,
-                          prefixIcon: Icon(Icons.notes_rounded, color: night ? kNightMuted : kMuted),
+                      // تفسير القاعدة المالية (تحويل داخلي)
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: (night ? kNightEmeraldSoft : const Color(0xFFE3ECE6)),
+                          borderRadius: BorderRadius.circular(14),
                         ),
-                      ),
-
-                      if (_error != null) ...[
-                        const SizedBox(height: 12),
-                        Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: kBad.withValues(alpha: 0.10),
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Text(
-                            _error!,
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              color: night ? kNightError : kBad,
-                              fontWeight: FontWeight.w700,
-                              fontSize: 12.5,
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(
+                              Icons.info_outline_rounded,
+                              size: 18,
+                              color: night ? kNightEmerald : kEmerald,
                             ),
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: 26),
-
-                      // زر تأكيد العملية
-                      SizedBox(
-                        height: 56,
-                        child: FilledButton.icon(
-                          onPressed: _submitting ? null : _submit,
-                          icon: _submitting
-                              ? const SizedBox(
-                                  width: 20,
-                                  height: 20,
-                                  child: CircularProgressIndicator(strokeWidth: 2.2, color: kWhite),
-                                )
-                              : const Icon(Icons.check_rounded, size: 22),
-                          label: Text(S.confirmOperation),
-                          style: FilledButton.styleFrom(
-                            backgroundColor: kEmerald,
-                            foregroundColor: kWhite,
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
-                            textStyle: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800),
-                          ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                S.cashTodayHelper,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  height: 1.6,
+                                  fontWeight: FontWeight.w700,
+                                  color: night ? kNightText : kEmeraldDark,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ],

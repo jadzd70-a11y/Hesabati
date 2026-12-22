@@ -1,6 +1,9 @@
 import 'package:sqflite/sqflite.dart';
 
+import '../core/ids.dart';
 import '../services/profit_calculator.dart';
+import '../sync/op_log.dart';
+import '../sync/op_recorder.dart';
 import 'app_database.dart';
 
 /// قيد مالي عام (مصروف/سلعة/دخل…)
@@ -69,6 +72,9 @@ class ShopDayView {
 
 /// دفتر المحل — لاكيس، العامل، المصروفات، السلع، الربح اليومي والصافي
 class ShopRepository {
+  /// كاتب سجل العمليات — يكتب في `_ops`/`_history` فقط.
+  final OpRecorder _recorder = OpRecorder();
+
   final DatabaseService _service;
   ShopRepository(this._service);
 
@@ -226,7 +232,10 @@ class ShopRepository {
     await _service.audit(txn, 'transfers', 'upsert', 'shop_to_home $date amount=$cashToday');
   }
 
-  /// حفظ يوم المحل — يلغي أي تحويل «محل ← بيت» سابق لنفس اليوم أو يحدثه (لا تكرار أبداً)
+  /// حفظ يوم المحل — `lacisToday` قيمة مطلقة = المال **المتبقي** في الصندوق بعد
+  /// إخراج الكاش (النموذج B)، و`dailyProfit` هو «الكاش اليوم» (مبلغ التحويل).
+  /// لا يُخصم الكاش من `lacis` هنا ولا في `saveCashToday`، حتى لا يقع خصم مزدوج.
+  /// المرآة «محل ← بيت» تُحدَّث لصف واحد فقط لنفس اليوم (لا تكرار أبداً).
   Future<void> saveDay({
     required String date,
     required num lacisToday,
@@ -263,12 +272,42 @@ class ShopRepository {
       await _service.audit(txn, 'shop_days', existing.isEmpty ? 'create' : 'update',
           'date=$date lacis=$lacis worker=$wrk profit=$profit');
 
+      // سجل للمزامنة: يوم المحل مصدر مستقل، والمرآة تُشتق منه ولا تُسجَّل.
+      final dayRow = <String, Object?>{
+        'date': date,
+        'lacis': lacis,
+        'worker': wrk,
+        'daily_profit': profit,
+        'created_at': existing.isEmpty ? now : (existing.first['created_at'] as String? ?? now),
+        'updated_at': now,
+      };
+      await _recorder.record(
+        txn,
+        entity: 'shop_days',
+        entityKey: date,
+        type: existing.isEmpty ? OpType.insert : OpType.update,
+        before: existing.isEmpty ? null : existing.first,
+        after: dayRow,
+      );
+
       await _syncShopToHomeTransfer(txn, date: date, cashToday: profit, now: now);
     });
   }
 
-  /// حفظ أو تعديل «مجموع الكاش اليوم» بشكل مستقل تماماً عن «مجموع لاكيس اليوم»،
-  /// مع تحويله مرة واحدة فقط لليوم إلى صندوق البيت (`shop_to_home`) دون أي ازدواجية.
+  /// حفظ أو تعديل «مجموع الكاش اليوم» — **النموذج B المعتمد**.
+  ///
+  /// طريقة العمل المعتمدة: يُخرج التاجر الكاش من المحل ويحوّله للبيت **أولاً**،
+  /// ثم يعدّ ما تبقّى في الصندوق ويسجّله في «مجموع لاكيس اليوم».
+  ///
+  /// قواعد هذا النموذج:
+  /// 1. **لا يُخصم الكاش من `lacis` إطلاقاً** — `lacis` يبقى مطابقاً للمبلغ
+  ///    المُدخل لأنه يمثّل المال المتبقي فعلياً في الصندوق بعد إخراج الكاش.
+  /// 2. `daily_profit` = «الكاش اليوم» = مبلغ التحويل «محل ← بيت» تلقائياً.
+  /// 3. التحويل يُسجَّل في صف مرآة واحد (`shop_to_home`) داخل نفس المعاملة،
+  ///    بلا تكرار ولا تجميع: تعديل الكاش يحدّث نفس الصف.
+  /// 4. التحويل الداخلي ليس دخلاً جديداً ولا ربحاً إضافياً: لا يُضاف إلى `lacis`
+  ///    ولا يُحسب مرتين في التقارير، ويظهر في تقرير البيت كـ«تحويل داخلي».
+  /// 5. لا يُحذف أي صف مالي قديم، ولا تُمسّ الأيام الأخرى.
   Future<void> saveCashToday({
     required String date,
     required num cashToday,
@@ -283,15 +322,19 @@ class ShopRepository {
       final existing = await txn.query('shop_days', where: 'date = ?', whereArgs: [date], limit: 1);
       final now = DateTime.now().toIso8601String();
       if (existing.isEmpty) {
+        // لا يوجد صف لليوم بعد: يُنشأ بلاكيس البارحة كما هو (لا يُخترع رقم ولا
+        // يُخصم شيء)، ثم يعدّله التاجر عند إدخال لاكيس الصندوق المتبقي.
+        final baseLacis = await _prevLacisBeforeEx(txn, date);
         await txn.insert('shop_days', {
           'date': date,
-          'lacis': 0.0,
+          'lacis': baseLacis,
           'worker': 0.0,
           'daily_profit': cash,
           'created_at': now,
           'updated_at': now,
         });
       } else {
+        // `lacis` لا يُمسّ: هو المال المتبقي بعد إخراج الكاش.
         await txn.update(
           'shop_days',
           {'daily_profit': cash, 'updated_at': now},
@@ -303,14 +346,46 @@ class ShopRepository {
         txn,
         'shop_days',
         existing.isEmpty ? 'create' : 'update',
-        'date=$date cashToday=$cash (independent of lacis)',
+        'date=$date cashToday=$cash lacis_untouched=true (model B)',
       );
-      await _syncShopToHomeTransfer(txn, date: date, cashToday: cash, now: now, note: note);
+
+      // سجل للمزامنة: «كاش اليوم» هو التغيير الوحيد على صف اليوم.
+      final dayRow = <String, Object?>{
+        'date': date,
+        'lacis': existing.isEmpty
+            ? await _prevLacisBeforeEx(txn, date)
+            : (existing.first['lacis'] as num).toDouble(),
+        'worker': existing.isEmpty ? 0.0 : (existing.first['worker'] as num).toDouble(),
+        'daily_profit': cash,
+        'created_at':
+            existing.isEmpty ? now : (existing.first['created_at'] as String? ?? now),
+        'updated_at': now,
+      };
+      await _recorder.record(
+        txn,
+        entity: 'shop_days',
+        entityKey: date,
+        type: existing.isEmpty ? OpType.insert : OpType.update,
+        before: existing.isEmpty ? null : existing.first,
+        after: dayRow,
+      );
+
+      // المرآة: صف واحد فقط، مبلغه = الكاش بالضبط (لا تجميع ولا تكرار).
+      await _syncShopToHomeTransfer(
+        txn,
+        date: date,
+        cashToday: cash,
+        now: now,
+        note: note,
+      );
     });
   }
 
-  /// تحويل مبلغ من صندوق المحل إلى صندوق البيت:
-  /// يخصم من لاكيس المحل ويضيفه للبيت دون تكرار كدخل جديد ودون تضخيم الربح الصافي
+  /// التحويل «محل ← بيت» لم يبقَ عملية مستقلة: مبلغه = «مجموع الكاش اليوم».
+  ///
+  /// مُبقاة للتوافق مع الاستدعاءات القديمة والاختبارات، وتُحوِّل العملية إلى حفظ
+  /// «الكاش اليوم» بنفس المبلغ — بلا أي خصم من `lacis` (النموذج B).
+  /// الواجهة لا تعرض حقلاً لتعديل مبلغ التحويل إطلاقاً.
   Future<void> transferToHome({
     required String date,
     required num amount,
@@ -320,68 +395,7 @@ class ShopRepository {
     if (!value.isFinite || value <= 0) {
       throw const HesabatiException('المبلغ يجب أن يكون أكبر من الصفر');
     }
-    final cleanNote = note == null || note.trim().isEmpty ? null : note.trim();
-    final db = await _service.database;
-    await db.transaction((txn) async {
-      final existing = await txn.query('shop_days', where: 'date = ?', whereArgs: [date], limit: 1);
-      final double currentLacis;
-      final double currentWorker;
-      final double currentProfit;
-      if (existing.isEmpty) {
-        currentLacis = await _prevLacisBeforeEx(txn, date);
-        currentWorker = 0;
-        currentProfit = 0;
-      } else {
-        final r = existing.first;
-        currentLacis = (r['lacis'] as num).toDouble();
-        currentWorker = (r['worker'] as num).toDouble();
-        currentProfit = (r['daily_profit'] as num).toDouble();
-      }
-      if (currentLacis + 1e-6 < value) {
-        throw HesabatiException('رصيد صندوق المحل غير كافٍ — المتوفر ${currentLacis.toStringAsFixed(2)} DH');
-      }
-      final newLacis = currentLacis - value;
-      final newProfit = currentProfit + value;
-      final now = DateTime.now().toIso8601String();
-      if (existing.isEmpty) {
-        await txn.insert('shop_days', {
-          'date': date,
-          'lacis': newLacis,
-          'worker': currentWorker,
-          'daily_profit': newProfit,
-          'created_at': now,
-          'updated_at': now,
-        });
-      } else {
-        await txn.update(
-          'shop_days',
-          {
-            'lacis': newLacis,
-            'worker': currentWorker,
-            'daily_profit': newProfit,
-            'updated_at': now,
-          },
-          where: 'date = ?',
-          whereArgs: [date],
-        );
-      }
-      await txn.delete('transfers', where: "kind = 'shop_to_home' AND date = ?", whereArgs: [date]);
-      if (newProfit != 0) {
-        await txn.insert('transfers', {
-          'kind': 'shop_to_home',
-          'date': date,
-          'amount': newProfit,
-          'note': cleanNote,
-          'created_at': now,
-        });
-      }
-      await _service.audit(
-        txn,
-        'transfers',
-        'transfer_shop_to_home',
-        'date=$date amount=$value newLacis=$newLacis newProfit=$newProfit',
-      );
-    });
+    await saveCashToday(date: date, cashToday: value, note: note);
   }
 
   Future<void> addExpense(String date, num amount, String? note) =>
@@ -408,14 +422,25 @@ class ShopRepository {
       throw const HesabatiException('المبلغ يجب أن يكون أكبر من الصفر');
     }
     final db = await _service.database;
+    final uid = uuidV4();
+    final row = <String, Object?>{
+      'uuid': uid,
+      'date': date,
+      'amount': value,
+      'note': note == null || note.trim().isEmpty ? null : note.trim(),
+      'created_at': DateTime.now().toIso8601String(),
+    };
     await db.transaction((txn) async {
-      await txn.insert(table, {
-        'date': date,
-        'amount': value,
-        'note': note == null || note.trim().isEmpty ? null : note.trim(),
-        'created_at': DateTime.now().toIso8601String(),
-      });
+      await txn.insert(table, row);
       await _service.audit(txn, table, 'insert', 'date=$date amount=$value');
+      // كان هذا الموضع بلا سجل مزامنة ⇒ مصاريف/سلع المحل لا تغادر الجهاز أبداً.
+      await _recorder.record(
+        txn,
+        entity: table,
+        entityKey: uid,
+        type: OpType.insert,
+        after: row,
+      );
     });
   }
 
@@ -424,26 +449,55 @@ class ShopRepository {
     if (!value.isFinite || value <= 0) {
       throw const HesabatiException('المبلغ يجب أن يكون أكبر من الصفر');
     }
+    final cleanNote = note == null || note.trim().isEmpty ? null : note.trim();
     final db = await _service.database;
     await db.transaction((txn) async {
+      // الصف يُقرأ قبل التعديل: لازمة لالتقاط `uuid` ولقطة `before`.
+      final rows = await txn.query(table, where: 'id = ?', whereArgs: [id], limit: 1);
+      if (rows.isEmpty) {
+        throw const HesabatiException('السجل غير موجود');
+      }
+      final before = Map<String, Object?>.from(rows.first);
+      var uid = before['uuid'] as String?;
+      if (uid == null || uid.isEmpty) {
+        uid = uuidV4();
+        await txn.update(table, {'uuid': uid}, where: 'id = ?', whereArgs: [id]);
+      }
       await txn.update(
         table,
-        {
-          'amount': value,
-          'note': note == null || note.trim().isEmpty ? null : note.trim(),
-        },
+        {'amount': value, 'note': cleanNote},
         where: 'id = ?',
         whereArgs: [id],
       );
       await _service.audit(txn, table, 'update', 'id=$id amount=$value');
+      await _recorder.record(
+        txn,
+        entity: table,
+        entityKey: uid,
+        type: OpType.update,
+        before: before,
+        after: <String, Object?>{...before, 'uuid': uid, 'amount': value, 'note': cleanNote},
+      );
     });
   }
 
   Future<void> _deleteEntry(String table, int id) async {
     final db = await _service.database;
     await db.transaction((txn) async {
+      final rows = await txn.query(table, where: 'id = ?', whereArgs: [id], limit: 1);
+      final before = rows.isEmpty ? null : Map<String, Object?>.from(rows.first);
       await txn.delete(table, where: 'id = ?', whereArgs: [id]);
       await _service.audit(txn, table, 'delete', 'id=$id');
+      if (before != null) {
+        final uid = (before['uuid'] as String?)?.trim();
+        await _recorder.record(
+          txn,
+          entity: table,
+          entityKey: (uid == null || uid.isEmpty) ? 'id:$id' : uid,
+          type: OpType.delete,
+          before: before,
+        );
+      }
     });
   }
 

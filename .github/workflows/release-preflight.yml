@@ -1,0 +1,142 @@
+name: Official release preflight (secret presence only)
+
+# فحص «هل الأسرار موجودة؟» فقط — بلا بناء APK وبلا طباعة أي قيمة.
+# يُشغَّل يدوياً من تبويب Actions، ويطبع جدولاً بأسماء الأسرار و«موجود/ناقص».
+# سبب وجوده: رمز الوصول الآلي لا يملك صلاحية قراءة قائمة الأسرار (403)،
+# وهذه هي الطريقة الوحيدة للتحقق دون كشف القيم أو طلبها في المحادثة.
+#
+# الخطوة الثانية (إن وُجد KEYSTORE_BASE64) تفحص المفتاح **داخل الذاكرة** (عبر tools/InspectKeystore.java)
+# وتطبع بيانات عامة فقط (الاسم المميّز للشهادة + بصمة SHA-256 + الصلاحية)،
+# وهي نفس البيانات التي تظهر لاحقاً في version.json و assetlinks.json.
+# trigger: 2026-12-21T21:42:51Z
+
+on:
+  workflow_dispatch:
+  # يُشغَّل تلقائياً عند تغيير هذا الملف فقط (GitHub لا يسمح بتشغيل
+  # workflow_dispatch قبل أن يوجد الملف في الفرع الافتراضي).
+  push:
+    paths:
+      - '.github/workflows/release-preflight.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    name: Check required secrets (presence only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Inspect the signing keystores (public data only, no secrets printed)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          PREVIEW_KEYSTORE_BASE64: ${{ secrets.PREVIEW_KEYSTORE_BASE64 }}
+          PREVIEW_KEYSTORE_PASSWORD: ${{ secrets.PREVIEW_KEYSTORE_PASSWORD }}
+          PREVIEW_KEY_ALIAS: ${{ secrets.PREVIEW_KEY_ALIAS }}
+          PREVIEW_KEY_PASSWORD: ${{ secrets.PREVIEW_KEY_PASSWORD }}
+          EXPECTED_CERT_SHA256: ${{ secrets.EXPECTED_CERT_SHA256 }}
+        run: |
+          set +x
+          java tools/InspectKeystore.java --diag
+
+      - name: Report presence of each required secret
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID }}
+          EXPECTED_CERT_SHA256: ${{ secrets.EXPECTED_CERT_SHA256 }}
+          PREVIEW_KEYSTORE_BASE64: ${{ secrets.PREVIEW_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import sys
+
+          # (الاسم، إلزامي؟، ما الذي يتعطّل إن كان ناقصاً)
+          required = [
+              ('KEYSTORE_BASE64', True, 'B1 — لا مفتاح Release ⇒ البناء يفشل عمداً'),
+              ('KEYSTORE_PASSWORD', True, 'B1 — لا مفتاح Release'),
+              ('KEY_ALIAS', True, 'B1 — لا مفتاح Release'),
+              ('KEY_PASSWORD', True, 'B1 — لا مفتاح Release'),
+              ('SUPABASE_URL', True, 'B2 — isConfigured=false ⇒ لا دخول ولا مزامنة'),
+              ('SUPABASE_ANON_KEY', True, 'B2 — isConfigured=false ⇒ لا دخول ولا مزامنة'),
+              ('GOOGLE_WEB_CLIENT_ID', False, 'دخول Google فقط (البريد يعمل بدونه)'),
+              ('EXPECTED_CERT_SHA256', False, 'تثبيت البصمة في CI (يُشتق من المفتاح نفسه)'),
+              ('PREVIEW_KEYSTORE_BASE64', False, 'قناة المعاينة فقط — لا علاقة لها بالرسمي'),
+          ]
+
+          rows = []
+          missing_required = []
+          for name, is_required, effect in required:
+              present = bool((os.environ.get(name) or '').strip())
+              state = 'موجود' if present else 'ناقص'
+              if is_required and not present:
+                  missing_required.append(name)
+              rows.append((name, 'إلزامي' if is_required else 'اختياري', state, effect))
+
+          print('| السر | الأهمية | الحالة | الأثر إن كان ناقصاً |')
+          print('|---|---|---|---|')
+          for name, importance, state, effect in rows:
+              print(f'| `{name}` | {importance} | {state} | {effect} |')
+
+          # ملاحظة لكل سر على حدة: تُقرأ عبر واجهة GitHub (annotations) بلا قيم.
+          for name, _importance, state, _effect in rows:
+              marker = 'present' if state == 'موجود' else 'missing'
+              print(f'::notice title={name}::{marker}')
+
+          summary = os.environ.get('GITHUB_STEP_SUMMARY')
+          if summary:
+              with open(summary, 'a', encoding='utf-8') as fh:
+                  fh.write('### فحص أسرار الإصدار الرسمي (وجود فقط — بلا قيم)\n\n')
+                  fh.write('| السر | الأهمية | الحالة | الأثر إن كان ناقصاً |\n|---|---|---|---|\n')
+                  for name, importance, state, effect in rows:
+                      fh.write(f'| `{name}` | {importance} | {state} | {effect} |\n')
+                  fh.write('\n')
+
+          # فحص «شكل» القيم بلا طباعتها: يكشف قيمة فارغة أو مفتاحاً سرياً أو رابطاً خاطئاً.
+          import re
+
+          url = (os.environ.get('SUPABASE_URL') or '').strip()
+          key = (os.environ.get('SUPABASE_ANON_KEY') or '').strip()
+          google = (os.environ.get('GOOGLE_WEB_CLIENT_ID') or '').strip()
+
+          url_shape = 'ok' if re.fullmatch(r'https://[a-z0-9]+\.supabase\.co/?', url) else ('empty' if not url else 'bad')
+          if key.startswith('sb_secret_'):
+              key_shape = 'SECRET-KEY-REJECTED'
+          elif key.startswith('sb_publishable_'):
+              key_shape = 'publishable'
+          elif key.count('.') == 2 and key.startswith('eyJ'):
+              key_shape = 'jwt'
+          else:
+              key_shape = 'empty' if not key else 'unknown'
+          google_shape = 'ok' if google.endswith('.apps.googleusercontent.com') else ('empty' if not google else 'bad')
+          print(f'::notice title=SHAPE::url={url_shape}; key={key_shape}; google={google_shape}')
+
+          if key_shape == 'SECRET-KEY-REJECTED':
+              print('::error::SUPABASE_ANON_KEY holds a SECRET key; a publishable key is required.',
+                    file=sys.stderr)
+              sys.exit(1)
+
+          if missing_required:
+              print('::error::Missing required secret(s): ' + ', '.join(missing_required),
+                    file=sys.stderr)
+              sys.exit(1)
+
+          print('::notice::All required secrets are present (values were never read or printed).')
+          PY

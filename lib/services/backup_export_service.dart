@@ -8,6 +8,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../core/formatters.dart';
 import '../data/app_database.dart';
+import '../data/backup_crypto.dart';
 import '../data/backup_repository.dart';
 
 /// صيغة ملف النسخة الاحتياطية
@@ -197,6 +198,7 @@ class BackupExportService {
   Future<PreparedBackupFile> prepareVerifiedBackup(
     BackupFileFormat format, {
     DateTime? now,
+    String? encryptionPassword,
   }) async {
     final dir = await _resolveStagingDirectory();
     final fileName = buildSuggestedFileName(format, now: now);
@@ -214,6 +216,14 @@ class BackupExportService {
       }
       // التحقق الفعلي الصارم من ترويسة SQLite وسلامة PRAGMA quick_check ووجود جداول الدفتر
       await DatabaseService.validateSqliteFile(filePath, requireLedgerTables: true);
+      if (encryptionPassword != null) {
+        return _encryptedCopy(
+          plainPath: filePath,
+          fileName: fileName,
+          password: encryptionPassword,
+          format: BackupFileFormat.sqlite,
+        );
+      }
       return PreparedBackupFile(
         path: filePath,
         fileName: fileName,
@@ -236,6 +246,14 @@ class BackupExportService {
     if (decoded is! Map || decoded['app'] != 'hesabati' || decoded['tables'] is! Map) {
       throw const HesabatiException('بنية ملف JSON المصدّر غير صالحة');
     }
+    if (encryptionPassword != null) {
+      return _encryptedCopy(
+        plainPath: filePath,
+        fileName: fileName,
+        password: encryptionPassword,
+        format: BackupFileFormat.json,
+      );
+    }
     return PreparedBackupFile(
       path: filePath,
       fileName: fileName,
@@ -246,11 +264,43 @@ class BackupExportService {
   }
 
   /// حفظ النسخة الاحتياطية مباشرة في ذاكرة الهاتف عبر نافذة الحفظ الرسمية (Android Save As / Create Document)
+  /// يُشفّر نسخة جاهزة ومُتحقَّقاً منها، ويحذف النسخة الصريحة، ويعيد الملف المشفّر.
+  Future<PreparedBackupFile> _encryptedCopy({
+    required String plainPath,
+    required String fileName,
+    required String password,
+    required BackupFileFormat format,
+  }) async {
+    final encName = BackupCrypto.encryptedName(fileName);
+    final encPath = p.join(p.dirname(plainPath), encName);
+    await BackupCrypto.encryptFile(
+      sourcePath: plainPath,
+      targetPath: encPath,
+      password: password,
+    );
+    // النسخة الصريحة تُحذف: لا يُترك ملف قابل للقراءة على القرص.
+    final plain = File(plainPath);
+    if (await plain.exists()) await plain.delete();
+    final size = await File(encPath).length();
+    return PreparedBackupFile(
+      path: encPath,
+      fileName: encName,
+      mimeType: 'application/octet-stream',
+      sizeBytes: size,
+      format: format,
+    );
+  }
+
   Future<BackupExportOutcome> saveBackupToPhone(
     BackupFileFormat format, {
     DateTime? now,
+    String? encryptionPassword,
   }) async {
-    final prepared = await prepareVerifiedBackup(format, now: now);
+    final prepared = await prepareVerifiedBackup(
+      format,
+      now: now,
+      encryptionPassword: encryptionPassword,
+    );
     try {
       final safRes = await _platform.saveDocumentAs(
         sourcePath: prepared.path,
@@ -287,8 +337,13 @@ class BackupExportService {
   Future<BackupExportOutcome> shareBackup(
     BackupFileFormat format, {
     DateTime? now,
+    String? encryptionPassword,
   }) async {
-    final prepared = await prepareVerifiedBackup(format, now: now);
+    final prepared = await prepareVerifiedBackup(
+      format,
+      now: now,
+      encryptionPassword: encryptionPassword,
+    );
     final subject = format == BackupFileFormat.sqlite
         ? 'Hesabati DB Backup'
         : 'Hesabati JSON Backup';

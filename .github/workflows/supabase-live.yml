@@ -1,0 +1,274 @@
+name: Supabase Live Verification (real project)
+
+on:
+  workflow_dispatch:
+    inputs:
+      diagnose_redirects:
+        description: 'Only run the read-only recovery redirect diagnostic'
+        type: boolean
+        default: false
+      verify_applinks:
+        description: 'Only check /.well-known/assetlinks.json on candidate hosts'
+        type: boolean
+        default: false
+      phone_verify:
+        description: 'Only run the phone-readiness check on an existing test account (no signup)'
+        type: boolean
+        default: false
+      phone_test_email:
+        description: 'Existing test account email (used only when phone_verify=true)'
+        type: string
+        default: 'clean.reset.1797284576025388@hesabati.app'
+      phone_test_password:
+        description: 'Password for that existing test account'
+        type: string
+        default: 'Clean-Reset-2028!'
+  push:
+    branches:
+      - 'arena/a2fb9b3b-hesabati'
+    paths:
+      - 'test/live/**'
+      - 'lib/sync/**'
+      - 'lib/crypto/**'
+      - '.github/workflows/supabase-live.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: supabase-live
+  cancel-in-progress: true
+
+jobs:
+  diagnose:
+    name: Recovery redirect diagnostic (read-only)
+    if: ${{ inputs.diagnose_redirects }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Probe GoTrue redirect handling (no secrets printed)
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          set -euo pipefail
+          OUT=/tmp/diag.txt
+          : > "$OUT"
+          if [ -z "${SUPABASE_URL:-}" ] || [ -z "${SUPABASE_ANON_KEY:-}" ]; then
+            echo "MISSING SECRETS" >> "$OUT"; cat "$OUT"; exit 0
+          fi
+          BASE="${SUPABASE_URL%/}"
+          probe() {
+            label="$1"; url="$2"
+            code=$(curl -sS -o /tmp/body.txt -D /tmp/hdr.txt -w '%{http_code}' \
+              -H "apikey: ${SUPABASE_ANON_KEY}" "$url" || echo curl-failed)
+            loc=$(grep -i '^location:' /tmp/hdr.txt | head -1 | sed 's/^[Ll]ocation: *//' | tr -d '\r' || true)
+            echo "[$label] status=$code" >> "$OUT"
+            echo "[$label] location=$loc" >> "$OUT"
+            echo "[$label] body=$(head -c 180 /tmp/body.txt | tr '\n' ' ')" >> "$OUT"
+            echo "---" >> "$OUT"
+          }
+          BAD=0000000000000000000000000000000000000000
+          probe custom-scheme "${BASE}/auth/v1/verify?token=${BAD}&type=recovery&redirect_to=ma.hesabati.preview%3A%2F%2Fauth-callback"
+          probe https-pages "${BASE}/auth/v1/verify?token=${BAD}&type=recovery&redirect_to=https%3A%2F%2Fjadzd70-a11y.github.io%2FHesabati%2Fauth-callback.html"
+          probe https-function "${BASE}/auth/v1/verify?token=${BAD}&type=recovery&redirect_to=https%3A%2F%2Fivdkenslvyvlzkggvpjq.supabase.co%2Ffunctions%2Fv1%2Fhesabati-recovery"
+          probe site-url-fallback "${BASE}/auth/v1/verify?token=${BAD}&type=recovery"
+          probe handoff-page "${BASE}/functions/v1/hesabati-recovery"
+          cat "$OUT"
+      - name: Publish diagnostic as commit comment
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          {
+            echo "### Recovery redirect diagnostic (read-only)"
+            echo '```'
+            cat /tmp/diag.txt 2>/dev/null || echo "no output"
+            echo '```'
+          } > /tmp/body.md
+          gh api -X POST "repos/${{ github.repository }}/commits/${{ github.sha }}/comments" -F body=@/tmp/body.md > /dev/null || true
+
+  applinks:
+    name: Android App Links verification (assetlinks.json)
+    if: ${{ inputs.verify_applinks }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch /.well-known/assetlinks.json from candidate hosts
+        run: |
+          set -euo pipefail
+          OUT=/tmp/applinks.txt
+          : > "$OUT"
+          PKG="ma.hesabati.preview"
+          check() {
+            host="$1"
+            url="https://${host}/.well-known/assetlinks.json"
+            code=$(curl -sS -o /tmp/al.json -w '%{http_code}' -m 25 "$url" || echo curl-failed)
+            ctype=$(curl -sS -o /dev/null -D - -m 25 "$url" 2>/dev/null | grep -i '^content-type:' | head -1 | tr -d '\r' || true)
+            haspkg=no
+            grep -q "$PKG" /tmp/al.json 2>/dev/null && haspkg=yes
+            hasfp=no
+            grep -qi '89:25:DC:7E:10:BA:55:74:43:E6:5C:1F:94:EA:47:CB:D6:F8:2B:D2:EB:55:9E:4B:61:AB:51:F1:FE:8F:04:51' /tmp/al.json 2>/dev/null && hasfp=yes
+            echo "[$host] status=$code content-type=${ctype#*: } package=$haspkg fingerprint=$hasfp" >> "$OUT"
+            echo "[$host] body=$(head -c 220 /tmp/al.json 2>/dev/null | tr '\n' ' ')" >> "$OUT"
+            echo "---" >> "$OUT"
+          }
+          check "ivdkenslvyvlzkggvpjq.supabase.co"
+          check "jadzd70-a11y.github.io"
+          check "jadzd70-a11y.github.io/Hesabati"
+          page() {
+            url="$1"
+            code=$(curl -sS -o /tmp/pg.html -w '%{http_code}' -m 25 "$url" || echo curl-failed)
+            ctype=$(curl -sS -o /dev/null -D - -m 25 "$url" 2>/dev/null | grep -i '^content-type:' | head -1 | tr -d '\r' || true)
+            hasbtn=no
+            grep -qi 'ma.hesabati.preview://auth-callback' /tmp/pg.html 2>/dev/null && hasbtn=yes
+            hasfrag=no
+            grep -q 'access_token' /tmp/pg.html 2>/dev/null && hasfrag=yes
+            hascode=no
+            grep -q 'code' /tmp/pg.html 2>/dev/null && hascode=yes
+            haspkce=no
+            grep -qi 'code_challenge\|token_hash' /tmp/pg.html 2>/dev/null && haspkce=yes
+            echo "[page] url=$url status=$code content-type=${ctype#*: } scheme=$hasbtn fragment-token=$hasfrag code-param=$hascode pkce=$haspkce" >> "$OUT"
+            echo "---" >> "$OUT"
+          }
+          page "https://jadzd70-a11y.github.io/auth-callback/"
+          page "https://jadzd70-a11y.github.io/auth-callback"
+          page "https://jadzd70-a11y.github.io/"
+          cat "$OUT"
+      - name: Publish results as commit comment
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          {
+            echo "### Android App Links — assetlinks.json check"
+            echo '```'
+            cat /tmp/applinks.txt 2>/dev/null || echo "no output"
+            echo '```'
+          } > /tmp/body.md
+          gh api -X POST "repos/${{ github.repository }}/commits/${{ github.sha }}/comments" -F body=@/tmp/body.md > /dev/null || true
+
+  live:
+    name: Real connection, RLS and E2EE against Supabase
+    if: ${{ github.event_name == 'workflow_dispatch' && !inputs.diagnose_redirects && !inputs.verify_applinks }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate secrets (values never printed)
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import base64, json, os, re, sys
+
+          url = (os.environ.get('SUPABASE_URL') or '').strip()
+          key = (os.environ.get('SUPABASE_ANON_KEY') or '').strip()
+
+          if not url or not key:
+              print('::error::SUPABASE_URL or SUPABASE_ANON_KEY is missing from repository secrets')
+              sys.exit(1)
+
+          # نطبع حقائق فقط، ولا نطبع أي قيمة.
+          host = re.sub(r'^https?://', '', url).split('/')[0]
+          ok_url = url.startswith('https://') and host.endswith('.supabase.co')
+          print(f'URL: present, https+supabase.co host: {ok_url}')
+
+          if key.startswith('sb_publishable_'):
+              print('key type: publishable (new format) - OK for client use')
+          elif key.startswith('sb_secret_'):
+              print('::error::A SECRET key was provided. Use the publishable/anon key only.')
+              sys.exit(1)
+          elif key.startswith('eyJ'):
+              parts = key.split('.')
+              role = 'unknown'
+              if len(parts) >= 2:
+                  pad = parts[1] + '=' * (-len(parts[1]) % 4)
+                  try:
+                      role = json.loads(base64.urlsafe_b64decode(pad)).get('role', 'unknown')
+                  except Exception:
+                      role = 'unparsable'
+              print(f'key type: legacy JWT, role={role}')
+              if role not in ('anon',):
+                  print('::error::Legacy JWT must have role=anon. Refusing to run with any other role.')
+                  sys.exit(1)
+          else:
+              print('::error::Unrecognised key format')
+              sys.exit(1)
+
+          if not ok_url:
+              print('::error::SUPABASE_URL must look like https://<ref>.supabase.co')
+              sys.exit(1)
+          PY
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          channel: stable
+          cache: true
+
+      - name: Get dependencies
+        run: flutter pub get --enforce-lockfile
+
+      - name: Probe auth settings (state only, never values)
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          OUT="$(dart run tool/probe_auth.dart 2>&1 | grep -a PROBE | head -n 1)"
+          echo "${OUT}"
+          echo "::notice title=Supabase auth state::${OUT}"
+
+      - name: Run live tests against the real project
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PHONE_TEST_EMAIL: ${{ inputs.phone_test_email }}
+          PHONE_TEST_PASSWORD: ${{ inputs.phone_test_password }}
+        run: |
+          # تقرير لكل اختبار (PASS/FAIL/BLOCKED) لا مجرد نجاح/فشل.
+          if [ "${{ inputs.phone_verify }}" = "true" ]; then
+            FILES="test/live/phone_ready_verify_test.dart"
+          else
+            FILES="test/live/supabase_live_test.dart test/live/clean_reset_cycle_test.dart"
+          fi
+          flutter test $FILES --reporter json > live.json 2>&1 || true
+          python3 tool/live_report.py live.json > live_report.txt || true
+          cat live_report.txt
+          { echo '### Live Supabase — نتيجة كل اختبار'; echo '```'; cat live_report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          # إعلان واحد يجمع نتيجة كل اختبار (GitHub يقصّ الإعلانات بعد 10).
+          LIST="$(grep -aE '^(PASS|FAIL|BLOCKED)' live_report.txt | sed 's/\t/ -- /' | tr '\n' '|' | cut -c1-900)"
+          echo "::notice title=Per-test results::${LIST}"
+          # نشر النتيجة كتعليق على الـcommit حتى تُقرأ من خارج الواجهة.
+          {
+            echo '### Live Supabase (real project)'
+            echo '```'
+            head -n 80 live_report.txt || true
+            echo '```'
+          } > live_comment.md
+          python3 tool/live_failure_detail.py live.json >> live_comment.md || true
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/comments" \
+            -F body=@live_comment.md > /dev/null 2>&1 || true
+
+          if grep -q '^FAIL' live_report.txt; then
+            SUMMARY="$(grep -aE '^(FAIL|BLOCKED)' live_report.txt | tr '\n' ' ' | cut -c1-2500)"
+            echo "::error title=Live Supabase tests failed::${SUMMARY:-unknown}"
+            exit 1
+          fi
+          if ! grep -q '^PASS' live_report.txt; then
+            echo "::error title=Live Supabase tests failed::no tests ran (secrets missing?)"
+            exit 1
+          fi
+          echo "::notice title=Live Supabase tests passed::$(grep -a TOTAL live_report.txt)"

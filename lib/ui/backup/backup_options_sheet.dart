@@ -14,11 +14,94 @@ enum _SelectedBackupAction {
   shareJson,
 }
 
+/// يسأل المستخدم عن كلمة مرور التشفير **قبل** أي نسخة احتياطية.
+///
+/// - كلمة مرور غير فارغة ⇒ نسخة مشفّرة `.hsbenc`.
+/// - حقل فارغ ⇒ تحذير صريح + طلب تأكيد؛ إن وافق تُنشأ نسخة `.db` صريحة.
+/// - إلغاء ⇒ `null` (لا نسخة إطلاقاً).
+Future<String?> askBackupEncryptionPassword(BuildContext context) async {
+  final controller = TextEditingController();
+  final typed = await showDialog<String>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('تشفير النسخة الاحتياطية'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            const Text(
+              'أدخل كلمة مرور لتشفير الملف (ChaCha20-Poly1305): لن يُقرأ إلا بها، '
+              'وبفقدانها لا يمكن فكّه. الكلمة اختيارية: إن تركتها فارغة ستُطلب '
+              'منك موافقة صريحة على نسخة غير مشفّرة.',
+              style: TextStyle(fontSize: 13),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: controller,
+              obscureText: true,
+              decoration: const InputDecoration(
+                labelText: 'كلمة مرور النسخة (اختياري)',
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(null),
+          child: Text(S.cancel),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(ctx).pop(controller.text),
+          child: Text(S.confirm),
+        ),
+      ],
+    ),
+  );
+  controller.dispose();
+
+  if (typed == null) return null; // ألغى المستخدم
+  if (typed.trim().isNotEmpty) return typed; // نسخة مشفّرة
+
+  // نسخة صريحة: تحذير واضح + تأكيد صريح قبل الحفظ.
+  if (!context.mounted) return null;
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      icon: const Icon(Icons.warning_amber_rounded, color: Color(0xFFB45309)),
+      title: const Text('نسخة غير مشفّرة'),
+      content: const SingleChildScrollView(
+        child: Text(
+          'بدون كلمة مرور سيُحفظ ملف ‎.db‎ صريح يحتوي كل بياناتك المالية، '
+          'ويمكن لأي شخص يصل إليه فتحه وقراءته.\n\n'
+          'الأفضل: الرجوع وإدخال كلمة مرور (ملف ‎.hsbenc‎). '
+          'أو المتابعة الآن بمسؤوليتك.',
+          style: TextStyle(height: 1.5, fontSize: 13),
+        ),
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(false),
+          child: const Text('رجوع — أضف كلمة مرور'),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: const Color(0xFFB45309)),
+          onPressed: () => Navigator.of(ctx).pop(true),
+          child: const Text('متابعة بدون تشفير'),
+        ),
+      ],
+    ),
+  );
+  return confirmed == true ? '' : null;
+}
+
 /// عرض نافذة خيارات النسخ الاحتياطي الموحّدة (حفظ مباشر في الهاتف عبر Save As أو مشاركة عبر تطبيقات أندرويد)
 Future<BackupExportOutcome?> showBackupOptionsSheet(
   BuildContext context, {
   required DatabaseService databaseService,
   BackupExportService? exportService,
+  String? encryptionPassword,
 }) async {
   final night = nightOf(context);
   final selected = await showModalBottomSheet<_SelectedBackupAction>(
@@ -190,16 +273,16 @@ Future<BackupExportOutcome?> showBackupOptionsSheet(
     final BackupExportOutcome outcome;
     switch (selected) {
       case _SelectedBackupAction.saveDb:
-        outcome = await svc.saveBackupToPhone(BackupFileFormat.sqlite);
+        outcome = await svc.saveBackupToPhone(BackupFileFormat.sqlite, encryptionPassword: encryptionPassword);
         break;
       case _SelectedBackupAction.shareDb:
-        outcome = await svc.shareBackup(BackupFileFormat.sqlite);
+        outcome = await svc.shareBackup(BackupFileFormat.sqlite, encryptionPassword: encryptionPassword);
         break;
       case _SelectedBackupAction.saveJson:
-        outcome = await svc.saveBackupToPhone(BackupFileFormat.json);
+        outcome = await svc.saveBackupToPhone(BackupFileFormat.json, encryptionPassword: encryptionPassword);
         break;
       case _SelectedBackupAction.shareJson:
-        outcome = await svc.shareBackup(BackupFileFormat.json);
+        outcome = await svc.shareBackup(BackupFileFormat.json, encryptionPassword: encryptionPassword);
         break;
     }
 

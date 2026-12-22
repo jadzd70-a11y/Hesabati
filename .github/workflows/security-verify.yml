@@ -1,0 +1,109 @@
+name: Security Fix Verification (diagnostic matrix)
+
+on:
+  push:
+    branches:
+      - 'arena/a2fb9b3b-hesabati'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    name: pub get --enforce-lockfile + flutter analyze
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          channel: stable
+          cache: true
+      - name: pub get (enforce lockfile)
+        run: |
+          set +e
+          flutter pub get --enforce-lockfile > pub.log 2>&1
+          rc=$?
+          if [ $rc -ne 0 ]; then
+            tail -n 20 pub.log | while IFS= read -r l; do echo "::error::pub get --enforce-lockfile failed: $l"; done
+            exit 1
+          fi
+          echo "::notice::pub get --enforce-lockfile OK (lockfile is consistent with pubspec)"
+      - name: analyze
+        run: |
+          set +e
+          flutter analyze --no-fatal-infos > analyze.log 2>&1
+          code=$?
+          if grep -q "error •" analyze.log; then
+            grep "error •" analyze.log | head -n 25 | while IFS= read -r l; do echo "::error::ANALYZE $l"; done
+            exit 1
+          fi
+          warnings=$(grep -c "warning •" analyze.log || true)
+          infos=$(grep -c "info •" analyze.log || true)
+          grep -E "warning •" analyze.log | head -n 10 | while IFS= read -r l; do echo "::warning::ANALYZE $l"; done
+          echo "::notice::flutter analyze OK :: errors=0 warnings=${warnings} infos=${infos} exit=${code}"
+
+  prepare:
+    name: Collect test files
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      files: ${{ steps.list.outputs.files }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: list
+        name: list every test file
+        run: |
+          set -e
+          files=$(find test -name '*_test.dart' ! -name 'boot_smoke_test.dart' | sort | jq -R . | jq -s -c .)
+          echo "files=${files}" >> "$GITHUB_OUTPUT"
+          echo "::notice::discovered test files: ${files}"
+
+  verify:
+    name: ${{ matrix.file }}
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        file: ${{ fromJson(needs.prepare.outputs.files) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          channel: stable
+          cache: true
+
+      - name: pub get
+        run: flutter pub get
+
+      - name: run one test file
+        run: |
+          set +e
+          timeout -k 5 300 flutter test "${{ matrix.file }}" --reporter expanded --timeout 60s > out.log 2>&1
+          rc=$?
+          echo "exit code: $rc"
+          if [ $rc -eq 0 ]; then
+            tail -n 3 out.log | while IFS= read -r l; do echo "::notice::PASS ${{ matrix.file }} :: $l"; done
+          else
+            echo "::error::FAIL($rc) ${{ matrix.file }}"
+            grep -aE "EXCEPTION|Exception|error|Error|Expected:|Actual:|Which:|Test failed|\[E\]|failed|overflowed|FAILED|SMOKE" out.log | head -n 90 | while IFS= read -r l; do echo "::error::  ${l:0:320}"; done
+            echo "::error::  ---- tail ----"
+            tail -n 12 out.log | while IFS= read -r l; do echo "::error::  CTX ${l:0:320}"; done
+            exit 1
+          fi
+
+      - name: surface smoke report
+        if: always()
+        run: |
+          if [ -f smoke_report.txt ]; then
+            echo "::error title=SMOKE REPORT::$(awk '{printf "%s || ", $0}' smoke_report.txt | head -c 60000)"
+          else
+            echo "::error title=SMOKE REPORT::no report file was produced"
+          fi

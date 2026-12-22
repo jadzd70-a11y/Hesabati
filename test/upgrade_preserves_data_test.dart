@@ -9,6 +9,8 @@ import 'package:hesabati/data/auth_repository.dart';
 import 'package:hesabati/data/backup_repository.dart';
 import 'package:hesabati/data/ledger_repository.dart';
 import 'package:hesabati/data/shop_repository.dart';
+import 'package:hesabati/sync/op_log.dart';
+import 'package:hesabati/sync/op_recorder.dart';
 
 /// مرحلة A — اختبارات «تثبيت التحديث فوق التثبيت يحافظ على كل البيانات»
 ///
@@ -288,5 +290,68 @@ void main() {
     expect(await liveLedger.homeBalance(), beforeHome);
 
     await live.close();
+  });
+
+  test('تحديث التطبيق: رابط الحساب السحابي والعمليات غير المرفوعة تبقى بعد إعادة الفتح',
+      () async {
+    final seed =
+        await seedPopulatedInstall('سعاد بناني', '0622222222', '4321');
+
+    // الجهاز مربوط بحساب سحابي برقم الهاتف، وفيه عملية لم تُرفع بعد (بلا إنترنت).
+    final auth = AuthRepository(dataDir.path);
+    final account = await auth.findByPhone('0622222222');
+    expect(account, isNotNull);
+    await auth.bindCloudLink(
+      accountId: account!.id,
+      cloudUserId: 'cloud-user-upgrade-1',
+      cloudLoginEmail: 'p212622222222@phone.hesabati.app',
+    );
+
+    final service = DatabaseService(seed.ledgerPath);
+    final db = await service.database;
+    await OpRecorder().record(
+      db,
+      entity: 'shop_days',
+      entityKey: '2026-12-01',
+      type: OpType.insert,
+      after: <String, Object?>{
+        'date': '2026-12-01',
+        'lacis': 100.0,
+        'worker': 0.0,
+        'daily_profit': 100.0,
+        'created_at': '2026-12-01T08:00:00Z',
+        'updated_at': '2026-12-01T08:00:00Z',
+      },
+    );
+    final pendingBefore = await const OpLog().pendingCount(db);
+    expect(pendingBefore, greaterThan(0),
+        reason: 'العمليات المعلّقة لم تُسجّل أبداً');
+    await service.close();
+    await auth.close();
+
+    // «تحديث التطبيق»: كل الاتصالات أُغلقت ثم فُتحت من جديد بنفس المسارات.
+    final auth2 = AuthRepository(dataDir.path);
+    final account2 = await auth2.findByPhone('0622222222');
+    expect(account2, isNotNull, reason: 'الحساب المحلي اختفى بعد التحديث');
+    expect(await auth2.sessionUserId(), seed.accountId,
+        reason: 'الجلسة المحلية لم تصمد');
+
+    final link = await auth2.cloudLink(account2!.id);
+    expect(link, isNotNull, reason: 'رابط الحساب السحابي فُقد — سيطلب الدخول من جديد');
+    expect(link!['cloud_user_id'], 'cloud-user-upgrade-1');
+    expect(link['cloud_login_email'], 'p212622222222@phone.hesabati.app');
+
+    final service2 = DatabaseService(auth2.ledgerPathFor(account2.id));
+    final db2 = await service2.database;
+    expect(await const OpLog().pendingCount(db2), pendingBefore,
+        reason: 'العمليات غير المرفوعة ضاعت أثناء التحديث');
+
+    final after = await snapshot(service2);
+    expect(after['count:shop_days'], 1,
+        reason: 'عمليات الدفتر تغيّرت بعد التحديث');
+    expect(after['sum:home_expenses.amount'], 120.0);
+
+    await service2.close();
+    await auth2.close();
   });
 }

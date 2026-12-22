@@ -1,29 +1,84 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
+import 'core/error_boundary.dart';
 import 'core/formatters.dart';
 import 'core/i18n.dart';
 import 'core/theme.dart';
 import 'data/app_database.dart';
+import 'data/db_key_store.dart';
 import 'data/auth_repository.dart';
+import 'sync/account_service.dart';
+import 'sync/cloud_sync_service.dart';
+import 'sync/http_transport.dart';
+import 'sync/oauth_channel.dart';
+import 'sync/recovery_gateway.dart';
+import 'sync/recovery_link.dart';
+import 'sync/recovery_redirect.dart';
 import 'ui/auth/login_screen.dart';
+import 'ui/auth/recovery_link_screen.dart';
 import 'ui/main_shell.dart';
 import 'ui/widgets.dart';
 
-Future<void> main() async {
-  WidgetsFlutterBinding.ensureInitialized();
-  final dir = await DatabaseService.appDatabasesDirectory();
-  final auth = AuthRepository(dir);
-  final savedLang = await auth.getLang();
-  AppLanguage.instance.setLang(savedLang == 'fr' ? AppLang.fr : AppLang.ar);
-  AppThemeMode.instance.setMode(ThemeMode.light);
-  runApp(HesabatiApp(auth: auth));
+void main() {
+  runZonedGuarded<void>(
+    () {
+      // الإقلاع في منطقة محروسة: أي خطأ غير ملتقط يُسجَّل ولا يُسقط التطبيق صامتاً.
+      bootHesabati();
+    },
+    (error, stack) => ErrorBoundary.record(error, stack, context: 'zone'),
+  );
 }
+
+/// إقلاع التطبيق. يفصل عن `main` كي يبقى الاختبار قادراً على بناء `HesabatiApp`
+/// مباشرة، وكي يُعرض خطأ مفهوم إن فشل الإقلاع نفسه.
+Future<void> bootHesabati() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await ErrorBoundary.install();
+  try {
+    final dir = await DatabaseService.appDatabasesDirectory();
+    // تشفير القاعدة على الجهاز: المفتاح مغلّف بـKeystore، ولا يُخزَّن صريحاً.
+    // أي فشل هنا لا يمنع التشغيل: يعمل التطبيق بقاعدة عادية ويُسجَّل السبب.
+    try {
+      DatabaseService.encryptionPassword =
+          await DbKeyStore(directory: dir).obtain();
+    } catch (_) {
+      DatabaseService.encryptionPassword = null;
+    }
+    final auth = AuthRepository(dir, dbPassword: DatabaseService.encryptionPassword);
+    final savedLang = await auth.getLang();
+    AppLanguage.instance.setLang(savedLang == 'fr' ? AppLang.fr : AppLang.ar);
+    AppThemeMode.instance.setFromString(await auth.getThemeMode());
+    runApp(HesabatiApp(auth: auth));
+  } catch (error, stack) {
+    await ErrorBoundary.record(error, stack, context: 'boot');
+    runApp(
+      MaterialApp(
+        debugShowCheckedModeBanner: false,
+        home: AppErrorScreen(message: '$error'),
+      ),
+    );
+  }
+}
+
+/// يتحقق من جلسة الاستعادة لدى Supabase **قبل** عرض شاشة الكود الجديد.
+typedef RecoverySessionVerifier = Future<void> Function(SupabaseSession session);
 
 class HesabatiApp extends StatefulWidget {
   final AuthRepository auth;
   final DatabaseService? serviceOverride; // حقن قاعدة بيانات للاختبارات
-  const HesabatiApp({super.key, required this.auth, this.serviceOverride});
+
+  /// قابل للحقن في الاختبارات؛ الافتراضي يتحقق من الخادم الحقيقي.
+  final RecoverySessionVerifier? recoveryVerifier;
+
+  const HesabatiApp({
+    super.key,
+    required this.auth,
+    this.serviceOverride,
+    this.recoveryVerifier,
+  });
 
   @override
   State<HesabatiApp> createState() => _HesabatiAppState();
@@ -65,9 +120,13 @@ class _HesabatiAppState extends State<HesabatiApp> {
                 GlobalCupertinoLocalizations.delegate,
               ],
               theme: buildHesabatiTheme(),
-              darkTheme: buildHesabatiTheme(),
-              themeMode: ThemeMode.light,
-              home: _AuthGate(auth: widget.auth, serviceOverride: widget.serviceOverride),
+              darkTheme: buildHesabatiDarkTheme(),
+              themeMode: themeMode,
+              home: _AuthGate(
+                auth: widget.auth,
+                serviceOverride: widget.serviceOverride,
+                recoveryVerifier: widget.recoveryVerifier,
+              ),
             );
           },
         );
@@ -80,7 +139,12 @@ class _HesabatiAppState extends State<HesabatiApp> {
 class _AuthGate extends StatefulWidget {
   final AuthRepository auth;
   final DatabaseService? serviceOverride;
-  const _AuthGate({required this.auth, this.serviceOverride});
+  final RecoverySessionVerifier? recoveryVerifier;
+  const _AuthGate({
+    required this.auth,
+    this.serviceOverride,
+    this.recoveryVerifier,
+  });
 
   @override
   State<_AuthGate> createState() => _AuthGateState();
@@ -91,23 +155,90 @@ class _AuthGateState extends State<_AuthGate> {
   HesabatiAccount? _account;
   DatabaseService? _service;
 
+  /// مزامنة السحابة على مستوى التطبيق: تبدأ بعد فتح الحساب المحلي وتستمر
+  /// في كل الشاشات، لا فقط داخل شاشة «الحساب والمزامنة».
+  CloudSyncService? _cloud;
+
+  /// جلسة استرجاع قادمة من رابط البريد (Deep Link) — تعرض شاشة الكود الجديد.
+  SupabaseSession? _recoverySession;
+  String? _linkError;
+  Timer? _linkTimer;
+
   @override
   void initState() {
     super.initState();
     _restore();
+    _startLinkWatcher();
+  }
+
+  @override
+  void dispose() {
+    _linkTimer?.cancel();
+    super.dispose();
+  }
+
+  /// يستمع لرابط الاسترجاع العائد من بريد Supabase: صفحة التسليم على HTTPS
+  /// أو المخطط المخصّص (توافق).
+  void _startLinkWatcher() {
+    _linkTimer =
+        Timer.periodic(const Duration(milliseconds: 800), (_) => _pollLink());
+    unawaited(_pollLink());
+  }
+
+  Future<void> _pollLink() async {
+    if (!mounted || _account != null || _recoverySession != null) return;
+    final raw = await OAuthChannel.consume();
+    if (raw == null || raw.isEmpty) return;
+    final uri = Uri.tryParse(raw);
+    if (uri == null) return;
+    if (!RecoveryRedirect.accepts(uri)) return;
+    if (!RecoveryLink.isRecovery(uri)) return;
+    try {
+      final session = RecoveryLink.sessionFrom(uri);
+      // لا نعرض شاشة تغيير الكود قبل أن يؤكد الخادم أن الجلسة حقيقية.
+      final verifier = widget.recoveryVerifier ??
+          (SupabaseSession s) => RecoveryGateway(
+                config: SupabaseConfig.fromEnvironment,
+              ).verifyRecoverySession(s);
+      await verifier(session);
+      if (!mounted) return;
+      setState(() {
+        _recoverySession = session;
+        _linkError = null;
+      });
+    } on AccountException catch (e) {
+      if (!mounted) return;
+      setState(() => _linkError = e.message);
+    }
   }
 
   Future<void> _restore() async {
-    final account = await widget.auth.currentAccount();
+    // S3: صف الجلسة في قاعدة البيانات ليس دليلاً على الهوية — لا يُفتح الدفتر إلا
+    // إذا وُجد حساب مفتوح صراحةً في هذه العملية التشغيلية (بعد إدخال الرمز).
+    // إعادة تشغيل التطبيق تُفرغ هذه الحالة، فيُطلب الرمز من جديد دون حذف الحساب أو الجلسة.
+    final account = widget.auth.unlockedAccount;
+    DatabaseService? service;
     if (account != null) {
-      _service = widget.serviceOverride ?? DatabaseService(widget.auth.ledgerPathFor(account.id));
-      await _service!.database;
+      service = widget.serviceOverride ?? DatabaseService(widget.auth.ledgerPathFor(account.id));
+      await service.database;
     }
     if (!mounted) return;
     setState(() {
       _account = account;
+      _service = service;
       _checking = false;
     });
+  }
+
+  Future<void> _bootCloud(DatabaseService service) async {
+    final cloud = CloudSyncService(service: service);
+    if (!cloud.isConfigured) {
+      _cloud = cloud;
+      return;
+    }
+    _cloud = cloud;
+    // لا نُعطّل فتح الدفتر إن فشلت السحابة: كل شيء محلي يعمل.
+    await cloud.boot();
   }
 
   Future<void> _onAuthenticated(HesabatiAccount account) async {
@@ -117,10 +248,15 @@ class _AuthGateState extends State<_AuthGate> {
     setState(() {
       _service = service;
       _account = account;
+      _recoverySession = null;
+      _linkError = null;
     });
+    await _bootCloud(service);
   }
 
   Future<void> _onLoggedOut() async {
+    _cloud?.dispose();
+    _cloud = null;
     final service = _service;
     _service = null;
     if (widget.serviceOverride == null) {
@@ -140,14 +276,47 @@ class _AuthGateState extends State<_AuthGate> {
         ),
       );
     }
+    if (_account == null && _recoverySession != null) {
+      return RecoveryLinkScreen(
+        auth: widget.auth,
+        session: _recoverySession!,
+        onAuthenticated: _onAuthenticated,
+        onCancel: () => setState(() => _recoverySession = null),
+      );
+    }
     if (_account == null) {
-      return LoginScreen(auth: widget.auth, onAuthenticated: _onAuthenticated);
+      final login = LoginScreen(
+        auth: widget.auth,
+        onAuthenticated: _onAuthenticated,
+        onRecoverySession: (session) => setState(() => _recoverySession = session),
+      );
+      final error = _linkError;
+      if (error == null) return login;
+      return Column(
+        children: <Widget>[
+          Material(
+            color: const Color(0xFFFFEBEE),
+            child: SafeArea(
+              bottom: false,
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Text(
+                  error,
+                  style: const TextStyle(color: Color(0xFFB71C1C), height: 1.6),
+                ),
+              ),
+            ),
+          ),
+          Expanded(child: login),
+        ],
+      );
     }
     return MainShell(
       service: _service!,
       auth: widget.auth,
       account: _account!,
       onLoggedOut: _onLoggedOut,
+      cloud: _cloud,
     );
   }
 }

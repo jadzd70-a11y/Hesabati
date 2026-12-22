@@ -28,7 +28,6 @@ class ShopScreen extends StatefulWidget {
 }
 
 class ShopScreenState extends State<ShopScreen> {
-  static const Color _kCreamBg = Color(0xFFF5F0E3);
   static const Color _kCardSurface = Color(0xFFFFFEFA);
   static const Color _kCardBorder = Color(0xFFE4DEC9);
   static const Color _kGoldBright = Color(0xFFF0CC6E);
@@ -103,6 +102,7 @@ class ShopScreenState extends State<ShopScreen> {
       title: S.lacisToday,
       icon: Icons.monetization_on_rounded,
       initialValue: _view.lacisToday,
+      helperText: S.lacisTodayHelper,
     );
     if (val == null) return;
     try {
@@ -199,6 +199,7 @@ class ShopScreenState extends State<ShopScreen> {
       title: S.cashTodayCard,
       icon: Icons.account_balance_wallet_rounded,
       initialValue: _view.cashToday,
+      helperText: S.cashTodayHelper,
     );
     if (val == null) return;
     try {
@@ -217,7 +218,7 @@ class ShopScreenState extends State<ShopScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: _kCreamBg,
+      backgroundColor: appBg(context),
       body: Column(
         children: [
           _buildShopHeader(context),
@@ -316,7 +317,6 @@ class ShopScreenState extends State<ShopScreen> {
                                     amount: _view.cashToday,
                                     icon: Icons.swap_horiz_rounded,
                                     iconColor: kEmerald,
-                                    onTap: _editCashToday,
                                   ),
                                 ),
                               ],
@@ -631,9 +631,9 @@ class ShopScreenState extends State<ShopScreen> {
     final tint = iconColor ?? kEmerald;
     return Container(
       decoration: BoxDecoration(
-        color: _kCardSurface,
+        color: nightOf(context) ? kNightSurface : _kCardSurface,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: _kCardBorder, width: 1.1),
+        border: Border.all(color: nightOf(context) ? kNightBorder : _kCardBorder, width: 1.1),
         boxShadow: const [
           BoxShadow(color: Color(0x14262012), blurRadius: 12, offset: Offset(0, 5)),
         ],
@@ -658,8 +658,8 @@ class ShopScreenState extends State<ShopScreen> {
                         child: Text(
                           title,
                           maxLines: 1,
-                          style: const TextStyle(
-                            color: kEmeraldDark,
+                          style: TextStyle(
+                            color: appText(context),
                             fontSize: 12,
                             fontWeight: FontWeight.w700,
                           ),
@@ -691,8 +691,8 @@ class ShopScreenState extends State<ShopScreen> {
                         child: Text(
                           fmtMoney(amount),
                           textDirection: TextDirection.ltr,
-                          style: const TextStyle(
-                            color: kEmeraldDark,
+                          style: TextStyle(
+                            color: appText(context),
                             fontSize: 18,
                             fontWeight: FontWeight.w900,
                           ),
@@ -737,9 +737,9 @@ class ShopScreenState extends State<ShopScreen> {
     return Container(
       padding: const EdgeInsets.all(15),
       decoration: BoxDecoration(
-        color: _kCardSurface,
+        color: nightOf(context) ? kNightSurface : _kCardSurface,
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: _kCardBorder, width: 1.1),
+        border: Border.all(color: nightOf(context) ? kNightBorder : _kCardBorder, width: 1.1),
         boxShadow: const [
           BoxShadow(color: Color(0x12262012), blurRadius: 12, offset: Offset(0, 5)),
         ],
@@ -753,7 +753,7 @@ class ShopScreenState extends State<ShopScreen> {
                 width: 34,
                 height: 34,
                 decoration: BoxDecoration(
-                  color: kGoldSoft.withValues(alpha: 0.65),
+                  color: nightOf(context) ? kNightGoldSoft : kGoldSoft.withValues(alpha: 0.65),
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: const Icon(Icons.history_edu_rounded, size: 19, color: Color(0xFF8A6D1B)),
@@ -762,10 +762,10 @@ class ShopScreenState extends State<ShopScreen> {
               Expanded(
                 child: Text(
                   S.shopOpsLogTitle,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontWeight: FontWeight.w800,
                     fontSize: 14,
-                    color: kEmeraldDark,
+                    color: appText(context),
                   ),
                 ),
               ),
@@ -910,20 +910,20 @@ class ShopScreenState extends State<ShopScreen> {
           Expanded(
             child: Text(
               title,
-              style: const TextStyle(
+              style: TextStyle(
                 fontWeight: FontWeight.w700,
                 fontSize: 13,
-                color: kEmeraldDark,
+                color: appText(context),
               ),
             ),
           ),
           Text(
             fmtMoney(amount),
             textDirection: TextDirection.ltr,
-            style: const TextStyle(
+            style: TextStyle(
               fontWeight: FontWeight.w800,
               fontSize: 13.5,
-              color: kEmeraldDark,
+              color: appText(context),
             ),
           ),
           IconButton(
@@ -969,10 +969,10 @@ class ShopScreenState extends State<ShopScreen> {
                   hasNote ? toWesternDigits(entry.note!) : categoryLabel,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontWeight: FontWeight.w700,
                     fontSize: 13,
-                    color: kEmeraldDark,
+                    color: appText(context),
                   ),
                 ),
                 if (hasNote)

@@ -32,7 +32,6 @@ class ReportsScreen extends StatefulWidget {
 }
 
 class ReportsScreenState extends State<ReportsScreen> {
-  static const Color _kCreamBg = Color(0xFFF5F0E3);
   static const Color _kCardSurface = Color(0xFFFFFEFA);
   static const Color _kCardBorder = Color(0xFFE4DEC9);
   static const Color _kGoldBright = Color(0xFFF0CC6E);
@@ -195,9 +194,11 @@ class ReportsScreenState extends State<ReportsScreen> {
         amount: op.amount,
         note: op.note,
       );
+      // تحويل «محل ← بيت» ليس قيداً مستقلاً: تعديل قيمته = تعديل «كاش اليوم»
+      // نفسه (المصدر الوحيد)، ولا يُسمح بحذف معلومة اليوم من هنا.
       await showEditEntryDialog(
         context,
-        title: title,
+        title: S.cashTodayCard,
         entry: entry,
         onUpdate: (newAmount, newNote) async {
           await _shopRepo.saveCashToday(
@@ -205,11 +206,6 @@ class ReportsScreenState extends State<ReportsScreen> {
             cashToday: newAmount,
             note: newNote,
           );
-          await _load();
-          widget.onDataChanged?.call();
-        },
-        onDelete: () async {
-          await _shopRepo.saveCashToday(date: op.date, cashToday: 0);
           await _load();
           widget.onDataChanged?.call();
         },
@@ -289,11 +285,10 @@ class ReportsScreenState extends State<ReportsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final night = nightOf(context);
     final bundle = _bundle;
 
     return Scaffold(
-      backgroundColor: night ? kNightBg : _kCreamBg,
+      backgroundColor: appBg(context),
       body: Column(
         children: [
           UnifiedPageHeader(

@@ -1,68 +1,215 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
-import '../../core/formatters.dart';
-import '../../core/i18n.dart';
 import '../../core/theme.dart';
+import '../../data/app_database.dart';
 import '../../data/auth_repository.dart';
+import '../../sync/account_service.dart';
+import '../../sync/http_transport.dart';
+import '../../sync/sync_coordinator.dart';
 import '../widgets.dart';
 import 'auth_scaffold.dart';
-import 'recover_screen.dart';
-import 'register_screen.dart';
+import 'email_register_screen.dart';
+import 'forgot_password_screen.dart';
 
-/// تسجيل الدخول — رقم الهاتف + الرمز السري
+/// تسجيل الدخول — واجهة واحدة بسيطة: البريد + الكود السري.
+///
+/// - الحساب مرتبط بالسحابة؛ الجهاز مجرّد بوابة.
+/// - لا مفتاح استرداد ولا رموز إضافية في الدخول العادي.
+/// - بعد نجاح الدخول تُفتح جلسة محلية فلا يُطلب الكود عند كل فتح للتطبيق.
+/// - من كان له حساب قديم بالهاتف (محلي فقط) يدخل برقمه ورمزه كما كان؛
+///   لا شيء من بياناته يُحذف أو يُغيَّر.
 class LoginScreen extends StatefulWidget {
   final AuthRepository auth;
   final Future<void> Function(HesabatiAccount account) onAuthenticated;
-  const LoginScreen({super.key, required this.auth, required this.onAuthenticated});
+
+  /// تمرير جلسة الاسترجاع إلى بوابة التطبيق لتفتح شاشة الكود الجديد.
+  final void Function(SupabaseSession session)? onRecoverySession;
+  final SupabaseConfig config;
+
+  const LoginScreen({
+    super.key,
+    required this.auth,
+    required this.onAuthenticated,
+    this.onRecoverySession,
+    this.config = SupabaseConfig.fromEnvironment,
+  });
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-  static const String _kRegisterSuccessMsg = 'تم إنشاء حسابك بنجاح، يمكنك الآن تسجيل الدخول';
+  final _identity = TextEditingController();
+  final _password = TextEditingController();
 
-  final _phone = TextEditingController();
-  final _pin = TextEditingController();
-  bool _obscure = true;
   bool _busy = false;
+  bool _obscure = true;
   String? _error;
-  String? _successMessage;
 
   @override
   void dispose() {
-    _phone.dispose();
-    _pin.dispose();
+    _identity.dispose();
+    _password.dispose();
     super.dispose();
   }
 
-  Future<void> _openRegister() async {
-    final created = await Navigator.of(context).push<HesabatiAccount>(
-      MaterialPageRoute(
-        builder: (_) => RegisterScreen(
-          auth: widget.auth,
-          onAuthenticated: widget.onAuthenticated,
-        ),
-      ),
-    );
-    if (created != null && mounted) {
-      setState(() {
-        _phone.text = created.phone;
-        _pin.clear();
-        _error = null;
-        _successMessage = _kRegisterSuccessMsg;
-      });
-    }
-  }
+  String get _identityText => _identity.text.trim();
+  String get _email => _identityText.toLowerCase();
+  bool get _isEmail => _email.contains('@');
 
   Future<void> _submit() async {
     if (_busy) return;
+    if (_identityText.isEmpty || _password.text.isEmpty) {
+      setState(() => _error = 'أدخل البريد والكود السري');
+      return;
+    }
+    if (!_isEmail) {
+      // حساب قديم محلي (هاتف + رمز): يبقى يعمل كما هو، بلا أي تغيير في بياناته.
+      await _legacyLocalLogin();
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    SupabaseRestClient? rest;
+    DatabaseService? service;
+    SyncCoordinator? coordinator;
+    try {
+      rest = SupabaseRestClient(config: widget.config);
+
+      // 1) تحقق سحابي أولاً — لا شيء محلي قبل التأكد من بيانات الحساب.
+      final pre = await rest.signIn(email: _email, password: _password.text);
+
+      if (!mounted) return;
+
+      // 2) ملف محلي بسيط (يحفظ مسار قاعدة البيانات) بلا طلب PIN.
+      var local = await widget.auth.findByEmail(_email);
+      if (local == null) {
+        final created = await widget.auth.registerWithEmail(
+          name: _displayName(pre.email),
+          email: _email,
+          pin: _randomPin(),
+        );
+        local = created.account;
+      }
+      if (local == null) {
+        throw const AccountException('تعذّر إنشاء الملف المحلي على هذا الهاتف');
+      }
+
+      // 3) الدخول الكامل: فتح المفتاح الرئيسي محلياً بكلمة المرور.
+      //    نُمرّر جلسة التحقق المسبق كي لا يُنشئ الدخول جلسة ثانية يتيمة.
+      service = DatabaseService(widget.auth.ledgerPathFor(local.id));
+      final cloud = AccountService(rest: rest, db: service);
+      final session = await cloud.loginWithEmailPassword(
+        email: _email,
+        password: _password.text,
+        deviceName: 'هاتف',
+        preAuth: pre,
+      );
+      await widget.auth.openSessionFor(local.id);
+      await widget.auth.bindCloudLink(
+        accountId: local.id,
+        cloudUserId: session.userId,
+        cloudLoginEmail: session.email,
+      );
+
+      // 4) أول دخول بعد تأكيد البريد: مفتاح استرداد جديد يُعرض مرة واحدة.
+      final freshKey = session.freshRecoveryKey;
+      if (freshKey != null && mounted) {
+        await _showFreshRecoveryKey(freshKey);
+      }
+
+      // 5) جولة سحب واحدة قبل فتح التطبيق — فشلها لا يمنع الدخول
+      //    (المزامنة تعود تلقائياً داخل التطبيق).
+      coordinator = SyncCoordinator(service: service, account: session, rest: rest);
+      try {
+        await coordinator.syncNow();
+      } catch (_) {
+        // البيانات محلية والجلسة سليمة؛ المزامنة ستُعاد من شاشة التطبيق.
+      }
+
+      if (!mounted) return;
+      await widget.onAuthenticated(local);
+    } on AccountException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } on HttpTransportException catch (e) {
+      if (mounted) {
+        setState(() => _error = e.isOffline
+            ? 'لا يوجد اتصال بالإنترنت. تحقّق من الشبكة وأعد المحاولة.'
+            : friendlyAuthError(e));
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = 'تعذّر الدخول: $e');
+    } finally {
+      coordinator?.dispose();
+      await service?.close();
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// يعرض مفتاح الاسترداد الجديد مرة واحدة (أول دخول بعد تأكيد البريد).
+  Future<void> _showFreshRecoveryKey(String key) async {
+    await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => AlertDialog(
+        title: const Text('مفتاح الاسترداد — يُعرض مرة واحدة'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            const Text(
+              'احفظ هذا المفتاح في مكان آمن. هو وسيلتك الوحيدة لاستعادة بياناتك '
+              'المشفّرة إن نسيت الكود السري على هاتف جديد. لن يُعرض مرة أخرى.',
+              style: TextStyle(height: 1.6, fontSize: 12.5),
+            ),
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF1F8E9),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: SelectableText(
+                key,
+                textDirection: TextDirection.ltr,
+                style: const TextStyle(
+                  fontFamily: 'monospace',
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ],
+        ),
+        actions: <Widget>[
+          TextButton.icon(
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: key));
+            },
+            icon: const Icon(Icons.copy_rounded, size: 18),
+            label: const Text('نسخ'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('حفظته — متابعة'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _legacyLocalLogin() async {
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
-      final result = await widget.auth.login(phone: _phone.text, pin: _pin.text);
+      final result = await widget.auth.login(
+        phone: _identityText,
+        pin: _password.text,
+      );
       if (!mounted) return;
       if (result.ok && result.account != null) {
         await widget.onAuthenticated(result.account!);
@@ -71,20 +218,54 @@ class _LoginScreenState extends State<LoginScreen> {
       setState(() {
         _busy = false;
         _error = switch (result.errorCode) {
-          AuthErrorCode.invalidPhone => S.invalidPhone,
-          AuthErrorCode.notFound => S.accountNotFound,
-          AuthErrorCode.wrongPin => S.wrongPinRetry,
-          AuthErrorCode.locked => S.lockedOut,
-          _ => S.errorGeneric,
+          AuthErrorCode.invalidPhone => 'رقم الهاتف غير صالح',
+          AuthErrorCode.notFound => 'لا يوجد حساب بهذا الرقم على هذا الهاتف',
+          AuthErrorCode.wrongPin => 'الرمز غير صحيح. حاول مرة أخرى.',
+          AuthErrorCode.locked =>
+            'الحساب مقفل مؤقتاً بعد محاولات خاطئة. انتظر ثم أعد المحاولة.',
+          _ => 'تعذّر فتح الحساب. لم يتغيّر شيء.',
         };
       });
     } catch (_) {
       if (!mounted) return;
       setState(() {
         _busy = false;
-        _error = S.errorGeneric;
+        _error = 'تعذّر فتح الحساب. لم يتغيّر شيء.';
       });
     }
+  }
+
+  static String _displayName(String email) {
+    final local = email.split('@').first;
+    return local.isEmpty ? 'حسابي' : local;
+  }
+
+  static String _randomPin() =>
+      (DateTime.now().microsecondsSinceEpoch % 900000 + 100000).toString();
+
+  void _openRegister() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => EmailRegisterScreen(
+          auth: widget.auth,
+          config: widget.config,
+          onAuthenticated: widget.onAuthenticated,
+        ),
+      ),
+    );
+  }
+
+  void _openForgot() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => ForgotPasswordScreen(
+          auth: widget.auth,
+          config: widget.config,
+          onAuthenticated: widget.onAuthenticated,
+          onRecoverySession: widget.onRecoverySession,
+        ),
+      ),
+    );
   }
 
   @override
@@ -95,108 +276,71 @@ class _LoginScreenState extends State<LoginScreen> {
         decoration: BoxDecoration(
           color: kWhite,
           borderRadius: BorderRadius.circular(24),
-          boxShadow: const [BoxShadow(color: Color(0x55000000), blurRadius: 30, offset: Offset(0, 14))],
+          boxShadow: const <BoxShadow>[
+            BoxShadow(color: Color(0x55000000), blurRadius: 30, offset: Offset(0, 14)),
+          ],
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              S.welcomeBack,
+          children: <Widget>[
+            const Text(
+              'تسجيل الدخول',
               textAlign: TextAlign.center,
-              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17, color: kEmeraldDark),
+              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18, color: kEmeraldDark),
             ),
-            if (_successMessage != null) ...[
-              const SizedBox(height: 12),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                decoration: BoxDecoration(
-                  color: kEmerald.withValues(alpha: 0.10),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: kEmerald.withValues(alpha: 0.40)),
-                ),
-                child: Row(
-                  children: [
-                    const Icon(Icons.check_circle_rounded, color: kEmerald, size: 20),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        _successMessage!,
-                        style: const TextStyle(
-                          color: kEmeraldDark,
-                          fontWeight: FontWeight.w700,
-                          fontSize: 12.5,
-                          height: 1.4,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
+            const SizedBox(height: 4),
+            const Text(
+              'حسابك في السحابة — ادخل من أي هاتف',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 11.5, color: kMuted),
+            ),
             const SizedBox(height: 16),
             TextField(
-              controller: _phone,
-              inputFormatters: const [westernDigitsInputFormatter],
-              keyboardType: TextInputType.phone,
+              controller: _identity,
+              keyboardType: TextInputType.emailAddress,
               textDirection: TextDirection.ltr,
-              textAlign: TextAlign.start,
-              decoration: InputDecoration(
-                labelText: S.phoneLabel,
-                hintText: S.phoneHint,
-                prefixIcon: const Icon(Icons.phone_iphone_rounded, color: kEmerald),
+              decoration: const InputDecoration(
+                labelText: 'البريد الإلكتروني',
+                hintText: 'name@example.com',
               ),
             ),
             const SizedBox(height: 12),
             TextField(
-              controller: _pin,
-              inputFormatters: const [westernDigitsInputFormatter],
+              controller: _password,
               obscureText: _obscure,
-              keyboardType: TextInputType.number,
               textDirection: TextDirection.ltr,
-              maxLength: 12,
               decoration: InputDecoration(
-                labelText: S.pinLabel,
-                hintText: S.pinHint,
-                counterText: '',
-                prefixIcon: const Icon(Icons.lock_rounded, color: kEmerald),
+                labelText: 'الكود السري',
                 suffixIcon: IconButton(
-                  icon: Icon(_obscure ? Icons.visibility_off_rounded : Icons.visibility_rounded, color: kMuted),
+                  icon: Icon(_obscure ? Icons.visibility : Icons.visibility_off),
                   onPressed: () => setState(() => _obscure = !_obscure),
                 ),
               ),
-              onSubmitted: (_) => _submit(),
             ),
-            if (_error != null) ...[
-              const SizedBox(height: 4),
-              Text(
-                _error!,
-                textAlign: TextAlign.center,
-                style: const TextStyle(color: kBad, fontWeight: FontWeight.w700, fontSize: 12.5),
-              ),
+            const SizedBox(height: 16),
+            if (_error != null) ...<Widget>[
+              Text(_error!, style: const TextStyle(color: Colors.red, height: 1.6)),
+              const SizedBox(height: 10),
             ],
-            const SizedBox(height: 10),
             PrimaryButton(
-              label: S.login,
+              label: _busy ? '…' : 'تسجيل الدخول',
               icon: Icons.login_rounded,
-              gold: true,
               onPressed: _busy ? null : _submit,
             ),
+            const SizedBox(height: 8),
+            TextButton(
+              onPressed: _busy ? null : _openForgot,
+              child: const Text('نسيت الكود السري؟'),
+            ),
+            TextButton(
+              onPressed: _busy ? null : _openRegister,
+              child: const Text('إنشاء حساب جديد'),
+            ),
             const SizedBox(height: 4),
-            Wrap(
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                TextButton(
-                  onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => RecoverScreen(auth: widget.auth)),
-                  ),
-                  child: Text(S.forgotPin, style: const TextStyle(color: kEmerald, fontWeight: FontWeight.w700, fontSize: 12.5)),
-                ),
-                TextButton(
-                  onPressed: _openRegister,
-                  child: Text(S.createAccount, style: const TextStyle(color: kEmerald, fontWeight: FontWeight.w700, fontSize: 12.5)),
-                ),
-              ],
+            const Text(
+              'حساب قديم بالهاتف؟ اكتب رقمك بدل البريد ورمزه القديم — بياناتك تبقى كما هي.',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 10.5, color: kMuted, height: 1.6),
             ),
           ],
         ),

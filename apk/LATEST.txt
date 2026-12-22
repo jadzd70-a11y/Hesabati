@@ -1,0 +1,14 @@
+Hesabati — أحدث حزمة معاينة
+===========================
+file   : apk/hesabati-preview-v1.1.13+19-arm64.apk
+sha256 : d336cdc87fb33e9f92f951aee89a9354f1fda89edd5dc915b569a757e34410b0
+size   : 26,638,976 bytes
+built  : GitHub Actions run 50543813854 · APK build tests 99/99 · analyze 50543811935 ✅ · matrix 50543811945 ✅ (81/81 job) · code b87c186
+cert   : 89:25:DC:7E:10:BA:55:74:43:E6:5C:1F:94:EA:47:CB:D6:F8:2B:D2:EB:55:9E:4B:61:AB:51:F1:FE:8F:04:51
+package: ma.hesabati.preview (1.1.13+19, arm64-v8a, Android 9+)
+changes: R43 — تراجع فعلي ومُتحقَّق منه بعد فشل الاسترجاع (يفكّ نسخة الأمان المشفّرة بمفتاح الجهاز)، وتحقق بعد الاسترجاع من عدد السجلات لكل جدول
+url    : https://github.com/jadzd70-a11y/Hesabati/raw/arena/a2fb9b3b-hesabati/apk/hesabati-preview-v1.1.13%2B19-arm64.apk
+guide  : docs/R43_ROLLBACK_FIX_AR.md · docs/RESTORE_EVIDENCE_VERDICT_R42_AR.md · docs/BACKUP_SQLITE_ERROR_R40_AR.md
+links  : https://jadzd70-a11y.github.io/auth-callback (Verified App Link, no page)
+unlock : device envelope -> else DEV1..DEV4 codes + advanced (old code / recovery key)
+note   : التثبيت فوق 1.1.12+18 مباشرة (نفس package ونفس التوقيع) — لا مسح بيانات ولا إعادة ضبط

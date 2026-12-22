@@ -12,7 +12,11 @@
 
 ---
 
-## 2. إنشاء مفتاح التوقيع الرسمي الثابت لمرة واحدة فقط (على حاسوبك الخاص)
+## 2. إنشاء مفتاح التوقيع الرسمي الثابت لمرة واحدة فقط (يكفي الهاتف — Termux)
+
+> **الهاتف وحده يكفي** (بلا حاسوب): `pkg install -y openjdk-17 coreutils` ثم نفس أمر `keytool` أدناه.
+> الخطوات التفصيلية بالعربية + البصمة + النسخ الاحتياطي في
+> `docs/R47_OFFICIAL_RELEASE_PREP_AR.md` §3-أ.
 > **تنبيه أمني مهم:** احتفظ بملف `hesabati-release.jks` وكلمات المرور في مكان آمن خاص بك إلى الأبد، ولا ترفع ملف `.jks` إلى Git ولا ترسل كلمات المرور في أي محادثة.
 
 نفّذ الأمر التالي في الطرفية (Terminal / PowerShell مع تثبيت JDK 17):
@@ -39,7 +43,7 @@ keytool -genkeypair -v \
 
 ---
 
-## 3. إضافة الأسرار الـ 4 في GitHub Repository Secrets
+## 3. إضافة أسرار التوقيع في GitHub Repository Secrets
 افتح مستودع GitHub:
 `Settings` -> `Secrets and variables` -> `Actions` -> `New repository secret`
 
@@ -48,13 +52,20 @@ keytool -genkeypair -v \
 2. `KEYSTORE_PASSWORD`: كلمة مرور مخزن المفاتيح (`storePassword`).
 3. `KEY_ALIAS`: اسم المفتاح (`hesabati_release`).
 4. `KEY_PASSWORD`: كلمة مرور المفتاح (`keyPassword`).
+5. `EXPECTED_CERT_SHA256` (اختياري ومستحسن): بصمة SHA-256 للشهادة، فيرفض CI أي مفتاح آخر.
+
+لأسرار السحابة (إلزامية الآن للبناء الرسمي): `SUPABASE_URL` و`SUPABASE_ANON_KEY`
+(واختياري `GOOGLE_WEB_CLIENT_ID`). للتحقق من وجودها بلا كشف قيمها شغّل سير العمل
+**Official release preflight (secret presence only)**.
 
 ---
 
 ## 4. نشر أي إصدار جديد مستقبلاً بضغطة واحدة
 1. ارفع رقم الإصدار في `pubspec.yaml` (مثلاً `1.2.0+7`).
 2. من تبويب **Actions** في GitHub شغّل Workflow:
-   **`Build & Publish Hesabati Official Signed OTA Release`** (`build-android.yml`) مع تفعيل `publish_github_release = true` وكتابة نقاط التحديث بالعربية.
+   **`Build & Publish Hesabati Official Signed OTA Release`** (`build-android.yml`).
+   الافتراضي الآن `publish_github_release = false` (الناتج قطعة أثرية فقط). لا تُفعّله إلا
+   بعد أن تُثبت النسخة الرسمية على الهاتف ويُسترجع `.hsbenc` بنجاح.
 3. سيقوم النظام تلقائياً بـ:
    - فحص الكود وتشغيل جميع الاختبارات الآلية.
    - توقيع `ma.hesabati.app` بمفتاحك الثابت نفسه والتحقق من شهادة `SHA-256`.

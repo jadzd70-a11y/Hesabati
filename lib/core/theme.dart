@@ -130,7 +130,7 @@ ThemeData buildHesabatiTheme() {
     dialogTheme: const DialogThemeData(
       backgroundColor: kWhite,
       surfaceTintColor: Colors.transparent,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(20))),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(24))),
       titleTextStyle: TextStyle(color: kEmeraldDark, fontSize: 18, fontWeight: FontWeight.w700),
       contentTextStyle: TextStyle(color: kEmeraldDark, fontSize: 15),
     ),
@@ -271,7 +271,7 @@ ThemeData buildHesabatiDarkTheme() {
     dialogTheme: const DialogThemeData(
       backgroundColor: kNightSurface,
       surfaceTintColor: Colors.transparent,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(20))),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(24))),
       titleTextStyle: TextStyle(color: kNightText, fontSize: 18, fontWeight: FontWeight.w800),
       contentTextStyle: TextStyle(color: kNightText, fontSize: 15),
     ),

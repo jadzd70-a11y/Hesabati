@@ -69,7 +69,13 @@ class S {
   static String get phoneTaken => _s('هذا الرقم مسجل بالفعل', 'Ce numéro est déjà enregistré');
   static String get wrongPin => _s('رمز سري غير صحيح', 'Code secret incorrect');
   static String get accountNotFound => _s('لا يوجد حساب بهذا الرقم', 'Aucun compte avec ce numéro');
-  static String get lockedOut => _s('محاولات كثيرة — حاول بعد دقيقة', 'Trop de tentatives — réessayez dans une minute');
+
+  /// رسالة المسار المحلي بعد إزالة التطبيق: تُرشد إلى الدخول السحابي بدل
+  /// الإيحاء بأن الحساب غير موجود أصلاً.
+  static String get accountNotFoundLocal => _s(
+      'لا يوجد حساب محلي بهذا الرقم. إن كان حسابك في السحابة فاضغط «لدي حساب Hesabati — دخول برقم الهاتف».',
+      "Aucun compte local avec ce numéro. Si votre compte est dans le cloud, appuyez sur « J'ai un compte Hesabati ».");
+  static String get lockedOut => _s('محاولات كثيرة — انتظر قليلاً ثم أعد المحاولة (القفل مؤقت ويتصاعد تدريجياً)', 'Trop de tentatives — patientez puis réessayez (verrou temporaire et progressif)');
   static String get wrongPinRetry => _s('رمز غير صحيح، حاول مجدداً', 'Code incorrect, réessayez');
 
   static String get recoverTitle => _s('استرجاع الحساب عبر WhatsApp', 'Récupération via WhatsApp');
@@ -97,7 +103,7 @@ class S {
   static String get todaySummary => _s('ملخص اليوم', 'Résumé du jour');
   static String get todayIncome => _s('مداخيل اليوم', 'Revenus du jour');
   static String get todayExpenses => _s('مصاريف اليوم', 'Dépenses du jour');
-  static String get todayNet => _s('الربح الصافي لليوم', 'Bénéfice net du jour');
+  static String get todayNet => _s('دخل اليوم', 'Recettes du jour');
   static String get latestOperations => _s('آخر العمليات', 'Dernières opérations');
   static String get noOperations => _s('لا توجد عمليات بعد — ابدأ بالدفتر اليومي للمحل', 'Aucune opération — commencez par le journal de la boutique');
   static String get backupAction => _s('نسخ احتياطي', 'Sauvegarde');
@@ -169,7 +175,7 @@ class S {
   static String get bankReport => _s('البنك', 'Banque');
   static String get savingsReport => _s('المدخرات', 'Épargne');
   static String get lacisTotal => _s('مجموع لاكيس', 'Total des caisses');
-  static String get dailyProfitTotal => _s('مجموع الأرباح اليومية', 'Total bénéfices du jour');
+  static String get dailyProfitTotal => _s('مجموع الكاش المحوَّل للبيت', 'Total caisse transférée');
   static String get netTotal => _s('الربح الصافي', 'Bénéfice net');
   static String get workerTotal => _s('مجموع أجور العامل', 'Total salaires');
   static String get shopExpensesTotal => _s('مصروفات المحل', 'Dépenses boutique');
@@ -230,7 +236,7 @@ class S {
   static String get logoutConfirm => _s('هل تريد تسجيل الخروج من هذا الحساب؟', 'Se déconnecter de ce compte ?');
 
   // أنواع العمليات (آخر العمليات)
-  static String get opShopProfit => _s('ربح يومي ← البيت', 'Bénéfice du jour → Maison');
+  static String get opShopProfit => _s('كاش اليوم ← البيت', 'Caisse du jour → Maison');
   static String get opBankDeposit => _s('إيداع في البنك', 'Dépôt en banque');
   static String get opBankWithdrawal => _s('سحب من البنك', 'Retrait bancaire');
   static String get opBankToGoods => _s('سحب بنكي ← سلع', 'Retrait banque → Marchandises');
@@ -261,16 +267,38 @@ class S {
   static String get workerWeeklyCard => _s('أجرة العامل الأسبوعية', 'Salaire hebdo ouvrier');
   static String get shopExpensesCard => _s('مصاريف المحل', 'Dépenses boutique');
   static String get goodsPurchasesCard => _s('مشتريات السلع', 'Achats marchandises');
-  static String get netProfitCard => _s('الربح الصافي', 'Bénéfice net');
+  static String get netProfitCard => _s('دخل اليوم (مبيعات)', 'Recettes du jour');
   static String get shopOpsLogTitle => _s('سجل عمليات المحل لليوم', 'Journal du jour — Boutique');
   static String get noShopOpsToday => _s('لا توجد عمليات مضافة لهذا اليوم بعد', 'Aucune opération enregistrée pour ce jour');
   static String get tapToEditHint => _s('اضغط للتعديل أو الإضافة', 'Appuyez pour modifier ou ajouter');
 
   // البيت والتحويل بين المحل والبيت
   static String get homeHeaderSubtitle => _s('ميزانية البيت العائلية', 'Budget familial de la maison');
-  static String get transferFromShopCard => _s('تحويل من المحل', 'Virement boutique');
+  static String get transferFromShopCard => _s('تحويل من المحل (تلقائي)', 'Virement boutique (auto)');
   static String get transferShopHomeTitle => _s('التحويل بين المحل والبيت', 'Virement Boutique et Maison');
   static String get transferSourceLabel => _s('المصدر', 'Source');
+
+  /// قاعدة التحويل الداخلي: المبلغ = «كاش اليوم»، تلقائي، غير قابل للتعديل اليدوي.
+  static String get transferAutoAmountLabel =>
+      _s('مبلغ التحويل (تلقائي)', 'Montant du virement (auto)');
+  static String get transferAutoAmountExplain => _s(
+        'مبلغ التحويل يساوي «مجموع كاش اليوم» دائماً ويُسجَّل تلقائياً. لا يُخصم من لاكيس الصندوق لأن لاكيس يمثّل المتبقي بعد الإخراج، ولا يمكن تعديل مبلغ التحويل يدوياً.',
+        'Le virement égale la caisse du jour, s’enregistre automatiquement et n’est pas déduit de la caisse (solde déjà net).',
+      );
+  static String get transferNoCashToday => _s(
+        'لا يوجد كاش محفوظ لهذا اليوم بعد — سجّل «مجموع كاش اليوم» في شاشة المحل فيُسجَّل التحويل بنفس المبلغ.',
+        'Aucune caisse enregistrée pour ce jour — saisissez la caisse du jour dans la boutique.',
+      );
+  static String get cashTodayHelper => _s(
+        'يُضاف هذا المبلغ لصندوق البيت تلقائياً كتحويل داخلي، ولا يُخصم من لاكيس الصندوق — أدخل لاكيس بعد إخراج الكاش.',
+        'Ce montant est ajouté automatiquement à la maison (virement interne) et n’est pas déduit de la caisse.',
+      );
+
+  /// النموذج B: لاكيس = المال المتبقي في الصندوق بعد إخراج الكاش (لا يُخصم منه شيء).
+  static String get lacisTodayHelper => _s(
+        'أدخل المال المتبقي فعلياً في الصندوق بعد إخراج كاش اليوم — لا يُخصم منه أي مبلغ.',
+        'Saisissez l’argent réellement restant après avoir retiré la caisse du jour — aucune déduction.',
+      );
   static String get transferDestLabel => _s('الوجهة', 'Destination');
   static String get confirmOperation => _s('تأكيد العملية', 'Confirmer l’opération');
   static String get homeSavingsBannerTitle => _s('مدخرات البيت', 'Épargne de la maison');
@@ -368,7 +396,7 @@ class S {
   static String get realIncomeBadge => _s('مدخول حقيقي', 'Revenu réel');
   static String get shopCashToHomeLabel => _s('مجموع الكاش اليوم المحوّل للبيت', 'Total cash transféré à la maison');
   static String get shopSalesAndIncomesLabel => _s('المبيعات والمداخيل المحققة', 'Ventes et entrées réalisées');
-  static String get shopNetProfitLabel => _s('صافي ربح المحل', 'Bénéfice net de la boutique');
+  static String get shopNetProfitLabel => _s('دخل المحل (مبيعات)', 'Recettes de la boutique');
   static String get shopFormulaExplain => _s('(مجموع لاكيس اليوم + مجموع الكاش اليوم + أجرة العامل + مصاريف المحل + مشتريات السلع) − مجموع لاكيس البارحة', '(Caisse du jour + Cash transféré + Ouvrier + Dépenses + Marchandises) − Caisse d’hier');
   static String get homeRemainingBalanceLabel => _s('الرصيد المتبقي (صندوق البيت)', 'Solde restant (caisse maison)');
   static String get homeTransfersFromShopLabel => _s('التحويلات القادمة من المحل', 'Virements reçus de la boutique');
@@ -415,5 +443,23 @@ class S {
   static String get saveJsonToPhoneBtn => _s('حفظ JSON في الهاتف', 'Enregistrer JSON');
   static String get shareJsonBtn => _s('مشاركة JSON', 'Partager JSON');
   static String get backupSavedSuccessPrefix => _s('تم حفظ النسخة الاحتياطية بنجاح في الهاتف:', 'Sauvegarde enregistrée sur le téléphone :');
+
+  // استعادة حساب قديم محمي (إثبات ملكية — بلا شبكة)
+  static String get recoverAccountLink => _s('استعادة حساب محمي', 'Récupérer un compte protégé');
+  static String get recoveryTitle => _s('تأكيد ملكية الحساب', 'Confirmer la propriété du compte');
+  static String get recoveryIntro => _s('هذا الحساب أُنشئ بإصدار قديم لا يمكن التحقق من رمزه على الجهاز، لذلك هو محمي ومقفل حتى تأكيد الملكية. بياناتك ودفترك محفوظان كما هما ولم يُحذف شيء. اطلب «كود إثبات الملكية» من الدعم مع مرجع حسابك، ثم أدخل الكود ورمزاً جديداً.', 'Ce compte a été créé par une ancienne version dont le code ne peut pas être vérifié localement. Vos données sont intactes. Demandez un code de preuve de propriété au support avec la référence de votre compte.');
+  static String get recoveryCodeLabel => _s('كود إثبات الملكية', 'Code de preuve de propriété');
+  static String get recoverySubmit => _s('تأكيد الملكية وتعيين الرمز', 'Confirmer et définir le code');
+  static String get recoveryShowRef => _s('عرض مرجع حسابي للدعم', 'Afficher la référence de mon compte');
+  static String get recoveryRefTitle => _s('مرجع الحساب', 'Référence du compte');
+  static String get recoveryRefBody => _s('أعطِ هذا المرجع للدعم فقط. لا يحتوي أي معلومة سرية، ولا يسمح بالدخول وحده.', 'Communiquez cette référence au support uniquement. Elle ne contient aucun secret et ne permet pas la connexion.');
+  static String get claimSuccessTitle => _s('تم تأكيد الملكية ✓', 'Propriété confirmée ✓');
+  static String get claimOk => _s('تم تأكيد ملكية الحساب وتعيين رمزك الجديد. سجّل الدخول الآن برمزك الجديد. دفترك المالي لم يتغيّر.', 'Propriété confirmée. Connectez-vous avec votre nouveau code. Votre registre est inchangé.');
+  static String get claimNotNeeded => _s('هذا الحساب سليم ولا يحتاج استعادة — سجّل الدخول برمزك العادي.', 'Ce compte est sain : connectez-vous normalement.');
+  static String get claimExpired => _s('انتهت صلاحية كود إثبات الملكية. اطلب كوداً جديداً من الدعم.', 'Le code a expiré. Demandez-en un nouveau au support.');
+  static String get claimUsed => _s('هذا الكود استُعمل من قبل. كل كود يُستعمل مرة واحدة فقط.', 'Ce code a déjà été utilisé. Chaque code est à usage unique.');
+  static String get claimInvalid => _s('كود إثبات الملكية غير صحيح أو لا يخصّ هذا الحساب.', 'Code invalide ou ne correspondant pas à ce compte.');
+  static String get claimPinTooShort => _s('الرمز الجديد قصير جداً (4 أرقام على الأقل).', 'Nouveau code trop court (4 chiffres minimum).');
+  static String get legacyAccountLockedMsg => _s('هذا حساب قديم محمي: رمزه لا يمكن التحقق منه على الجهاز. استخدم «استعادة حساب محمي» لتأكيد الملكية — بياناتك سليمة ولم يُحذف شيء.', 'Compte ancien protégé : son code ne peut pas être vérifié localement. Utilisez « Récupérer un compte protégé ». Vos données sont intactes.');
 }
 

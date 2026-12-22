@@ -79,7 +79,7 @@ void main() {
     expect(await ledger.getOpeningStartDate(), '2026-02-01');
   });
 
-  test('2) التحويل من المحل إلى البيت يخصم من المحل ويضيف للبيت دون تكرار كدخل جديد', () async {
+  test('2) التحويل من المحل إلى البيت يضيف للبيت دون تكرار كدخل جديد (النموذج B)', () async {
     await ledger.saveOpeningBalances(
       shop: 3000,
       home: 1000,
@@ -87,9 +87,16 @@ void main() {
       startDate: '2026-12-01',
     );
 
+    // النموذج B: التاجر يُخرج 800 ثم يعدّ المتبقي في الصندوق = 2200 ويسجّله.
+    await shop.saveDay(
+      date: '2026-12-04',
+      lacisToday: 2200,
+      worker: 0,
+      dailyProfit: 0,
+    );
     await shop.transferToHome(date: '2026-12-04', amount: 800, note: 'تحويل المساء');
 
-    expect(await shop.shopBalance(), 2200);
+    expect(await shop.shopBalance(), 2200, reason: 'لاكيس = المتبقي المُدخل، بلا خصم إضافي');
     expect(await ledger.homeBalance(), 1800);
 
     final homeView = await ledger.homeDayView('2026-12-04');
@@ -99,11 +106,17 @@ void main() {
     final shopView = await shop.getDay('2026-12-04');
     expect(shopView.net, 0); // التحويل وحده لا ينشئ ربحاً وهمياً ولا خسارة
 
-    // رفض تحويل أكبر من رصيد المحل
-    await expectLater(
-      shop.transferToHome(date: '2026-12-04', amount: 5000),
-      throwsA(isA<HesabatiException>()),
+    // تعديل الكاش يحدّث التحويل نفسه بلا تكرار ولا خصم من لاكيس
+    await shop.transferToHome(date: '2026-12-04', amount: 500);
+    expect(await shop.shopBalance(), 2200);
+    expect(await ledger.homeBalance(), 1500);
+    final rows = await (await service.database).query(
+      'transfers',
+      where: "kind = 'shop_to_home' AND date = ?",
+      whereArgs: <Object?>['2026-12-04'],
     );
+    expect(rows, hasLength(1));
+    expect((rows.single['amount'] as num).toDouble(), 500);
   });
 
   test('3) السحب من البنك بوجهاته الثلاث (صندوق البيت / سلع / مصروفات) بلا تكرار حسابات', () async {

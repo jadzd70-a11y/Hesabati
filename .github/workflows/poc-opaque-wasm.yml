@@ -1,0 +1,153 @@
+name: OPAQUE in Edge Runtime — PoC (no APK, no DB)
+
+# Builds the Rust OPAQUE core to wasm, then runs it inside the official
+# Supabase Edge Runtime container and drives the full KE1/KE2/KE3 protocol over
+# HTTP against it. Nothing here touches lib/, android/, the database, the auth
+# users or any release.
+
+on:
+  push:
+    paths:
+      - 'poc/opaque-wasm/**'
+      - 'poc/edge-function/**'
+      - '.github/workflows/poc-opaque-wasm.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write # to commit the built .wasm so the function can load it
+
+concurrency:
+  group: poc-opaque-wasm-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  wasm-in-edge-runtime:
+    name: wasm + Edge Runtime + protocol tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.85'
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: 'poc/opaque-wasm -> target'
+
+      - name: Build the wasm module
+        working-directory: poc/opaque-wasm
+        run: |
+          set -euo pipefail
+          cargo build --release --target wasm32-unknown-unknown 2>&1 | tee /tmp/build.log | tail -n 30
+          cp target/wasm32-unknown-unknown/release/opaque_wasm.wasm ../edge-function/opaque_wasm.wasm
+          ls -l ../edge-function/opaque_wasm.wasm
+          sha256sum ../edge-function/opaque_wasm.wasm
+
+      - name: Commit the wasm asset if it changed
+        run: |
+          set -euo pipefail
+          git config user.name "Hesabati Agent"
+          git config user.email "agent@hesabati.local"
+          git add poc/edge-function/opaque_wasm.wasm
+          if git diff --cached --quiet; then
+            echo "::notice::wasm unchanged"
+          else
+            git commit -m "PoC: build wasm artifact for the Edge Runtime test [skip ci]"
+            git push origin HEAD
+          fi
+
+      - name: Install Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Serve the wasm as a fallback download (host network)
+        run: |
+          set -euo pipefail
+          cd poc/edge-function && nohup python3 -m http.server 9001 >/tmp/http.log 2>&1 &
+          sleep 1
+          curl -fsS http://127.0.0.1:9001/opaque_wasm.wasm -o /dev/null && echo "wasm served"
+
+      - name: Start the Supabase Edge Runtime
+        run: |
+          set -euo pipefail
+          curl -fsS "https://hub.docker.com/v2/repositories/supabase/edge-runtime/tags?page_size=20" \
+            | python3 -c "import sys,json;print(' '.join(t['name'] for t in json.load(sys.stdin)['results']))" \
+            | tee /tmp/tags.log || echo "hub probe failed"
+          docker pull supabase/edge-runtime:v1.81.0 2>&1 | tee /tmp/docker.log | tail -n 5
+          docker run -d --name poc-edge -p 9000:9000 \
+            --add-host=host.docker.internal:host-gateway \
+            -v "$PWD/poc/edge-function:/home/deno/functions/poc-opaque" \
+            -e POC_FLOW_TTL_MS=1500 \
+            -e POC_WASM_URL=http://host.docker.internal:9001/opaque_wasm.wasm \
+            supabase/edge-runtime:v1.81.0 \
+            start --main-service /home/deno/functions/poc-opaque 2>&1 | tee -a /tmp/docker.log
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:9000/opaque/health > /tmp/health.json 2>/dev/null; then
+              cat /tmp/health.json; echo; break
+            fi
+            sleep 2
+            if [ "$i" = "40" ]; then
+              echo "::error::edge runtime did not become healthy"
+              docker logs poc-edge 2>&1 | tail -n 40
+              exit 1
+            fi
+          done
+
+      - name: Run the protocol test client
+        run: |
+          : > /tmp/protocol.log
+          echo "=== independent tests: s_login_start_seeded / s_login_finish_seeded ===" | tee -a /tmp/protocol.log
+          deno run -A poc/opaque-wasm/test/seeded_test.ts \
+            poc/opaque-wasm/target/wasm32-unknown-unknown/release/opaque_wasm.wasm 2>&1 | tee -a /tmp/protocol.log
+          seeded_rc=${PIPESTATUS[0]}
+          echo "seeded_rc=$seeded_rc" | tee -a /tmp/protocol.log
+          echo "=== protocol over HTTP ===" | tee -a /tmp/protocol.log
+          deno run -A poc/edge-function/client_test.ts http://127.0.0.1:9000 1500 2>&1 | tee -a /tmp/protocol.log
+          proto_rc=${PIPESTATUS[0]}
+          echo "protocol_rc=$proto_rc" | tee -a /tmp/protocol.log
+          [ "$seeded_rc" = "0" ] && [ "$proto_rc" = "0" ]
+
+      - name: Publish results / diagnostics
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          {
+            echo "### seeded ops tests"
+            echo '```'
+            tail -n 60 /tmp/seeded.log 2>/dev/null || echo "no seeded log"
+            echo '```'
+            echo "### OPAQUE in Edge Runtime — results"
+            echo '```'
+            cat /tmp/protocol.log 2>/dev/null || echo "no protocol log"
+            echo '```'
+            echo "### cargo build errors"
+            echo '```'
+            grep -aE "^error|^ *\^\^\^|error\[|^ +--> |the following|note: " /tmp/build.log 2>/dev/null | head -n 40 || echo "no build log"
+            echo '```'
+            echo "### docker hub tags"
+            echo '```'
+            cat /tmp/tags.log 2>/dev/null || echo "no tags"
+            echo '```'
+            echo "### docker"
+            echo '```'
+            cat /tmp/docker.log 2>/dev/null || echo "no docker log"
+            echo '```'
+            echo "### edge runtime log (tail)"
+            echo '```'
+            docker logs poc-edge 2>&1 | tail -n 40 || true
+            echo '```'
+            ls -l poc/edge-function/opaque_wasm.wasm 2>/dev/null || true
+            sha256sum poc/edge-function/opaque_wasm.wasm 2>/dev/null || true
+          } > /tmp/body.md
+          gh api -X POST "repos/${{ github.repository }}/commits/${{ github.sha }}/comments" -F body=@/tmp/body.md > /dev/null
+          echo "::notice::results published as a commit comment"
+
+      - name: Stop the runtime
+        if: always()
+        run: docker rm -f poc-edge || true

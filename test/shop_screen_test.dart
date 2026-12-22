@@ -59,7 +59,7 @@ void main() {
 
     // 1) الخلفية العامة كريمية فاتحة وليست خضراء داكنة
     final shopScaffold = tester.widget<Scaffold>(find.byType(Scaffold).first);
-    expect(shopScaffold.backgroundColor, equals(const Color(0xFFF5F0E3)));
+    expect(shopScaffold.backgroundColor, equals(kIvory));
 
     // 2) جميع بطاقات صفحة المحل المطلوبة ظاهرة فعلاً
     expect(find.text('مجموع لاكيس اليوم'), findsOneWidget);
@@ -68,12 +68,12 @@ void main() {
     expect(find.text('أجرة العامل الأسبوعية'), findsAtLeastNWidgets(1));
     expect(find.text('مصاريف المحل'), findsAtLeastNWidgets(1));
     expect(find.text('مشتريات السلع'), findsAtLeastNWidgets(1));
-    expect(find.text('الربح الصافي'), findsOneWidget);
+    expect(find.text('دخل اليوم (مبيعات)'), findsOneWidget);
 
-    // صافي الربح = (3400 + 800 + 420 + 1200 + 0) - 2850 = 2970.00 DH
+    // دخل اليوم = (3400 + 800 + 420 + 1200 + 0) - 2850 = 2970.00 DH
     expect(find.text(fmtMoney(2970)), findsOneWidget);
 
-    // 3) تعديل «مجموع لاكيس اليوم» وتحديث الربح الصافي حياً
+    // 3) تعديل «مجموع لاكيس اليوم» وتحديث دخل اليوم حياً
     await tester.tap(find.text('مجموع لاكيس اليوم'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
@@ -89,7 +89,7 @@ void main() {
     });
     await tester.pump();
 
-    // صافي الربح الجديد = (3600 + 800 + 420 + 1200 + 0) - 2850 = 3170.00 DH
+    // دخل اليوم الجديد = (3600 + 800 + 420 + 1200 + 0) - 2850 = 3170.00 DH
     expect(find.text(fmtMoney(3170)), findsOneWidget);
 
     // إنهاء مؤقتات SnackBar ومؤقت تحذير sqflite_common (10 ثوانٍ)

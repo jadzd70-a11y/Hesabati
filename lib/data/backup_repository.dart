@@ -5,18 +5,46 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
 import 'app_database.dart';
+import 'backup_crypto.dart';
 
 /// حصيلة الاسترجاع — نوع المصدر ومسار نسخة الأمان الحقيقية القابلة للاسترجاع
 class RestoreResult {
   final String source; // 'json' أو 'sqlite'
   final String safetyBackupPath;
-  const RestoreResult({required this.source, required this.safetyBackupPath});
+
+  /// عدد السجلات لكل جدول **بعد** الاسترجاع ومطابقته مع النسخة (تحقّق فعلي، لا تقدير)
+  final Map<String, int> tableCounts;
+
+  const RestoreResult({
+    required this.source,
+    required this.safetyBackupPath,
+    this.tableCounts = const <String, int>{},
+  });
 }
 
 /// النسخ الاحتياطي والاسترجاع الآمن — SQLite كاملة (مع WAL) أو JSON مقروءة ومتوافقة عكسياً
 class BackupRepository {
   final DatabaseService _service;
-  BackupRepository(this._service);
+
+  /// خطّاف للاختبارات فقط: يُنفّذ بعد استبدال قاعدة البيانات لاختبار التراجع.
+  final Future<void> Function()? _afterReplaceForTest;
+
+  /// مصدر مفتاح الجهاز (الافتراضي: مفتاح قاعدة البيانات الحالي).
+  /// قابل للحقن في الاختبارات كي لا نلمس المفتاح الحقيقي.
+  final String? Function() _deviceKeyProvider;
+
+  BackupRepository(
+    this._service, {
+    Future<void> Function()? afterReplaceForTest,
+    String? Function()? deviceKeyProvider,
+  })  : _afterReplaceForTest = afterReplaceForTest,
+        _deviceKeyProvider =
+            deviceKeyProvider ?? (() => DatabaseService.encryptionPassword);
+
+  String? get _deviceKey {
+    final key = _deviceKeyProvider();
+    return (key == null || key.isEmpty) ? null : key;
+  }
 
   static const List<String> _tables = DatabaseService.ledgerTables;
 
@@ -33,7 +61,9 @@ class BackupRepository {
     await for (final entity in dir.list(followLinks: false)) {
       if (entity is File) {
         final name = p.basename(entity.path);
-        if (name.startsWith('hesabati_safety_') && name.endsWith('.db')) {
+        final isSafety = name.startsWith('hesabati_safety_') &&
+            (name.endsWith('.db') || name.endsWith('.db.enc'));
+        if (isSafety) {
           final len = await entity.length();
           if (len >= 100) {
             files.add(entity);
@@ -53,10 +83,26 @@ class BackupRepository {
     final targetDir = safetyDir ?? defaultSafetyDirectory();
     await Directory(targetDir).create(recursive: true);
 
-    final safetyPath = await _uniqueSafetyPath(targetDir);
-    await exportDatabaseTo(safetyPath, allowVacuumInto: allowVacuumInto);
-    await DatabaseService.validateSqliteFile(safetyPath, requireLedgerTables: true);
-    return safetyPath;
+    final plainPath = await _uniqueSafetyPath(targetDir);
+    await exportDatabaseTo(plainPath, allowVacuumInto: allowVacuumInto);
+    await DatabaseService.validateSqliteFile(plainPath, requireLedgerTables: true);
+
+    // على الأجهزة المشفّرة (SQLCipher): لا نُبقي نسخة أمان **صريحة** على القرص،
+    // لأن ذلك يُبطل التشفير عند السكون. تُشفَّر النسخة بمفتاح الجهاز نفسه
+    // (نفس المفتاح المستخدم لفتح القاعدة — لا مفتاح جديد ولا تغيير في المفاتيح).
+    final deviceKey = _deviceKey;
+    if (deviceKey == null) {
+      return plainPath;
+    }
+    final encPath = '$plainPath.enc';
+    await BackupCrypto.encryptFile(
+      sourcePath: plainPath,
+      targetPath: encPath,
+      password: deviceKey,
+    );
+    final plain = File(plainPath);
+    if (await plain.exists()) await plain.delete();
+    return encPath;
   }
 
   /// استرجاع نسخة أمان سابقة بأمان تام مع الحفاظ على ملف نسخة الأمان نفسه دون مسح أو تعديل
@@ -64,12 +110,51 @@ class BackupRepository {
     String safetyFilePath, {
     String? safetyDir,
   }) async {
-    await DatabaseService.validateSqliteFile(safetyFilePath, requireLedgerTables: true);
-    final preRestoreSafety = await createSafetyBackup(safetyDir: safetyDir);
-    await _service.replaceWithFile(safetyFilePath);
-    final db = await _service.database;
-    await _service.audit(db, 'meta', 'restore_safety', 'safety from ${p.basename(safetyFilePath)}');
-    return RestoreResult(source: 'sqlite', safetyBackupPath: preRestoreSafety);
+    var sourcePath = safetyFilePath;
+    Directory? tempDir;
+    // نسخة أمان مشفّرة بمفتاح الجهاز: تُفكّ إلى ملف مؤقت صريح قبل التحقق والاستبدال.
+    if (safetyFilePath.endsWith('.enc')) {
+      final deviceKey = _deviceKey;
+      if (deviceKey == null) {
+        throw const HesabatiException(
+          'نسخة الأمان مشفّرة ومفتاح هذا الجهاز غير متاح — لا يمكن استرجاعها هنا',
+        );
+      }
+      tempDir = await Directory.systemTemp.createTemp('hesabati_safety_dec_');
+      final tmpPath = p.join(tempDir.path, 'safety.db');
+      await BackupCrypto.decryptFile(
+        sourcePath: safetyFilePath,
+        targetPath: tmpPath,
+        password: deviceKey,
+      );
+      sourcePath = tmpPath;
+    }
+    try {
+      await DatabaseService.validateSqliteFile(sourcePath, requireLedgerTables: true);
+      final safetyCounts = await DatabaseService.tableCountsOfFile(sourcePath);
+      final preRestoreSafety = await createSafetyBackup(safetyDir: safetyDir);
+      await _service.replaceWithFile(sourcePath);
+      final db = await _service.database;
+      await _service.audit(db, 'meta', 'restore_safety', 'safety from ${p.basename(safetyFilePath)}', syncOp: false);
+      final afterCounts = await _service.tableCounts();
+      _verifyCounts(
+        stage: 'تحقّق ما بعد استرجاع نسخة الأمان',
+        expected: safetyCounts,
+        actual: afterCounts,
+        allowAuditRow: true,
+      );
+      return RestoreResult(
+        source: 'sqlite',
+        safetyBackupPath: preRestoreSafety,
+        tableCounts: afterCounts,
+      );
+    } finally {
+      if (tempDir != null) {
+        try {
+          if (await tempDir.exists()) await tempDir.delete(recursive: true);
+        } catch (_) {}
+      }
+    }
   }
 
   /// تصدير نسخة JSON مقروءة من كل الجداول بطريقة ذرية (ملف مؤقت ثم استبدال)
@@ -119,16 +204,99 @@ class BackupRepository {
     );
   }
 
+  /// تصدير JSON مشفّر بكلمة مرور المستخدم (الملف الناتج يُفكّ بهذه الكلمة فقط).
+  Future<void> exportEncryptedJsonTo(
+    String path, {
+    required String password,
+    int iterations = BackupCrypto.defaultIterations,
+  }) async {
+    final tmp = '$path.plain.${DateTime.now().microsecondsSinceEpoch}';
+    try {
+      await exportJsonTo(tmp);
+      await BackupCrypto.encryptFile(
+        sourcePath: tmp,
+        targetPath: path,
+        password: password,
+        iterations: iterations,
+      );
+    } finally {
+      final f = File(tmp);
+      if (await f.exists()) await f.delete();
+    }
+  }
+
+  /// تصدير قاعدة SQLite كاملة مشفّرة: تُؤخذ لقطة متسقة، تُشفّر، ثم تُمحى اللقطة الصريحة.
+  Future<void> exportEncryptedDatabaseTo(
+    String path, {
+    required String password,
+    int iterations = BackupCrypto.defaultIterations,
+  }) async {
+    final tmp = '$path.plain.${DateTime.now().microsecondsSinceEpoch}';
+    try {
+      await exportDatabaseTo(tmp);
+      await DatabaseService.validateSqliteFile(tmp, requireLedgerTables: true);
+      await BackupCrypto.encryptFile(
+        sourcePath: tmp,
+        targetPath: path,
+        password: password,
+        iterations: iterations,
+      );
+    } finally {
+      final f = File(tmp);
+      if (await f.exists()) await f.delete();
+    }
+  }
+
   /// استرجاع من ملف (.db / .sqlite / .json) — ينشئ نسخة أمان حقيقية أولاً، ويتحقق بالكامل قبل الاستبدال،
   /// ويتراجع تلقائياً لنسخة الأمان عند وقوع أي خطأ أثناء التنفيذ.
   Future<RestoreResult> restoreFromFile(
     String path, {
     String? safetyDir,
+    String? password,
   }) async {
-    final source = File(path);
+    var source = File(path);
     if (!await source.exists()) {
       throw HesabatiException('الملف غير موجود: $path');
     }
+
+    // ملف مشفّر: يُفكّ إلى ملف مؤقت أولاً، ثم يمضي المسار العادي كما هو.
+    File? decrypted;
+    if (await BackupCrypto.isEncryptedFile(path)) {
+      if (password == null || password.isEmpty) {
+        throw const HesabatiException('هذه نسخة مشفّرة — أدخل كلمة المرور لفكّها');
+      }
+      final tmp = File(
+        '${Directory.systemTemp.path}/hesabati_restore_'
+        '${DateTime.now().microsecondsSinceEpoch}.tmp',
+      );
+      try {
+        await BackupCrypto.decryptFile(
+          sourcePath: path,
+          targetPath: tmp.path,
+          password: password,
+        );
+      } catch (e) {
+        if (await tmp.exists()) await tmp.delete();
+        throw HesabatiException('$e');
+      }
+      decrypted = tmp;
+      source = tmp;
+      path = tmp.path;
+    }
+    try {
+      return await _restoreFromPlainFile(source, path, safetyDir: safetyDir);
+    } finally {
+      if (decrypted != null && await decrypted.exists()) {
+        await decrypted.delete();
+      }
+    }
+  }
+
+  Future<RestoreResult> _restoreFromPlainFile(
+    File source,
+    String path, {
+    String? safetyDir,
+  }) async {
     final length = await source.length();
     if (length == 0) {
       throw const HesabatiException('ملف النسخة الاحتياطية فارغ');
@@ -140,10 +308,13 @@ class BackupRepository {
     // 1) تحديد نوع الملف بدقة من الترويسة الفعلية والامتداد
     final detectedKind = await _detectBackupKind(source);
 
-    // 2) إنشاء نسخة أمان حقيقية قابلة للاسترجاع فعلياً وحفظها في المجلد الدائم قبل أي تعديل
+    // 2) عدد سجلات الوضع الحالي **قبل** أي تعديل: أساس التحقق من التراجع
+    final beforeCounts = await _service.tableCounts();
+
+    // 3) نسخة أمان حقيقية قابلة للاسترجاع فعلياً وحفظها في المجلد الدائم قبل أي تعديل
     final safetyPath = await createSafetyBackup(safetyDir: safetyDir);
 
-    // 3) التحقق الكامل المسبق ثم التنفيذ مع تراجع تلقائي مضمون لنسخة الأمان إذا وقع أي خلل
+    // 4) التحقق الكامل المسبق ثم التنفيذ مع تراجع مضمون ومُتحقَّق منه
     var mutated = false;
     try {
       if (detectedKind == 'json') {
@@ -151,23 +322,145 @@ class BackupRepository {
         final validatedTables = await _prepareValidatedJsonRows(path, db);
         mutated = true;
         await _applyValidatedJsonRows(db, validatedTables);
-        return RestoreResult(source: 'json', safetyBackupPath: safetyPath);
+        await _afterReplaceForTest?.call();
+        final afterCounts = await _service.tableCounts();
+        _verifyCounts(
+          stage: 'تحقّق ما بعد الاسترجاع (JSON)',
+          expected: <String, int>{
+            for (final entry in validatedTables.entries)
+              entry.key: entry.value.length,
+          },
+          actual: afterCounts,
+          allowAuditRow: true,
+        );
+        return RestoreResult(
+          source: 'json',
+          safetyBackupPath: safetyPath,
+          tableCounts: afterCounts,
+        );
       }
 
       await DatabaseService.validateSqliteFile(path, requireLedgerTables: true);
+      final backupCounts = await DatabaseService.tableCountsOfFile(path);
       mutated = true;
       await _service.replaceWithFile(path);
+      await _afterReplaceForTest?.call();
       final db = await _service.database;
-      await _service.audit(db, 'meta', 'restore', 'sqlite from ${p.basename(path)}');
-      return RestoreResult(source: 'sqlite', safetyBackupPath: safetyPath);
+      await _service.audit(db, 'meta', 'restore', 'sqlite from ${p.basename(path)}', syncOp: false);
+
+      // 5) تحقّق فعلي من عدد سجلات كل جدول بعد الاسترجاع مقابل النسخة
+      final afterCounts = await _service.tableCounts();
+      _verifyCounts(
+        stage: 'تحقّق ما بعد الاسترجاع',
+        expected: backupCounts,
+        actual: afterCounts,
+        allowAuditRow: true,
+      );
+      return RestoreResult(
+        source: 'sqlite',
+        safetyBackupPath: safetyPath,
+        tableCounts: afterCounts,
+      );
     } catch (e) {
       if (mutated) {
         try {
-          await _service.replaceWithFile(safetyPath);
-        } catch (_) {}
+          await _rollbackToSafety(safetyPath, beforeCounts);
+        } catch (rollbackError) {
+          throw HesabatiException(
+            'فشل الاسترجاع ($e)، وتعذّر إرجاع نسخة الأمان آلياً ($rollbackError). '
+            'نسخة الأمان محفوظة كما هي: ${p.basename(safetyPath)}',
+          );
+        }
+        if (e is HesabatiException) {
+          throw HesabatiException('${e.message} — أُعيدت نسخة الأمان الأصلية وتحقّقنا من أعدادها');
+        }
+        throw HesabatiException(
+          'فشل الاسترجاع وتمّ إرجاع نسخة الأمان الأصلية والتحقق من أعداد سجلاتها: $e',
+        );
       }
       if (e is HesabatiException) rethrow;
       throw HesabatiException('فشل الاسترجاع وتم الحفاظ على بياناتك الأصلية بأمان: $e');
+    }
+  }
+
+  /// يقارن عدد السجلات المتوقّع بالفعلي لكل جدول دفتر.
+  ///
+  /// [allowAuditRow] يسمح بفارق صف واحد في `audit_log` لأن التطبيق يسجّل حدث
+  /// الاسترجاع نفسه **بعد** الاستبدال (سطر واحد فقط، لا أكثر).
+  void _verifyCounts({
+    required String stage,
+    required Map<String, int> expected,
+    required Map<String, int> actual,
+    bool allowAuditRow = false,
+  }) {
+    final diffs = <String>[];
+    for (final table in _tables) {
+      final want = expected[table] ?? 0;
+      final got = actual[table] ?? 0;
+      final allowance = allowAuditRow && table == 'audit_log' ? 1 : 0;
+      if (got != want && got != want + allowance) {
+        diffs.add('$table: متوقع $want · فعلي $got');
+      }
+    }
+    if (diffs.isNotEmpty) {
+      throw HesabatiException('$stage — فرق في عدد السجلات: ${diffs.join(' · ')}');
+    }
+  }
+
+  /// إرجاع نسخة الأمان **فعلياً** بعد فشل الاسترجاع، والتحقق من أعداد السجلات.
+  ///
+  /// يعمل مع النسخ الصريحة `*.db` والنسخ المشفّرة `*.db.enc` (بمفتاح الجهاز نفسه،
+  /// بلا أي مفتاح جديد): يفكّها إلى ملف مؤقت، يتحقق منها، يستبدل، ثم يقارن
+  /// الأعداد بما كان قبل الاسترجاع.
+  Future<void> _rollbackToSafety(
+    String safetyPath,
+    Map<String, int> beforeCounts,
+  ) async {
+    var sourcePath = safetyPath;
+    Directory? tempDir;
+    try {
+      final isEncrypted = safetyPath.endsWith('.enc') ||
+          await BackupCrypto.isEncryptedFile(safetyPath);
+      if (isEncrypted) {
+        final deviceKey = _deviceKey;
+        if (deviceKey == null) {
+          throw const HesabatiException(
+            'نسخة الأمان مشفّرة بمفتاح الجهاز وهذا المفتاح غير متاح الآن',
+          );
+        }
+        tempDir = await Directory.systemTemp.createTemp('hesabati_rollback_');
+        final tmpPath = p.join(tempDir.path, 'safety.db');
+        await BackupCrypto.decryptFile(
+          sourcePath: safetyPath,
+          targetPath: tmpPath,
+          password: deviceKey,
+        );
+        sourcePath = tmpPath;
+      }
+      await DatabaseService.validateSqliteFile(sourcePath, requireLedgerTables: true);
+      await _service.replaceWithFile(sourcePath);
+
+      // التحقق من أن البيانات الأصلية رجعت فعلاً وبنفس الأعداد
+      final afterCounts = await _service.tableCounts();
+      final diffs = <String>[];
+      for (final table in _tables) {
+        final before = beforeCounts[table] ?? 0;
+        final after = afterCounts[table] ?? 0;
+        if (before != after) {
+          diffs.add('$table: قبل $before · بعد $after');
+        }
+      }
+      if (diffs.isNotEmpty) {
+        throw HesabatiException(
+          'التراجع أُعيد لكن أعداد السجلات لا تطابق ما قبل الاسترجاع: ${diffs.join(' · ')}',
+        );
+      }
+    } finally {
+      if (tempDir != null) {
+        try {
+          if (await tempDir.exists()) await tempDir.delete(recursive: true);
+        } catch (_) {}
+      }
     }
   }
 
@@ -395,7 +688,7 @@ class BackupRepository {
           await txn.insert(table, row);
         }
       }
-      await _service.audit(txn, 'meta', 'restore', 'json restore');
+      await _service.audit(txn, 'meta', 'restore', 'json restore', syncOp: false);
     });
   }
 

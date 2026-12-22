@@ -1,0 +1,243 @@
+name: OPAQUE — Rust FFI from Dart on Android (no APK release)
+
+# المرحلة 2: يبني نواة Rust كـ.so (arm64-v8a + x86_64 للمحاكي)، ويستهلكها من Dart
+# عبر dart:ffi داخل APK تجريبي على محاكي Android حقيقي. لا يُصدر أي APK للنشر.
+
+on:
+  push:
+    paths:
+      - 'lib/crypto/opaque_ffi.dart'
+      - 'integration_test/**'
+      - 'poc/opaque-poc/**'
+      - '.github/workflows/poc-opaque-dart.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: poc-opaque-dart-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ffi-on-android:
+    name: dart:ffi على محاكي Android
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.85'
+          targets: 'aarch64-linux-android,x86_64-linux-android'
+
+      - uses: nttld/setup-ndk@v1
+        id: ndk
+        with:
+          ndk-version: r28
+          link-to-sdk: true
+
+      - name: Build the native library for both ABIs
+        working-directory: poc/opaque-poc
+        env:
+          NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          set +e
+          BIN="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          LOG=/tmp/cargo.log
+          : > "$LOG" 
+
+          # arm64-v8a (الهواتف)
+          mkdir -p ../../android/app/src/main/jniLibs/arm64-v8a
+          env CC_aarch64_linux_android="$BIN/aarch64-linux-android24-clang" \
+              AR_aarch64_linux_android="$BIN/llvm-ar" \
+              CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$BIN/aarch64-linux-android24-clang" \
+              cargo build --release --target aarch64-linux-android >> "$LOG" 2>&1
+          rc=$?
+          if [ "$rc" != "0" ]; then cat "$LOG"; echo "cargo_rc=$rc" >> "$LOG"; exit $rc; fi
+          cp target/aarch64-linux-android/release/libopaque_poc.so \
+             ../../android/app/src/main/jniLibs/arm64-v8a/libopaque_poc.so
+
+          # x86_64 (المحاكي في CI)
+          mkdir -p ../../android/app/src/main/jniLibs/x86_64
+          env CC_x86_64_linux_android="$BIN/x86_64-linux-android24-clang" \
+              AR_x86_64_linux_android="$BIN/llvm-ar" \
+              CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$BIN/x86_64-linux-android24-clang" \
+              cargo build --release --target x86_64-linux-android >> "$LOG" 2>&1
+          rc=$?
+          if [ "$rc" != "0" ]; then cat "$LOG"; echo "cargo_rc=$rc" >> "$LOG"; exit $rc; fi
+          cp target/x86_64-linux-android/release/libopaque_poc.so \
+             ../../android/app/src/main/jniLibs/x86_64/libopaque_poc.so
+
+          ls -l ../../android/app/src/main/jniLibs/*/libopaque_poc.so
+          sha256sum ../../android/app/src/main/jniLibs/*/libopaque_poc.so
+
+      - name: Publish cargo output
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          {
+            echo "### cargo build log"
+            echo '```'
+            tail -n 120 /tmp/cargo.log 2>/dev/null || echo "no cargo log"
+            echo '```'
+          } > /tmp/body.md
+          gh api -X POST "repos/${{ github.repository }}/commits/${{ github.sha }}/comments" -F body=@/tmp/body.md > /dev/null || true
+
+      - name: Verify 16 KB page compatibility (arm64)
+        working-directory: poc/opaque-poc
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import struct, sys
+          so = "../../android/app/src/main/jniLibs/arm64-v8a/libopaque_poc.so"
+          data = open(so, "rb").read()
+          assert data[:4] == b"\x7fELF" and data[4] == 2, "not ELF64"
+          e_phoff, = struct.unpack_from("<Q", data, 0x20)
+          e_phentsize, e_phnum = struct.unpack_from("<HH", data, 0x36)
+          aligns = []
+          for i in range(e_phnum):
+              off = e_phoff + i * e_phentsize
+              p_type, = struct.unpack_from("<I", data, off)
+              p_align, = struct.unpack_from("<Q", data, off + 0x30)
+              if p_type == 1:
+                  aligns.append(p_align)
+          print("PT_LOAD p_align:", [hex(a) for a in aligns])
+          if min(aligns) < 0x4000:
+              print("::error::not 16 KB aligned")
+              sys.exit(1)
+          print("::notice::16 KB page compatible")
+          PY
+
+      - name: Enable Android SDK & Flutter
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          channel: stable
+          cache: true
+
+      - name: Resolve dependencies
+        run: flutter pub get
+
+      - name: Enable KVM for the emulator
+        run: |
+          set -euo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm || true
+          echo "kvm_ready=$([ -e /dev/kvm ] && echo yes || echo no)" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Toolchain facts (before the emulator)
+        run: |
+          set -x
+          which flutter dart adb java || true
+          flutter --version || true
+          adb version || true
+          grep -nE 'minSdk|targetSdk|compileSdk' android/app/build.gradle.kts || true
+
+      - name: Boot an Android emulator (manual, fully logged)
+        id: emu
+        run: |
+          set -x
+          LOG="$GITHUB_WORKSPACE/ffi.log"
+          : > "$LOG"
+          exec > >(tee -a "$LOG") 2>&1
+
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Android/Sdk}}"
+          export PATH="$SDK/platform-tools:$SDK/emulator:$PATH"
+          ADB="$SDK/platform-tools/adb"
+          # avdmanager يكتب في $XDG_CONFIG_HOME بينما emulator يقرأ من
+          # $ANDROID_AVD_HOME — نثبّت المسار الواحد لكليهما.
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME"
+          echo "SDK=$SDK"; echo "PATH=$PATH"; "$ADB" version || true
+          echo "kvm=$([ -e /dev/kvm ] && echo yes || echo no)"; ls -l /dev/kvm || true
+          SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          AVDMANAGER="$SDK/cmdline-tools/latest/bin/avdmanager"
+          EMULATOR="$SDK/emulator/emulator"
+          ls -l "$SDKMANAGER" "$AVDMANAGER" "$EMULATOR" || true
+
+          echo "=== installing system image ==="
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" "platform-tools" "emulator" "system-images;android-30;google_apis;x86_64" 2>&1 | tail -5
+
+          echo "=== creating AVD ==="
+          echo "no" | "$AVDMANAGER" create avd -n ci30 -k "system-images;android-30;google_apis;x86_64" -p "$ANDROID_AVD_HOME/ci30.avd" --force || true
+          "$AVDMANAGER" list avd || true
+          echo "=== emulator -list-avds ==="
+          "$EMULATOR" -list-avds || true
+          ls -l "$ANDROID_AVD_HOME" || true
+
+          echo "=== starting emulator ==="
+          ACCEL="auto"; [ -e /dev/kvm ] || ACCEL="off"
+          nohup "$EMULATOR" -avd ci30 -no-window -no-audio -no-boot-anim \
+            -gpu swiftshader_indirect -no-snapshot -accel "$ACCEL" \
+            -memory 2048 > /tmp/emulator.log 2>&1 &
+          echo "emulator_pid=$!"
+
+          "$ADB" start-server
+          echo "=== waiting for boot (max 900s) ==="
+          ok=0
+          for i in $(seq 1 180); do
+            state="$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')"
+            if [ "$state" = "1" ]; then ok=1; echo "booted after $((i*5))s"; break; fi
+            sleep 5
+          done
+          if [ "$ok" != "1" ]; then
+            echo "::error::emulator did not boot"
+            tail -n 80 /tmp/emulator.log
+            "$ADB" devices || true
+            exit 1
+          fi
+          "$ADB" devices
+          flutter devices
+
+          echo "=== running the Dart FFI test on the emulator ==="
+          set +e
+          flutter test integration_test/opaque_ffi_test.dart integration_test/opaque_split_test.dart integration_test/app_auth_flow_test.dart integration_test/mk_recovery_test.dart integration_test/full_cycle_test.dart integration_test/entities_sync_test.dart -d emulator-5554 --reporter expanded
+          rc=$?
+          set -e
+          echo "flutter_test_exit_code=$rc"
+          tail -n 40 /tmp/emulator.log >> "$LOG" || true
+          exit "$rc"
+
+      - name: Publish the real log (summary + commit comment)
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          LOG="$GITHUB_WORKSPACE/ffi.log"
+          [ -f "$LOG" ] || echo "ffi.log was never created (the emulator script did not run)" > "$LOG"
+          {
+            echo "## dart:ffi on Android - real log"
+            echo '```'
+            tail -n 120 "$LOG"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### dart:ffi on Android - log"
+            echo '```'
+            tail -n 300 "$LOG"
+            echo '```'
+            ls -l android/app/src/main/jniLibs/*/libopaque_poc.so || true
+          } > /tmp/body.md
+          gh api -X POST "repos/${{ github.repository }}/commits/${{ github.sha }}/comments" -F body=@/tmp/body.md > /dev/null || true
+
+      - name: Upload the log as an artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dart-ffi-android-log
+          path: ffi.log
+          retention-days: 14
