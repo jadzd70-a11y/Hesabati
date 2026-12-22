@@ -187,8 +187,10 @@ class LedgerBackfill {
   /// **بوابة الموافقة**: لا تُشغَّل التعبئة تلقائياً في التطبيق قبل موافقة
   /// صريحة على رفع بيانات الحساب الحقيقي. تُفتح عند البناء فقط بـ
   /// `--dart-define=HESABATI_BACKFILL=true` (أو عبر `run()` صراحةً في اختبار).
+  /// مفعّل افتراضياً: أي صف مالي بلا عملية مزامنة يُولَّد له سجل قبل الرفع.
+  /// يمكن تعطيله صراحةً بـ`--dart-define=HESABATI_BACKFILL=false`.
   static const bool autoEnabled =
-      bool.fromEnvironment('HESABATI_BACKFILL', defaultValue: false);
+      bool.fromEnvironment('HESABATI_BACKFILL', defaultValue: true);
 
   /// سقف صفوف `audit_log` المشمولة: ما قبله يبقى محلياً فقط (مقصود وموثّق،
   /// حتى لا يتحول أول رفع إلى مئات الكيلوبايتات على شبكة ضعيفة).

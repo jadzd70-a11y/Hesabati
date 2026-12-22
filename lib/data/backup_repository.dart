@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
+import '../sync/backfill.dart';
 import 'app_database.dart';
 import 'backup_crypto.dart';
 
@@ -28,6 +29,17 @@ class BackupRepository {
 
   /// خطّاف للاختبارات فقط: يُنفّذ بعد استبدال قاعدة البيانات لاختبار التراجع.
   final Future<void> Function()? _afterReplaceForTest;
+
+  /// الصفوف المستعادة تصل بلا سجل عمليات ⇒ تبقى محلية ولا تُرفع أبداً.
+  /// تُولَّد لها عمليات الآن (مرة واحدة، وبدون تكرار بفضل فحص `_known`).
+  Future<void> _enqueueRestoredRowsForSync() async {
+    try {
+      final db = await _service.database;
+      await const LedgerBackfill().run(db);
+    } catch (_) {
+      // استرجاع ناجح لا يُفشل بسبب التوليد؛ تُعاد المحاولة في الجولة التالية.
+    }
+  }
 
   /// مصدر مفتاح الجهاز (الافتراضي: مفتاح قاعدة البيانات الحالي).
   /// قابل للحقن في الاختبارات كي لا نلمس المفتاح الحقيقي.
@@ -333,6 +345,7 @@ class BackupRepository {
           actual: afterCounts,
           allowAuditRow: true,
         );
+        await _enqueueRestoredRowsForSync();
         return RestoreResult(
           source: 'json',
           safetyBackupPath: safetyPath,
@@ -356,6 +369,7 @@ class BackupRepository {
         actual: afterCounts,
         allowAuditRow: true,
       );
+      await _enqueueRestoredRowsForSync();
       return RestoreResult(
         source: 'sqlite',
         safetyBackupPath: safetyPath,

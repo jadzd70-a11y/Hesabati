@@ -359,24 +359,45 @@ class LedgerRepository {
           throw HesabatiException('رصيد الصندوق غير كافٍ — المتوفر ${(home + oldAmount).toStringAsFixed(2)} DH');
         }
       }
+      final cleanNote = note == null || note.trim().isEmpty ? null : note.trim();
       await txn.update(
         'transfers',
-        {
-          'amount': value,
-          'note': note == null || note.trim().isEmpty ? null : note.trim(),
-        },
+        {'amount': value, 'note': cleanNote},
         where: 'id = ?',
         whereArgs: [id],
       );
       await _service.audit(txn, 'transfers', 'update', 'id=$id kind=$kind amount=$value');
+      // كان هذا الموضع بلا سجل مزامنة ⇒ تعديل التحويل يبقى على هذا الجهاز فقط.
+      final beforeTransfer = Map<String, Object?>.from(rows.first);
+      final transferUuid = (beforeTransfer['uuid'] as String?)?.trim();
+      await _recorder.record(
+        txn,
+        entity: 'transfers',
+        entityKey: (transferUuid == null || transferUuid.isEmpty) ? 'id:$id' : transferUuid,
+        type: OpType.update,
+        before: beforeTransfer,
+        after: <String, Object?>{...beforeTransfer, 'amount': value, 'note': cleanNote},
+      );
     });
   }
 
   Future<void> deleteTransferEntry(int id) async {
     final db = await _service.database;
     await db.transaction((txn) async {
+      final rows = await txn.query('transfers', where: 'id = ?', whereArgs: [id], limit: 1);
+      if (rows.isEmpty) return;
+      final before = Map<String, Object?>.from(rows.first);
       await txn.delete('transfers', where: 'id = ?', whereArgs: [id]);
       await _service.audit(txn, 'transfers', 'delete', 'id=$id');
+      // الحذف بلا عملية مزامنة كان يعني عودة الصف من السحابة بعد إعادة التثبيت.
+      final uuid = (before['uuid'] as String?)?.trim();
+      await _recorder.record(
+        txn,
+        entity: 'transfers',
+        entityKey: (uuid == null || uuid.isEmpty) ? 'id:$id' : uuid,
+        type: OpType.delete,
+        before: before,
+      );
     });
   }
 

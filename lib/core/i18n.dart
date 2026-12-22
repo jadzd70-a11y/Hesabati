@@ -326,7 +326,7 @@ class S {
   static String get bankOpOutToExpenses => _s('سحب — مصروفات', 'Retrait — dépenses');
 
   // الأرصدة الافتتاحية
-  static String get openingBalancesTitle => _s('الأرصدة الإفتتاحية', 'Soldes d’ouverture');
+  static String get openingBalancesTitle => _s('الأرصدة الافتتاحية', 'Soldes d’ouverture');
   static String get openingBalancesNotice => _s('تُسجل هذه الأرصدة مرة واحدة\nويمكنك تعديلها لاحقاً', 'Ces soldes sont enregistrés une seule fois\net restent modifiables ultérieurement');
   static String get openingShopLabel => _s('الرصيد الافتتاحي للمحل', 'Solde d’ouverture boutique');
   static String get openingHomeLabel => _s('الرصيد الافتتاحي للبيت', 'Solde d’ouverture maison');
