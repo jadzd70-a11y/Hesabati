@@ -382,9 +382,13 @@ void main() {
     );
     await _pumpRealAsync(tester, steps: 10);
 
-    await tester.ensureVisible(find.text(S.backupDataItem));
+    await tester.ensureVisible(find.text(S.secBackupRestore));
     await tester.pump(const Duration(milliseconds: 100));
-    await tester.tap(find.text(S.backupDataItem));
+    await tester.tap(find.text(S.secBackupRestore));
+    await _pumpRealAsync(tester, steps: 4);
+    // قسم «النسخ الاحتياطي والاستعادة» يفتح لوحة اختيار: نسخة أم استعادة.
+    await tester.tap(find.text(S.backupNowAction));
+    await _pumpRealAsync(tester, steps: 4);
     // كلمة المرور اختيارية: تُترك فارغة ⇒ تحذير + تأكيد صريح لنسخة .db عادية.
     await _confirmPlainBackupPasswordDialog(tester);
     await _pumpUntil(tester, () => find.text(S.saveDbToPhoneBtn).evaluate().isNotEmpty);
@@ -408,9 +412,13 @@ void main() {
     expect(find.text(S.successModalTitle), findsNothing);
 
     // 2) سيناريو الحفظ الفعلي في الهاتف: تظهر نافذة النجاح مع اسم ملف .db المحفوظ
-    await tester.ensureVisible(find.text(S.backupDataItem));
+    await tester.ensureVisible(find.text(S.secBackupRestore));
     await tester.pump(const Duration(milliseconds: 100));
-    await tester.tap(find.text(S.backupDataItem));
+    await tester.tap(find.text(S.secBackupRestore));
+    await _pumpRealAsync(tester, steps: 4);
+    // قسم «النسخ الاحتياطي والاستعادة» يفتح لوحة اختيار: نسخة أم استعادة.
+    await tester.tap(find.text(S.backupNowAction));
+    await _pumpRealAsync(tester, steps: 4);
     await _confirmPlainBackupPasswordDialog(tester);
     await _pumpUntil(tester, () => find.text(S.saveDbToPhoneBtn).evaluate().isNotEmpty);
 
@@ -426,9 +434,13 @@ void main() {
     await _pumpUntil(tester, () => find.text(S.successModalTitle).evaluate().isEmpty);
 
     // 3) سيناريو المشاركة الحالية: تبقى تعمل وتفتح المشاركة بنجاح
-    await tester.ensureVisible(find.text(S.backupDataItem));
+    await tester.ensureVisible(find.text(S.secBackupRestore));
     await tester.pump(const Duration(milliseconds: 100));
-    await tester.tap(find.text(S.backupDataItem));
+    await tester.tap(find.text(S.secBackupRestore));
+    await _pumpRealAsync(tester, steps: 4);
+    // قسم «النسخ الاحتياطي والاستعادة» يفتح لوحة اختيار: نسخة أم استعادة.
+    await tester.tap(find.text(S.backupNowAction));
+    await _pumpRealAsync(tester, steps: 4);
     await _confirmPlainBackupPasswordDialog(tester);
     await _pumpUntil(tester, () => find.text(S.shareDbBtn).evaluate().isNotEmpty);
 
