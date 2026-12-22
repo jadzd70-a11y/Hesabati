@@ -87,12 +87,39 @@ class SyncCoordinator {
     status.value = next;
   }
 
+  /// وتيرة سريعة تُستخدم أثناء وجود عمليات غير مرفوعة: أول عملية في حساب
+  /// جديد تُرفع خلال ثوانٍ بدل انتظار الدورة الكاملة.
+  static const Duration fastInterval = Duration(seconds: 5);
+
+  Duration _slowInterval = const Duration(seconds: 45);
+  Duration _currentInterval = const Duration(seconds: 45);
+
   /// يبدأ محاولات دورية. كل محاولة قصيرة ولا تعطّل الواجهة.
   void start({Duration interval = const Duration(seconds: 45)}) {
     if (_disposed) return;
     stop();
-    _timer = Timer.periodic(interval, (_) => syncNow());
+    _slowInterval = interval;
+    _currentInterval = interval;
+    _timer = Timer.periodic(_currentInterval, (_) => syncNow());
     syncNow();
+  }
+
+  /// يُعيد ضبط وتيرة المؤقّت حسب وجود عمليات معلّقة.
+  ///
+  /// لا يبدأ دورة جديدة بنفسه: مجرد تغيير للفاصل الزمني كي لا تتضاعف الطلبات.
+  void _adaptPacing(int pending) {
+    if (_disposed || _timer == null) return;
+    final wanted = pending > 0 ? fastInterval : _slowInterval;
+    if (wanted == _currentInterval) return;
+    _currentInterval = wanted;
+    _timer?.cancel();
+    _timer = Timer.periodic(_currentInterval, (_) => syncNow());
+  }
+
+  /// إشعار فوري بعد كتابة محلية: جولة الآن ثم وتيرة سريعة حتى تُرفع.
+  Future<SyncStatus> nudge() {
+    _adaptPacing(1);
+    return syncNow();
   }
 
   void stop() {
@@ -205,6 +232,7 @@ class SyncCoordinator {
         ));
         await log.putState(db, OpLog.lastSyncKey, DateTime.now().toIso8601String());
       }
+      _adaptPacing(pendingAfter);
       return status.value;
     } catch (e) {
       _set(SyncStatus(
