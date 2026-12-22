@@ -36,9 +36,8 @@ void main() {
 
   Future<int> opCount() async {
     final db = await service.database;
-    return Sqflite.firstIntValue(
-      await db.rawQuery('SELECT COUNT(*) FROM _ops'),
-    )!;
+    final rows = await db.rawQuery('SELECT COUNT(*) AS c FROM _ops');
+    return (rows.first['c'] as num).toInt();
   }
 
   Future<Map<String, Object?>> lastOp() async {
