@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/i18n.dart';
 import '../../crypto/keyring.dart';
 import '../../data/app_database.dart';
 import '../../data/recovery_availability.dart';
@@ -22,6 +23,11 @@ import 'cloud_recovery_screen.dart';
 ///
 /// شاشة **إضافية** لا تغيّر أي شاشة مالية. إن لم يُضبط المشروع (URL + anon key)
 /// تعرض الحالة بوضوح وتترك كل الوظائف المحلية تعمل كما هي.
+
+/// نص ثنائي اللغة خاص بهذه الشاشة (العربية مصدر، والفرنسية ترجمة).
+String ct(String ar, String fr) =>
+    AppLanguage.instance.value == AppLang.ar ? ar : fr;
+
 class CloudAccountScreen extends StatefulWidget {
   const CloudAccountScreen({
     super.key,
@@ -60,7 +66,7 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
 
   String get _deviceName {
     final host = Platform.operatingSystem;
-    return host == 'android' ? 'هاتف أندرويد' : 'جهاز';
+    return host == 'android' ? ct('هاتف أندرويد', 'Téléphone Android') : ct('جهاز', 'Appareil');
   }
 
   @override
@@ -89,10 +95,10 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
 
 
   /// ربط Gmail عبر المتصفح (OAuth + PKCE). **لا يُنشئ حساباً** ولا يغيّر الحساب.
-  Future<void> _linkGoogle() => _guard('ربط Gmail', () async {
+  Future<void> _linkGoogle() => _guard(ct('ربط Gmail', 'Lier Gmail'), () async {
         final current = _session;
         if (current == null) {
-          setState(() => _error = 'سجّل الدخول أولاً ثم اربط Gmail.');
+          setState(() => _error = ct('سجّل الدخول أولاً ثم اربط Gmail.', 'Connectez-vous d’abord, puis liez Gmail.'));
           return;
         }
         final before = current.userId;
@@ -103,17 +109,17 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
         ).toString();
 
         if (!await OAuthChannel.open(url)) {
-          setState(() => _error = 'تعذّر فتح المتصفح.');
+          setState(() => _error = ct('تعذّر فتح المتصفح.', 'Impossible d’ouvrir le navigateur.'));
           return;
         }
         final callback = await OAuthChannel.awaitCallback(const Duration(minutes: 3));
         if (callback == null) {
-          setState(() => _error = 'انتهت مهلة الربط. حسابك وبياناتك كما هي.');
+          setState(() => _error = ct('انتهت مهلة الربط. حسابك وبياناتك كما هي.', 'Délai de liaison dépassé. Votre compte et vos données sont intacts.'));
           return;
         }
         final code = OAuthLink.codeFrom(callback);
         if (code == null) {
-          setState(() => _error = 'أُلغي الربط أو رُفض. لم يتغيّر شيء.');
+          setState(() => _error = ct('أُلغي الربط أو رُفض. لم يتغيّر شيء.', 'Liaison annulée ou refusée. Rien n’a changé.'));
           return;
         }
 
@@ -124,15 +130,15 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
             codeVerifier: pkce.verifier,
           );
         } on HttpTransportException catch (e) {
-          setState(() => _error = 'تعذّر إتمام الربط (${e.statusCode}). لم يُنشأ حساب.');
+          setState(() => _error = ct('تعذّر إتمام الربط (${e.statusCode}). لم يُنشأ حساب.', 'Échec de la liaison (${e.statusCode}). Aucun compte n’a été créé.'));
           return;
         }
 
         if (linked.userId != before) {
-          setState(() => _error = 'هذا البريد مرتبط بحساب آخر — لم يُغيَّر شيء.');
+          setState(() => _error = ct('هذا البريد مرتبط بحساب آخر — لم يُغيَّر شيء.', 'Cet e-mail est lié à un autre compte — rien n’a changé.'));
           return;
         }
-        setState(() => _info = 'تم ربط Gmail بنفس الحساب.');
+        setState(() => _info = ct('تم ربط Gmail بنفس الحساب.', 'Gmail a été lié au même compte.'));
       });
 
   Future<void> _guard(String label, Future<void> Function() action) async {
@@ -146,7 +152,7 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
       await action();
     } on HttpTransportException catch (e) {
       setState(() => _error = e.isOffline
-          ? 'لا يوجد اتصال بالإنترنت. كل بياناتك محفوظة على الجهاز، وسيعاد المحاولة.'
+          ? ct('لا يوجد اتصال بالإنترنت. كل بياناتك محفوظة على الجهاز، وسيعاد المحاولة.', 'Pas de connexion Internet. Vos données restent sur l’appareil ; nouvelle tentative automatique.')
           : e.message);
     } on AccountException catch (e) {
       setState(() => _error = e.message);
@@ -157,7 +163,7 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
     }
   }
 
-  Future<void> _register() => _guard('إنشاء الحساب', () async {
+  Future<void> _register() => _guard(ct('إنشاء الحساب', 'Créer le compte'), () async {
         final result = await _account!.registerIdempotent(
           email: _email.text.trim(),
           password: _password.text,
@@ -167,17 +173,17 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
           _session = result.session;
           _freshRecoveryKey = result.recoveryKeyText;
           if (result.outcome == RegistrationOutcome.recoveredAfterRetry) {
-            _info = 'كان الحساب قد أُنشئ في محاولة سابقة ضاع ردّها — استُعيد '
+            _info = ct('كان الحساب قد أُنشئ في محاولة سابقة ضاع ردّها — استُعيد '
                 'ولم يُنشأ حساب ثانٍ. مفتاح الاسترجاع القديم لم يُعرض؛ '
-                'أصدر مفتاحاً جديداً من الأسفل.';
+                'أصدر مفتاحاً جديداً من الأسفل.', 'Le compte avait été créé lors d’une tentative dont la réponse a été perdue — il a été récupéré et aucun second compte n’a été créé. L’ancienne clé de récupération n’a pas été affichée ; générez une nouvelle clé ci-dessous.');
           } else if (result.reusedExistingKeys) {
-            _info = 'استُخدمت حزمة المفاتيح الموجودة على الخادم (نفس المفتاح الرئيسي).';
+            _info = ct('استُخدمت حزمة المفاتيح الموجودة على الخادم (نفس المفتاح الرئيسي).', 'Le trousseau existant sur le serveur a été utilisé (même clé maîtresse).');
           }
         });
         _startSync(result.session);
       });
 
-  Future<void> _login() => _guard('تسجيل الدخول', () async {
+  Future<void> _login() => _guard(ct('تسجيل الدخول', 'Se connecter'), () async {
         final session = await _account!.login(
           email: _email.text.trim(),
           password: _password.text,
@@ -188,7 +194,7 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
       });
 
   /// إنشاء حساب برقم الهاتف — المسار الذي يضمن استرجاعاً حقيقياً لاحقاً.
-  Future<void> _registerWithPhone() => _guard('إنشاء حساب بالهاتف', () async {
+  Future<void> _registerWithPhone() => _guard(ct('إنشاء حساب بالهاتف', 'Créer un compte par téléphone'), () async {
         final session = await Navigator.of(context).push<AccountSession>(
           MaterialPageRoute<AccountSession>(
             builder: (_) => CloudPhoneAccountScreen(
@@ -204,7 +210,7 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
       });
 
   /// استرجاع الحساب على هذا الجهاز برقم الهاتف + مفتاح الاسترجاع.
-  Future<void> _recover() => _guard('استرجاع الحساب', () async {
+  Future<void> _recover() => _guard(ct('استرجاع الحساب', 'Récupérer le compte'), () async {
         final session = await Navigator.of(context).push<AccountSession>(
           MaterialPageRoute<AccountSession>(
             builder: (_) => CloudRecoveryScreen(
@@ -216,7 +222,7 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
         if (session == null) return;
         setState(() {
           _session = session;
-          _info = 'تم استرجاع الحساب على هذا الجهاز. ستبدأ المزامنة الآن.';
+          _info = ct('تم استرجاع الحساب على هذا الجهاز. ستبدأ المزامنة الآن.', 'Compte récupéré. La synchronisation démarre.');
         });
         _startSync(session);
       });
@@ -231,10 +237,14 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
     try {
       final status = await coordinator.syncNow();
       if (status.phase == SyncPhase.done) {
-        return 'تمت حماية حسابك: البيانات مرفوعة ومتزامنة.';
+        return ct('تمت حماية حسابك: البيانات مرفوعة ومتزامنة.', 'Compte protégé : les données sont envoyées et synchronisées.');
       }
-      return 'تم إنشاء الحساب، لكن الرفع لم يكتمل (${status.label}). '
-          'ستُكمل المزامنة تلقائياً عند توفر الشبكة.';
+      return ct(
+        'تم إنشاء الحساب، لكن الرفع لم يكتمل (${status.label}). '
+            'ستُكمل المزامنة تلقائياً عند توفر الشبكة.',
+        'Compte créé, mais l’envoi est incomplet (${status.label}). '
+            'La synchronisation se terminera automatiquement dès le retour du réseau.',
+      );
     } finally {
       coordinator.dispose();
     }
@@ -250,7 +260,7 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
         builder: (_) => TotpScreen(account: account, session: session),
       ),
     );
-    if (mounted) setState(() => _info = 'تم تحديث إعداد التحقق بخطوتين');
+    if (mounted) setState(() => _info = ct('تم تحديث إعداد التحقق بخطوتين', 'Réglage de la double authentification mis à jour'));
   }
 
   Future<void> _openActivity() async {
@@ -288,12 +298,12 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
   }
 
   /// تغيير كلمة مرور الحساب السحابي — المفتاح الرئيسي يبقى كما هو.
-  Future<void> _changePassword() => _guard('تغيير كلمة المرور', () async {
+  Future<void> _changePassword() => _guard(ct('تغيير كلمة المرور', 'Changer le mot de passe'), () async {
         final session = _session;
         if (session == null) return;
         final current = _password.text;
         if (current.isEmpty) {
-          setState(() => _error = 'أدخل كلمة المرور الحالية في الحقل أعلاه أولاً.');
+          setState(() => _error = ct('أدخل كلمة المرور الحالية في الحقل أعلاه أولاً.', 'Saisissez d’abord le mot de passe actuel ci-dessus.'));
           return;
         }
         final next = await _askNewPassword();
@@ -307,7 +317,7 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
         setState(() {
           _session = updated;
           _password.text = next;
-          _info = 'تغيّرت كلمة المرور. بياناتك ومفاتيحك لم تتغيّر، والقديمة لم تعد تعمل.';
+          _info = ct('تغيّرت كلمة المرور. بياناتك ومفاتيحك لم تتغيّر، والقديمة لم تعد تعمل.', 'Mot de passe modifié. Données et clés inchangées ; l’ancien ne fonctionne plus.');
         });
       });
 
@@ -319,19 +329,19 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
-          title: const Text('كلمة مرور جديدة'),
+          title: Text(ct('كلمة مرور جديدة', 'Nouveau mot de passe')),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
               TextField(
                 controller: controller,
                 obscureText: true,
-                decoration: const InputDecoration(labelText: 'كلمة المرور الجديدة'),
+                decoration: InputDecoration(labelText: ct('كلمة المرور الجديدة', 'Le nouveau mot de passe')),
               ),
               TextField(
                 controller: confirm,
                 obscureText: true,
-                decoration: const InputDecoration(labelText: 'تأكيد الكلمة'),
+                decoration: InputDecoration(labelText: ct('تأكيد الكلمة', 'Confirmer le mot de passe')),
               ),
               if (error != null)
                 Padding(
@@ -343,22 +353,22 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
           actions: <Widget>[
             TextButton(
               onPressed: () => Navigator.of(context).pop(),
-              child: const Text('إلغاء'),
+              child: Text(ct('إلغاء', 'Annuler')),
             ),
             FilledButton(
               onPressed: () {
                 final value = controller.text;
                 if (value.length < 8) {
-                  setDialogState(() => error = '8 محارف على الأقل');
+                  setDialogState(() => error = ct('8 محارف على الأقل', '8 caractères minimum'));
                   return;
                 }
                 if (value != confirm.text) {
-                  setDialogState(() => error = 'الكلمتان غير متطابقتين');
+                  setDialogState(() => error = ct('الكلمتان غير متطابقتين', 'Les mots de passe ne correspondent pas'));
                   return;
                 }
                 Navigator.of(context).pop(value);
               },
-              child: const Text('تغيير'),
+              child: Text(ct('تغيير', 'Changer')),
             ),
           ],
         ),
@@ -370,23 +380,23 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
   }
 
   /// قطع الاتصال بالسحابة على هذا الجهاز — بلا حذف أي بيانات محلية.
-  Future<void> _disconnect() => _guard('قطع الاتصال', () async {
+  Future<void> _disconnect() => _guard(ct('قطع الاتصال', 'Dissocier'), () async {
         final ok = await showDialog<bool>(
           context: context,
           builder: (context) => AlertDialog(
-            title: const Text('قطع الاتصال بالسحابة؟'),
-            content: const Text(
-              'سيتوقف هذا الجهاز عن المزامنة ويُمسح رمز الجلسة من الجهاز. '
-              'كل أرقامك وسجلاتك تبقى كما هي، ويمكنك إعادة الربط بكلمة المرور في أي وقت.',
+            title: Text(ct('قطع الاتصال بالسحابة؟', 'Dissocier du cloud ?')),
+            content: Text(
+              ct('سيتوقف هذا الجهاز عن المزامنة ويُمسح رمز الجلسة من الجهاز. '
+              'كل أرقامك وسجلاتك تبقى كما هي، ويمكنك إعادة الربط بكلمة المرور في أي وقت.', 'Cet appareil cessera de se synchroniser et le jeton de session sera effacé. Tous vos chiffres et registres restent intacts ; vous pouvez vous relier à tout moment avec le mot de passe.'),
             ),
             actions: <Widget>[
               TextButton(
                 onPressed: () => Navigator.of(context).pop(false),
-                child: const Text('إلغاء'),
+                child: Text(ct('إلغاء', 'Annuler')),
               ),
               FilledButton(
                 onPressed: () => Navigator.of(context).pop(true),
-                child: const Text('قطع الاتصال'),
+                child: Text(ct('قطع الاتصال', 'Dissocier')),
               ),
             ],
           ),
@@ -407,11 +417,11 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
         setState(() {
           _session = null;
           _devices = const <Map<String, Object?>>[];
-          _info = 'تم قطع الاتصال. بياناتك على هذا الجهاز سليمة كما هي.';
+          _info = ct('تم قطع الاتصال. بياناتك على هذا الجهاز سليمة كما هي.', 'Dissocié. Vos données sur cet appareil restent intactes.');
         });
       });
 
-  Future<void> _loadDevices() => _guard('تحديث الأجهزة', () async {
+  Future<void> _loadDevices() => _guard(ct('تحديث الأجهزة', 'Actualiser les appareils'), () async {
         final session = _session!;
         final list = await _account!.devices(SupabaseSession(
           accessToken: session.accessToken,
@@ -422,7 +432,7 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
         setState(() => _devices = list);
       });
 
-  Future<void> _revoke(String deviceId) => _guard('إلغاء الجهاز', () async {
+  Future<void> _revoke(String deviceId) => _guard(ct('إلغاء الجهاز', 'Révoquer l’appareil'), () async {
         final session = _session!;
         final pending = await _account!.revokeDevice(
           auth: SupabaseSession(
@@ -435,8 +445,8 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
         );
         setState(() {
           _info = pending > 0
-              ? 'تم إلغاء الجهاز. تنبيه: لديك $pending عملية غير مرفوعة على هذا الجهاز.'
-              : 'تم إلغاء الجهاز.';
+              ? ct('تم إلغاء الجهاز. تنبيه: لديك $pending عملية غير مرفوعة على هذا الجهاز.', 'Appareil révoqué. Attention : $pending opération(s) non envoyée(s) depuis cet appareil.')
+              : ct('تم إلغاء الجهاز.', 'Appareil révoqué.');
         });
         await _loadDevices();
       });
@@ -448,7 +458,7 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
     final configured = widget.config.isConfigured;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('الحساب والمزامنة')),
+      appBar: AppBar(title: Text(ct('الحساب والمزامنة', 'Compte et synchronisation'))),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: <Widget>[
@@ -469,13 +479,13 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              Text('المزامنة السحابية غير مهيأة في هذه النسخة',
+              Text(ct('المزامنة السحابية غير مهيأة في هذه النسخة', 'Synchronisation cloud non configurée dans cette version'),
                   style: theme.textTheme.titleMedium),
               const SizedBox(height: 8),
-              const Text(
-                'التطبيق يعمل بالكامل على جهازك: كل الأرصدة والتقارير والنسخ الاحتياطي '
+              Text(
+                ct('التطبيق يعمل بالكامل على جهازك: كل الأرصدة والتقارير والنسخ الاحتياطي '
                 'تعمل الآن. لتفعيل الحساب والمزامنة، تُبنى النسخة بعنوان المشروع '
-                'ومفتاحه العام (SUPABASE_URL و SUPABASE_ANON_KEY) عبر إعدادات البناء الآمنة.',
+                'ومفتاحه العام (SUPABASE_URL و SUPABASE_ANON_KEY) عبر إعدادات البناء الآمنة.', 'L’application fonctionne entièrement sur votre appareil : soldes, rapports et sauvegardes fonctionnent déjà. Pour activer le compte et la synchronisation, la version doit être compilée avec l’URL et la clé publique du projet (SUPABASE_URL et SUPABASE_ANON_KEY) via les réglages de build sécurisés.'),
               ),
             ],
           ),
@@ -487,8 +497,8 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
           elevation: 0,
           child: ListTile(
             leading: const Icon(Icons.account_circle_outlined),
-            title: const Text('اربط Gmail بالحساب الحالي'),
-            subtitle: const Text('للمصادقة فقط — البيانات تبقى مشفّرة'),
+            title: Text(ct('اربط Gmail بالحساب الحالي', 'Lier Gmail au compte actuel')),
+            subtitle: Text(ct('للمصادقة فقط — البيانات تبقى مشفّرة', 'Authentification uniquement — les données restent chiffrées')),
             onTap: _busyLabel == null ? _linkGoogle : null,
           ),
         ),
@@ -498,42 +508,42 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
-                Text('الحساب', style: theme.textTheme.titleMedium),
+                Text(ct('الحساب', 'Compte'), style: theme.textTheme.titleMedium),
                 const SizedBox(height: 12),
                 TextField(
                   controller: _email,
                   keyboardType: TextInputType.emailAddress,
                   textDirection: TextDirection.ltr,
-                  decoration: const InputDecoration(labelText: 'البريد الإلكتروني'),
+                  decoration: InputDecoration(labelText: ct('البريد الإلكتروني', 'E-mail')),
                 ),
                 const SizedBox(height: 10),
                 TextField(
                   controller: _password,
                   obscureText: true,
                   textDirection: TextDirection.ltr,
-                  decoration: const InputDecoration(labelText: 'كلمة المرور'),
+                  decoration: InputDecoration(labelText: ct('كلمة المرور', 'Mot de passe')),
                 ),
                 const SizedBox(height: 14),
                 FilledButton(
                   onPressed: _busyLabel == null ? _register : null,
-                  child: Text(_busyLabel == 'إنشاء الحساب' ? '…' : 'إنشاء حساب جديد'),
+                  child: Text(_busyLabel == ct('إنشاء الحساب', 'Créer le compte') ? '…' : ct('إنشاء حساب جديد', 'Créer un nouveau compte')),
                 ),
                 const SizedBox(height: 8),
                 OutlinedButton(
                   onPressed: _busyLabel == null ? _login : null,
-                  child: const Text('تسجيل الدخول'),
+                  child: Text(ct('تسجيل الدخول', 'Se connecter')),
                 ),
                 const SizedBox(height: 12),
                 OutlinedButton.icon(
                   onPressed: _busyLabel == null ? _registerWithPhone : null,
                   icon: const Icon(Icons.phone_iphone, size: 18),
-                  label: const Text('إنشاء حساب برقم الهاتف (دخول سهل)'),
+                  label: Text(ct('إنشاء حساب برقم الهاتف (دخول سهل)', 'Créer un compte par téléphone (connexion facile)')),
                 ),
                 const SizedBox(height: 8),
                 OutlinedButton.icon(
                   onPressed: _busyLabel == null ? _recover : null,
                   icon: const Icon(Icons.key_outlined, size: 18),
-                  label: const Text('استرجاع حساب على هذا الجهاز'),
+                  label: Text(ct('استرجاع حساب على هذا الجهاز', 'Récupérer un compte sur cet appareil')),
                 ),
                 const SizedBox(height: 12),
                 _recoveryGate(theme),
@@ -563,15 +573,15 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
             children: <Widget>[
               const Icon(Icons.lock_clock_outlined, size: 18),
               const SizedBox(width: 6),
-              Text('الاسترجاع', style: theme.textTheme.titleSmall),
+              Text(ct('الاسترجاع', 'Récupération'), style: theme.textTheme.titleSmall),
               const Spacer(),
               Chip(
                 label: Text(
                   hasPhone
-                      ? 'متاح بالهاتف'
+                      ? ct('متاح بالهاتف', 'Disponible par téléphone')
                       : RecoveryPath.isAvailable
-                          ? 'بالبريد فقط'
-                          : 'غير متاح',
+                          ? ct('بالبريد فقط', 'Par e-mail uniquement')
+                          : ct('غير متاح', 'Non disponible'),
                 ),
                 visualDensity: VisualDensity.compact,
               ),
@@ -580,9 +590,9 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
           const SizedBox(height: 6),
           Text(
             hasPhone
-                ? 'حسابك مرتبط بالرقم $masked. لو ضاع هذا الهاتف أو نسيت الرمز، '
+                ? ct('حسابك مرتبط بالرقم $masked. لو ضاع هذا الهاتف أو نسيت الرمز، '
                     'استعده من «تحميل/تثبيت جديد» ← «استرجاع حساب على هذا الجهاز» '
-                    'برقم الهاتف ومفتاح الاسترجاع الذي حفظته.'
+                    'برقم الهاتف ومفتاح الاسترجاع الذي حفظته.', 'Votre compte est lié au numéro $masked. En cas de perte du téléphone ou d’oubli du code, récupérez-le via « Télécharger/Installer à nouveau » → « Récupérer un compte sur cet appareil » avec le numéro de téléphone et la clé de récupération que vous avez conservée.')
                 : RecoveryPath.disabledReason,
             style: theme.textTheme.bodySmall,
           ),
@@ -606,9 +616,9 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
             children: <Widget>[
               Text(session.email, style: theme.textTheme.titleMedium),
               const SizedBox(height: 4),
-              Text('الجهاز: ${session.deviceId}',
+              Text(ct('الجهاز: ${session.deviceId}', 'Appareil : ${session.deviceId}'),
                   style: theme.textTheme.bodySmall, textDirection: TextDirection.ltr),
-              Text('إصدار المفتاح: ${session.keyVersion}'),
+              Text(ct('إصدار المفتاح: ${session.keyVersion}', 'Version de clé : ${session.keyVersion}')),
               const SizedBox(height: 12),
               if (statusSrc != null)
                 ValueListenableBuilder<SyncStatus>(
@@ -637,7 +647,7 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
                         onPressed: status.isBusy
                             ? null
                             : () => widget.cloud?.syncNow() ?? coordinator?.syncNow(),
-                        child: const Text('مزامنة الآن'),
+                        child: Text(ct('مزامنة الآن', 'Synchroniser maintenant')),
                       ),
                     ],
                   ),
@@ -648,14 +658,14 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
                   Expanded(
                     child: OutlinedButton(
                       onPressed: _busyLabel == null ? _loadDevices : null,
-                      child: const Text('أجهزتي'),
+                      child: Text(ct('أجهزتي', 'Mes appareils')),
                     ),
                   ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: OutlinedButton(
                       onPressed: _busyLabel == null ? _changePassword : null,
-                      child: const Text('تغيير كلمة المرور'),
+                      child: Text(ct('تغيير كلمة المرور', 'Changer le mot de passe')),
                     ),
                   ),
                 ],
@@ -664,19 +674,19 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
               OutlinedButton.icon(
                 onPressed: (_account == null || _busyLabel != null) ? null : _openTotp,
                 icon: const Icon(Icons.security_rounded, size: 18),
-                label: const Text('التحقق بخطوتين (TOTP)'),
+                label: Text(ct('التحقق بخطوتين (TOTP)', 'Double authentification (TOTP)')),
               ),
               const SizedBox(height: 8),
               OutlinedButton.icon(
                 onPressed: _openActivity,
                 icon: const Icon(Icons.history, size: 18),
-                label: const Text('سجل التعديلات والتعارضات'),
+                label: Text(ct('سجل التعديلات والتعارضات', 'Journal des modifications et conflits')),
               ),
               const SizedBox(height: 8),
               OutlinedButton.icon(
                 onPressed: _busyLabel == null ? _disconnect : null,
                 icon: const Icon(Icons.link_off_rounded, size: 18),
-                label: const Text('قطع الاتصال بالسحابة (بياناتك تبقى)'),
+                label: Text(ct('قطع الاتصال بالسحابة (بياناتك تبقى)', 'Dissocier du cloud (données conservées)')),
               ),
             ],
           ),
@@ -692,15 +702,15 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
               return ListTile(
                 leading: Icon(revoked ? Icons.block : Icons.smartphone),
                 title: Text('${d['device_name'] ?? id}'),
-                subtitle: Text(current ? 'هذا الجهاز' : id,
+                subtitle: Text(current ? ct('هذا الجهاز', 'Cet appareil') : id,
                     textDirection: TextDirection.ltr),
                 trailing: revoked
-                    ? const Text('ملغى')
+                    ? Text(ct('ملغى', 'Révoqué'))
                     : current
                         ? null
                         : TextButton(
                             onPressed: () => _revoke(id),
-                            child: const Text('إلغاء'),
+                            child: Text(ct('إلغاء', 'Annuler')),
                           ),
               );
             }).toList(),
@@ -729,7 +739,7 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              const Text('مفتاح الاسترجاع — احفظه الآن',
+              Text(ct('مفتاح الاسترجاع — احفظه الآن', 'Clé de récupération — conservez-la'),
                   style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
               const SizedBox(height: 8),
               SelectableText(
@@ -738,22 +748,22 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
                 style: const TextStyle(fontFamily: 'monospace', fontSize: 15),
               ),
               const SizedBox(height: 8),
-              const Text(
-                'هذا مفتاح استرجاع المفاتيح: يفتح بياناتك المشفّرة، ولا يُرسل إلى أي خادم. '
+              Text(
+                ct('هذا مفتاح استرجاع المفاتيح: يفتح بياناتك المشفّرة، ولا يُرسل إلى أي خادم. '
                 'لكنه في حساب البريد لا يكفي وحده للدخول — الدخول يحتاج بريدك وكلمة مرورك. '
-                'إن أردت استرجاعاً بلا بريد، أنشئ حساباً برقم الهاتف من الشاشة نفسها.',
+                'إن أردت استرجاعاً بلا بريد، أنشئ حساباً برقم الهاتف من الشاشة نفسها.', 'C’est la clé de récupération du trousseau : elle ouvre vos données chiffrées et n’est envoyée à aucun serveur. Mais avec un compte e-mail, elle ne suffit pas pour se connecter — il faut votre e-mail et votre mot de passe. Pour une récupération sans e-mail, créez un compte par téléphone depuis le même écran.'),
               ),
               const SizedBox(height: 8),
               OutlinedButton.icon(
                 onPressed: () async {
                   await Clipboard.setData(ClipboardData(text: _freshRecoveryKey!));
-                  if (mounted) setState(() => _info = 'نُسخ المفتاح. الصقه في مكان آمن واحذفه من الحافظة.');
+                  if (mounted) setState(() => _info = ct('نُسخ المفتاح. الصقه في مكان آمن واحذفه من الحافظة.', 'Clé copiée. Collez-la en lieu sûr puis videz le presse-papiers.'));
                 },
                 icon: const Icon(Icons.copy_rounded, size: 18),
-                label: const Text('نسخ'),
+                label: Text(ct('نسخ', 'Copier')),
               ),
               Text(
-                'إصدار التشفير: ${Keyring.defaultIterations ~/ 1000}k',
+                ct('إصدار التشفير: ${Keyring.defaultIterations ~/ 1000}k', 'Chiffrement : ${Keyring.defaultIterations ~/ 1000}k'),
                 style: theme.textTheme.bodySmall,
               ),
             ],
