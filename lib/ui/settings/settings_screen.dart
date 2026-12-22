@@ -13,6 +13,7 @@ import '../../data/backup_crypto.dart';
 import '../../data/backup_repository.dart';
 import '../../services/app_update_service.dart';
 import '../../sync/cloud_sync_service.dart';
+import '../../sync/sync_coordinator.dart';
 import '../../services/backup_export_service.dart';
 import '../backup/backup_options_sheet.dart';
 import 'activity_screen.dart';
@@ -52,6 +53,10 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> {
   late final BackupRepository _backup;
   bool _busy = false;
+
+  /// الإعدادات المتقدمة: مخفية حتى 7 نقرات على رقم الإصدار (نمط Android القياسي).
+  bool _advanced = false;
+  int _versionTaps = 0;
 
   @override
   void initState() {
@@ -544,7 +549,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(S.appVersion, style: const TextStyle(fontWeight: FontWeight.w800)),
+            GestureDetector(
+              onTap: _registerVersionTap,
+              child: Text(S.appVersion, style: const TextStyle(fontWeight: FontWeight.w800)),
+            ),
+            const SizedBox(height: 2),
+            Text(S.advancedHint,
+                style: const TextStyle(fontSize: 11, color: kMuted)),
             const SizedBox(height: 8),
             Text(S.dataLocalNote, style: const TextStyle(fontSize: 13, height: 1.55)),
           ],
@@ -685,134 +696,87 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
                 const SizedBox(height: 14),
 
-                // القائمة الموحّدة لعناصر الإعدادات كما في التصميم المرجعي
+                // القائمة الموحّدة: 9 أقسام كما في التصميم المرجعي
                 PremiumCard(
                   padding: const EdgeInsets.symmetric(vertical: 6),
                   child: Column(
-                    children: [
-                      _settingsMenuTile(
-                        context,
-                        icon: Icons.lock_rounded,
-                        title: S.editPinItem,
-                        onTap: _busy ? null : _changePin,
-                      ),
-                      const Divider(height: 1, indent: 16, endIndent: 16),
-                      _settingsMenuTile(
-                        context,
-                        icon: Icons.calculate_rounded,
-                        title: S.openingBalancesTitle,
-                        onTap: _busy ? null : _openOpeningBalances,
-                      ),
-                      const Divider(height: 1, indent: 16, endIndent: 16),
-                      _settingsMenuTile(
-                        context,
-                        icon: Icons.cloud_upload_rounded,
-                        title: S.backupDataItem,
-                        onTap: _busy ? null : _openBackupChoices,
-                      ),
-                      const Divider(height: 1, indent: 16, endIndent: 16),
-                      _settingsMenuTile(
-                        context,
-                        icon: Icons.cloud_sync_rounded,
-                        title: 'الحساب والمزامنة',
-                        onTap: _busy ? null : _openCloudAccount,
-                      ),
-                      const Divider(height: 1, indent: 16, endIndent: 16),
-                      _settingsMenuTile(
-                        context,
-                        icon: Icons.enhanced_encryption_rounded,
-                        title: 'حالة تشفير قاعدة البيانات',
-                        onTap: () async {
-                          final label = await widget.service.encryptionStatusLabel();
-                          if (!context.mounted) return;
-                          await showDialog<void>(
-                            context: context,
-                            builder: (ctx) => AlertDialog(
-                              title: const Text('تشفير قاعدة البيانات'),
-                              content: Text(label, style: const TextStyle(height: 1.5)),
-                              actions: <Widget>[
-                                TextButton(
-                                  onPressed: () => Navigator.of(ctx).pop(),
-                                  child: Text(S.close),
-                                ),
-                              ],
-                            ),
-                          );
-                        },
-                      ),
-                      const Divider(height: 1, indent: 16, endIndent: 16),
-                      _settingsMenuTile(
-                        context,
-                        icon: Icons.cleaning_services_rounded,
-                        title: 'نسخ الاسترداد الصريحة',
-                        onTap: _managePlainCopies,
-                      ),
-                      const Divider(height: 1, indent: 16, endIndent: 16),
-                      _settingsMenuTile(
-                        context,
-                        icon: Icons.history_rounded,
-                        title: 'سجل التعديلات والتعارضات',
-                        onTap: () => Navigator.of(context).push<void>(
-                          MaterialPageRoute<void>(
-                            builder: (_) => ActivityScreen(service: widget.service),
-                          ),
-                        ),
-                      ),
-                      const Divider(height: 1, indent: 16, endIndent: 16),
-                      _settingsMenuTile(
-                        context,
-                        icon: Icons.fact_check_outlined,
-                        title: 'تقرير الترحيل (قراءة فقط)',
-                        onTap: () => Navigator.of(context).push<void>(
-                          MaterialPageRoute<void>(
-                            builder: (_) =>
-                                BackfillPlanScreen(service: widget.service),
-                          ),
-                        ),
-                      ),
-                      const Divider(height: 1, indent: 16, endIndent: 16),
-                      _settingsMenuTile(
-                        context,
-                        icon: Icons.cloud_download_rounded,
-                        title: S.restoreDataItem,
-                        onTap: _busy ? null : _restore,
-                      ),
-                      const Divider(height: 1, indent: 16, endIndent: 16),
-                      _settingsMenuTile(
-                        context,
-                        icon: Icons.palette_rounded,
-                        title: S.langThemeItem,
-                        onTap: _openLangAndThemeSheet,
-                      ),
-                      const Divider(height: 1, indent: 16, endIndent: 16),
-                      _settingsMenuTile(
-                        context,
-                        icon: Icons.system_update_rounded,
-                        title: S.checkForUpdatesItem,
-                        onTap: _busy
-                            ? null
-                            : () => AppUpdateCoordinator.checkFromSettings(
-                                  context,
-                                  service: widget.updateService ?? const AppUpdateService(),
-                                ),
-                      ),
-                      const Divider(height: 1, indent: 16, endIndent: 16),
-                      _settingsMenuTile(
-                        context,
-                        icon: Icons.info_rounded,
-                        title: S.aboutAppItem,
-                        onTap: _showAboutDialog,
-                      ),
-                      const Divider(height: 1, indent: 16, endIndent: 16),
-                      _settingsMenuTile(
-                        context,
-                        icon: Icons.headset_mic_rounded,
-                        title: S.helpSupportItem,
-                        onTap: _showHelpDialog,
-                      ),
+                    children: <Widget>[
+                      _sectionTile(context, Icons.account_circle_rounded, S.secAccountGmail, _busy ? null : _openCloudAccount),
+                      _divider(),
+                      _sectionTile(context, Icons.lock_rounded, S.secSecurityPin, _busy ? null : _changePin),
+                      _divider(),
+                      _sectionTile(context, Icons.calculate_rounded, S.openingBalancesTitle, _busy ? null : _openOpeningBalances),
+                      _divider(),
+                      _sectionTile(context, Icons.cloud_upload_rounded, S.secBackupRestore, _busy ? null : _openBackupAndRestoreSheet),
+                      _divider(),
+                      _sectionTile(context, Icons.cloud_sync_rounded, S.secSync, _busy ? null : _openSyncSheet),
+                      _divider(),
+                      _sectionTile(context, Icons.palette_rounded, S.langThemeItem, _openLangAndThemeSheet),
+                      _divider(),
+                      _sectionTile(context, Icons.system_update_rounded, S.checkForUpdatesItem,
+                          _busy ? null : () => AppUpdateCoordinator.checkFromSettings(
+                                context,
+                                service: widget.updateService ?? const AppUpdateService(),
+                              )),
+                      _divider(),
+                      _sectionTile(context, Icons.info_rounded, S.aboutAppItem, _showAboutDialog),
+                      _divider(),
+                      _sectionTile(context, Icons.headset_mic_rounded, S.helpSupportItem, _showHelpDialog),
                     ],
                   ),
                 ),
+                if (_advanced) ...<Widget>[
+                  const SizedBox(height: 14),
+                  PremiumCard(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Column(
+                      children: <Widget>[
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+                          child: Row(
+                            children: <Widget>[
+                              const Icon(Icons.tune_rounded, size: 18, color: kGold),
+                              const SizedBox(width: 8),
+                              Text(
+                                S.secAdvanced,
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 13.5,
+                                  color: night ? kNightMuted : kMuted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        _sectionTile(context, Icons.enhanced_encryption_rounded, 'حالة تشفير قاعدة البيانات', _showEncryptionStatus),
+                        _divider(),
+                        _sectionTile(context, Icons.cleaning_services_rounded, 'نسخ الاسترداد الصريحة', _managePlainCopies),
+                        _divider(),
+                        _sectionTile(
+                          context,
+                          Icons.history_rounded,
+                          'سجل التعديلات والتعارضات',
+                          () => Navigator.of(context).push<void>(
+                            MaterialPageRoute<void>(
+                              builder: (_) => ActivityScreen(service: widget.service),
+                            ),
+                          ),
+                        ),
+                        _divider(),
+                        _sectionTile(
+                          context,
+                          Icons.fact_check_outlined,
+                          'تقرير الترحيل (قراءة فقط)',
+                          () => Navigator.of(context).push<void>(
+                            MaterialPageRoute<void>(
+                              builder: (_) => BackfillPlanScreen(service: widget.service),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 18),
 
                 // زر تسجيل الخروج الزمردي الكامل
@@ -838,12 +802,141 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  Widget _settingsMenuTile(
-    BuildContext context, {
-    required IconData icon,
-    required String title,
-    required VoidCallback? onTap,
-  }) {
+  Widget _divider() => const Divider(height: 1, indent: 16, endIndent: 16);
+
+  /// شاشة اختيار: نسخة احتياطية أم استعادة (كلتاهما كانتا بندين منفصلين).
+  Future<void> _openBackupAndRestoreSheet() async {
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: nightOf(context) ? kNightSurface : kWhite,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            const SizedBox(height: 10),
+            ListTile(
+              leading: const Icon(Icons.save_alt_rounded, color: kEmerald),
+              title: Text(S.backupNowAction),
+              onTap: () => Navigator.of(ctx).pop('backup'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.settings_backup_restore_rounded, color: kGold),
+              title: Text(S.restoreNowAction),
+              onTap: () => Navigator.of(ctx).pop('restore'),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (action == 'backup') {
+      await _openBackupChoices();
+    } else if (action == 'restore') {
+      await _restore();
+    }
+  }
+
+  /// لوحة المزامنة: الحالة، عدد العمليات المنتظرة، وآخر مزامنة + زر فوري.
+  Future<void> _openSyncSheet() async {
+    final cloud = widget.cloud;
+    var status = cloud?.status.value ?? const SyncStatus.initial();
+    final linked = cloud?.isLinked ?? false;
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: nightOf(context) ? kNightSurface : kWhite,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(S.secSync, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
+                const SizedBox(height: 12),
+                _syncRow(S.syncLinkedLabel, linked ? '✓' : '—'),
+                _syncRow(S.syncPendingLabel, toWesternDigits('${status.pending}')),
+                _syncRow(
+                  S.syncLastLabel,
+                  status.lastSyncAt == null
+                      ? S.syncNeverLabel
+                      : toWesternDigits(status.lastSyncAt!.toLocal().toString().substring(0, 16)),
+                ),
+                if (!linked) ...<Widget>[
+                  const SizedBox(height: 10),
+                  Text(S.syncUnlinkedLabel, style: const TextStyle(fontSize: 12.5, color: kMuted)),
+                ],
+                const SizedBox(height: 16),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: linked
+                        ? () async {
+                            await cloud!.syncNow();
+                            if (ctx.mounted) setSheet(() => status = cloud.status.value);
+                          }
+                        : null,
+                    icon: const Icon(Icons.sync_rounded),
+                    label: Text(S.syncNowAction),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _syncRow(String label, String value) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 5),
+        child: Row(
+          children: <Widget>[
+            Expanded(child: Text(label, style: const TextStyle(fontWeight: FontWeight.w600))),
+            Text(value, textDirection: TextDirection.ltr, style: const TextStyle(fontWeight: FontWeight.w800)),
+          ],
+        ),
+      );
+
+  /// حالة تشفير القاعدة (كانت بنداً ظاهراً في القائمة الرئيسية ⇒ نُقلت للمتقدّم).
+  Future<void> _showEncryptionStatus() async {
+    final label = await widget.service.encryptionStatusLabel();
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('تشفير قاعدة البيانات'),
+        content: Text(label, style: const TextStyle(height: 1.5)),
+        actions: <Widget>[
+          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: Text(S.close)),
+        ],
+      ),
+    );
+  }
+
+  /// فتح الإعدادات المتقدمة بعد 7 نقرات على رقم الإصدار.
+  void _registerVersionTap() {
+    _versionTaps++;
+    if (_versionTaps >= 7 && !_advanced) {
+      setState(() => _advanced = true);
+      if (mounted) showSnack(context, S.advancedUnlocked);
+    }
+  }
+
+  Widget _sectionTile(
+    BuildContext context,
+    IconData icon,
+    String title,
+    VoidCallback? onTap,
+  ) {
     final night = nightOf(context);
     final isAr = AppLanguage.instance.value == AppLang.ar;
     return InkWell(

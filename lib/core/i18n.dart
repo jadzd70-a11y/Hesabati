@@ -230,6 +230,23 @@ class S {
   static String get saveOtpSetup => _s('حفظ وإعداد الخدمة', 'Enregistrer la configuration');
   static String get testOtpSend => _s('إرسال رمز اختبار إلى رقمي', 'Envoyer un code de test à mon numéro');
   static String get otpSetupSaved => _s('تم حفظ إعداد الخدمة', 'Configuration enregistrée');
+  // ---------- الأقسام التسعة في الإعدادات ----------
+  static String get secAccountGmail => _s('الحساب وGmail', 'Compte et Gmail');
+  static String get secSecurityPin => _s('الأمان وتغيير PIN', 'Sécurité et code PIN');
+  static String get secBackupRestore => _s('النسخ الاحتياطي والاستعادة', 'Sauvegarde et restauration');
+  static String get secSync => _s('المزامنة', 'Synchronisation');
+  static String get secAdvanced => _s('إعدادات متقدمة', 'Paramètres avancés');
+  static String get backupNowAction => _s('إنشاء نسخة احتياطية', 'Créer une sauvegarde');
+  static String get restoreNowAction => _s('استعادة من ملف', 'Restaurer depuis un fichier');
+  static String get syncNowAction => _s('مزامنة الآن', 'Synchroniser maintenant');
+  static String get syncLinkedLabel => _s('مرتبط بحساب Gmail', 'Lié à un compte Gmail');
+  static String get syncUnlinkedLabel => _s('غير مرتبط بحساب سحابي', 'Non lié à un compte cloud');
+  static String get syncPendingLabel => _s('عمليات بانتظار الرفع', 'Opérations en attente');
+  static String get syncLastLabel => _s('آخر مزامنة', 'Dernière synchronisation');
+  static String get syncNeverLabel => _s('لم تحدث بعد', 'Pas encore');
+  static String get advancedUnlocked => _s('تم فتح الإعدادات المتقدمة', 'Paramètres avancés déverrouillés');
+  static String get advancedHint => _s('اضغط رقم الإصدار سبع مرات لفتحها', 'Touchez la version 7 fois pour les afficher');
+
   static String get aboutSection => _s('عن التطبيق', 'À propos');
   static String get appVersion => _s('الإصدار $appVersionLabel', 'Version $appVersionLabel');
   static String get dataLocalNote => _s('بياناتك تُخزَّن محلياً على هاتفك ولا تُشارك مع أي جهة. كل حساب على هذا الهاتف معزول تماماً عن بقية الحسابات.', 'Vos données sont stockées localement et par compte (isolation totale).');
