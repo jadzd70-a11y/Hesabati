@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'version.dart';
 
 enum AppLang { ar, fr }
 
@@ -230,7 +231,7 @@ class S {
   static String get testOtpSend => _s('إرسال رمز اختبار إلى رقمي', 'Envoyer un code de test à mon numéro');
   static String get otpSetupSaved => _s('تم حفظ إعداد الخدمة', 'Configuration enregistrée');
   static String get aboutSection => _s('عن التطبيق', 'À propos');
-  static String get appVersion => _s('الإصدار 1.1.0 (2)', 'Version 1.1.0 (2)');
+  static String get appVersion => _s('الإصدار $appVersionLabel', 'Version $appVersionLabel');
   static String get dataLocalNote => _s('بياناتك تُخزَّن محلياً على هاتفك ولا تُشارك مع أي جهة. كل حساب على هذا الهاتف معزول تماماً عن بقية الحسابات.', 'Vos données sont stockées localement et par compte (isolation totale).');
   static String get logout => _s('تسجيل الخروج', 'Se déconnecter');
   static String get logoutConfirm => _s('هل تريد تسجيل الخروج من هذا الحساب؟', 'Se déconnecter de ce compte ?');
