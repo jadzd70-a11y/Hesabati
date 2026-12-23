@@ -594,4 +594,101 @@ void main() {
       await tester.pump(const Duration(seconds: 12));
     },
   );
+  test(
+    '6) العقد الحقيقي المنشور: نسخة 1.2.1+21 تتعرف على 1.2.2+22 من version.json المنشور فعلياً',
+    () async {
+      // الملف هنا مطابق بايت-ببايت لـ version.json المنشور في Release
+      // (تحقّق: SHA-256 = 0d6a02067eda25ec631ea44ee62963ef13ca8afa87624c1482cfdfd5ec6a1ea0).
+      final file = File('test/fixtures/version_1_2_2_22.json');
+      expect(file.existsSync(), isTrue);
+      final body = await file.readAsString();
+      final published = jsonDecode(body) as Map<String, dynamic>;
+
+      // 1) مصدر التحديث الذي يقرأه التطبيق فعلاً
+      const service0 = AppUpdateService();
+      expect(
+        service0.manifestUrl,
+        'https://github.com/jadzd70-a11y/Hesabati/releases/latest/download/version.json',
+      );
+
+      // 2) الجهاز الحالي: 1.2.1 (21) بشهادة التوقيع الدائمة نفسها
+      const installedCert =
+          'B91D461A5187F748EBABC4BC76F625B3817C8907D22BA4A8A4ED77AD4A9A5A04';
+      final bridge = _FakePlatformBridge(
+        installed: const InstalledAppInfo(
+          packageId: kOfficialReleasePackageId,
+          versionName: '1.2.1',
+          versionCode: 21,
+          signingCertSha256: installedCert,
+          isDebugSigned: false,
+          canInstallPackages: true,
+        ),
+      );
+      final apkBytes = Uint8List.fromList(utf8.encode('PUBLISHED_APK_1_2_2_22'));
+      final tmpDir = await Directory.systemTemp.createTemp('hesabati_ota_live_');
+      final transport = _FakeHttpsTransport(manifestBody: body, apkPayload: apkBytes);
+      final service = AppUpdateService(
+        platformBridge: bridge,
+        transport: transport,
+        downloadDirectoryProvider: () async => tmpDir,
+      );
+
+      final result = await service.checkForUpdate();
+
+      // 3) يُكتشف كتحديث متاح، وليس «لا جديد» ولا «توقيع غير متوافق»
+      expect(result.status, UpdateCheckStatus.updateAvailable);
+      expect(result.isMandatory, isFalse);
+      expect(result.manifest!.versionName, '1.2.2');
+      expect(result.manifest!.versionCode, 22);
+      expect(result.manifest!.formattedVersion, '1.2.2 (22)');
+
+      // 4) الحقول الحقيقية: معرّف الحزمة، الشهادة، الرابط، البصمة، الحجم
+      expect(result.manifest!.packageId, kOfficialReleasePackageId);
+      expect(result.manifest!.normalizedSigningCertSha256, installedCert);
+      expect(
+        result.manifest!.apkUrl,
+        'https://github.com/jadzd70-a11y/Hesabati/releases/download/'
+        'v1.2.2%2B22/hesabati-v1.2.2+22-arm64-release.apk',
+      );
+      expect(
+        result.manifest!.normalizedSha256,
+        '562186CC1985BCCC9B5445454F35D3D8612D3F1218B17622E6CA3DC79371FC76',
+      );
+      expect(result.manifest!.apkSizeBytes, 35734138);
+      expect(result.manifest!.minSupportedVersionCode, 1);
+
+      // 5) الحقول تطابق ما في الملف المنشور حرفياً
+      expect(published['sha256'], result.manifest!.normalizedSha256);
+      expect(published['apkSizeBytes'], result.manifest!.apkSizeBytes);
+      expect(published['apkUrl'], result.manifest!.apkUrl);
+      expect(published['versionCode'], 22);
+
+      // 6) نفس البيان على 1.2.2+22 ⇒ «لا يوجد تحديث»
+      bridge.installed = const InstalledAppInfo(
+        packageId: kOfficialReleasePackageId,
+        versionName: '1.2.2',
+        versionCode: 22,
+        signingCertSha256: installedCert,
+        isDebugSigned: false,
+        canInstallPackages: true,
+      );
+      final same = await service.checkForUpdate();
+      expect(same.status, UpdateCheckStatus.upToDate);
+
+      // 7) شهادة مختلفة (نسخة موقّعة بمفتاح آخر) ⇒ يُحجب التحديث
+      bridge.installed = const InstalledAppInfo(
+        packageId: kOfficialReleasePackageId,
+        versionName: '1.2.1',
+        versionCode: 21,
+        signingCertSha256: _kFakeReleaseCert,
+        isDebugSigned: false,
+        canInstallPackages: true,
+      );
+      final mismatch = await service.checkForUpdate();
+      expect(mismatch.status, UpdateCheckStatus.incompatibleSignatureOrPackage);
+
+      if (tmpDir.existsSync()) tmpDir.deleteSync(recursive: true);
+    },
+  );
+
 }

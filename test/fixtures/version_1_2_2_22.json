@@ -1,0 +1,22 @@
+{
+  "appName": "Hesabati",
+  "packageId": "ma.hesabati.app",
+  "versionName": "1.2.2",
+  "versionCode": 22,
+  "minSupportedVersionCode": 1,
+  "releaseDate": "2026-12-23",
+  "apkUrl": "https://github.com/jadzd70-a11y/Hesabati/releases/download/v1.2.2%2B22/hesabati-v1.2.2+22-arm64-release.apk",
+  "apkSizeBytes": 35734138,
+  "sha256": "562186CC1985BCCC9B5445454F35D3D8612D3F1218B17622E6CA3DC79371FC76",
+  "signingCertSha256": "B91D461A5187F748EBABC4BC76F625B3817C8907D22BA4A8A4ED77AD4A9A5A04",
+  "changelogAr": [
+    "إصلاح: الحساب الجديد يبدأ من 0.00 — تصفير البيانات المالية القديمة مع تقرير المصادر",
+    "ترجمة كاملة لشاشة الحساب (عربي/فرنسي)",
+    "مزامنة أسرع: رفع أول عملية خلال ثوانٍ"
+  ],
+  "changelogFr": [
+    "Nouveau compte à 0,00 : effacement des anciennes données avec rapport des sources",
+    "Traduction complète de l'écran de compte",
+    "Synchronisation plus rapide"
+  ]
+}
