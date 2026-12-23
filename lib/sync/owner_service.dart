@@ -54,6 +54,7 @@ class OwnerService {
     }
 
     String? rpcError;
+    var rpcUnavailable = false;
     try {
       final ok = await rest.rpcIsOwner(accessToken: accessToken);
       if (ok) {
@@ -67,6 +68,7 @@ class OwnerService {
       }
       rpcError = 'دالة is_owner أعادت false';
     } catch (e) {
+      rpcUnavailable = true;
       rpcError = '$e';
     }
 
@@ -81,9 +83,9 @@ class OwnerService {
           userId: userId,
           verifiedAt: DateTime.now(),
           source: OwnerCheckSource.table,
-          error: rpcError == null
-              ? null
-              : 'تم التحقق عبر جدول المالكين (تعذّرت الدالة: $rpcError)',
+          error: rpcUnavailable
+              ? 'تم التحقق عبر جدول المالكين (تعذّرت الدالة: $rpcError)'
+              : null,
         );
       }
       // الخادم لم يُرجع صفاً لهذه الهوية ⇒ قرار «ليس مالكاً» قاطع ⇒ فكّ الربط.
@@ -93,7 +95,9 @@ class OwnerService {
         userId: userId,
         verifiedAt: DateTime.now(),
         source: OwnerCheckSource.table,
-        error: rpcError == null ? null : 'تعذّرت الدالة ($rpcError) والجدول لا يحتوي هذا الحساب',
+        error: rpcUnavailable
+            ? 'تعذّرت الدالة ($rpcError) والجدول لا يحتوي هذا الحساب'
+            : null,
       );
     } catch (e) {
       tableError = '$e';
