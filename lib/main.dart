@@ -102,9 +102,6 @@ class _HesabatiAppState extends State<HesabatiApp> {
   @override
   void dispose() {
     AppLanguage.instance.removeListener(_persistLang);
-    // إيقاف مؤقّتات المزامنة والتحقق عند إنهاء الواجهة (لا حذف بيانات).
-    _cloud?.dispose();
-    _cloud = null;
     super.dispose();
   }
 
@@ -134,6 +131,7 @@ class _HesabatiAppState extends State<HesabatiApp> {
                 auth: widget.auth,
                 serviceOverride: widget.serviceOverride,
                 recoveryVerifier: widget.recoveryVerifier,
+                cloudRest: widget.cloudRest,
               ),
             );
           },
@@ -148,10 +146,14 @@ class _AuthGate extends StatefulWidget {
   final AuthRepository auth;
   final DatabaseService? serviceOverride;
   final RecoverySessionVerifier? recoveryVerifier;
+
+  /// عميل REST بديل لخدمة المزامنة (خادم وهمي في الاختبارات).
+  final SupabaseRestClient? cloudRest;
   const _AuthGate({
     required this.auth,
     this.serviceOverride,
     this.recoveryVerifier,
+    this.cloudRest,
   });
 
   @override
@@ -189,6 +191,9 @@ class _AuthGateState extends State<_AuthGate> {
   @override
   void dispose() {
     _linkTimer?.cancel();
+    // إيقاف مؤقّتات المزامنة والتحقق عند إنهاء الواجهة (لا حذف بيانات).
+    _cloud?.dispose();
+    _cloud = null;
     super.dispose();
   }
 
