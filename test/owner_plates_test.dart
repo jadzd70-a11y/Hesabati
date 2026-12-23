@@ -2,7 +2,6 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hesabati/data/app_database.dart';
-import 'package:hesabati/data/owner_access.dart';
 import 'package:hesabati/data/plates_repository.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';

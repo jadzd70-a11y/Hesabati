@@ -46,7 +46,6 @@ class OwnerPlatesScreenState extends State<OwnerPlatesScreen> {
   PlatePayStatus? _status;
   PlateQuality? _quality;
   DateTimeRange? _custom;
-  DateTime _today = DateTime.now();
   int _periodSeq = 0;
 
   bool get _allowed => widget.ownerUid != null && widget.ownerUid!.isNotEmpty;
@@ -123,7 +122,6 @@ class OwnerPlatesScreenState extends State<OwnerPlatesScreen> {
         _stats = stats;
         _loading = false;
         _error = null;
-        _today = DateTime.now();
       });
     } catch (e) {
       if (!mounted) return;
