@@ -52,7 +52,7 @@ class _GoodsDetailScreenState extends State<GoodsDetailScreen> {
 
   Future<void> _addImages() async {
     try {
-      final result = await FilePicker.pickFiles(type: FileType.image, allowMultiple: true);
+      final result = await FilePicker.pickFiles(type: FileType.image);
       if (result.isEmpty) return;
       setState(() => _busy = true);
       for (final f in result) {
@@ -261,7 +261,7 @@ class _GoodsDetailScreenState extends State<GoodsDetailScreen> {
                                               color: kGold,
                                               borderRadius: BorderRadius.circular(999),
                                             ),
-                                            child: const Text(OS.mainImage,
+                                            child: Text(OS.mainImage,
                                                 style: TextStyle(
                                                     fontSize: 8.5,
                                                     fontWeight: FontWeight.w900,

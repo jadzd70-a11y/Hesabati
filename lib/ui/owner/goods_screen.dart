@@ -463,7 +463,7 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
 
   Future<void> _pickImages() async {
     try {
-      final result = await FilePicker.pickFiles(type: FileType.image, allowMultiple: true);
+      final result = await FilePicker.pickFiles(type: FileType.image);
       if (result.isEmpty) return;
       final picked = <GoodsImageInput>[];
       for (final f in result) {
