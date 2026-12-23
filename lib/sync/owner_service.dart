@@ -117,7 +117,8 @@ class OwnerService {
     return OwnerStatus(
       isOwner: false,
       userId: userId,
-      error: 'تعذّر التحقق من صلاحية المالك: ${rpcError ?? tableError ?? "سبب غير معروف"}',
+      // السبب الحقيقي: فشل الدالة (rpcError) وفشل قراءة الجدول (tableError).
+      error: 'تعذّر التحقق من صلاحية المالك: $rpcError — $tableError',
     );
   }
 
