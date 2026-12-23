@@ -1,0 +1,22 @@
+{
+  "appName": "Hesabati",
+  "packageId": "ma.hesabati.app",
+  "versionName": "1.2.4",
+  "versionCode": 24,
+  "minSupportedVersionCode": 1,
+  "releaseDate": "2026-12-23",
+  "apkUrl": "https://github.com/jadzd70-a11y/Hesabati/releases/download/v1.2.4%2B24/hesabati-v1.2.4+24-arm64-release.apk",
+  "apkSizeBytes": 36063414,
+  "sha256": "331EFA7F2A9EE2AA6A2D22038E866591AE5204F96E4AAA30ED4AED6B7987CEDF",
+  "signingCertSha256": "B91D461A5187F748EBABC4BC76F625B3817C8907D22BA4A8A4ED77AD4A9A5A04",
+  "changelogAr": [
+    "صفحات المالك: لوحة ترقيم السيارات",
+    "صفحة السلع والمخزون بالصور",
+    "خاصّة بمالك التطبيق فقط"
+  ],
+  "changelogFr": [
+    "Pages proprietaire : plaques",
+    "Stock avec photos",
+    "Reserve au proprietaire"
+  ]
+}

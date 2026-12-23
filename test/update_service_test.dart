@@ -758,4 +758,74 @@ void main() {
     },
   );
 
+  test(
+    '8) العقد المنشور 1.2.4+24: التطبيق المثبَّت 1.2.3+23 يرى التحديث، و1.2.4+24 يقول «لا يوجد تحديث»',
+    () async {
+      // مطابق بايت-ببايت لـ version.json المنشور في Release v1.2.4+24
+      // (تحقّق: SHA-256 = 0ff7ec40f76ee9e898d1f1c6d9c6cbfde10acf2f8a081f6798718b5e8b546512 · 809 بايت).
+      final file = File('test/fixtures/version_1_2_4_24.json');
+      expect(file.existsSync(), isTrue);
+      final body = await file.readAsString();
+      final published = jsonDecode(body) as Map<String, dynamic>;
+      expect(published['versionName'], '1.2.4');
+      expect(published['versionCode'], 24);
+      expect(published['apkSizeBytes'], 36063414);
+
+      const cert =
+          'B91D461A5187F748EBABC4BC76F625B3817C8907D22BA4A8A4ED77AD4A9A5A04';
+      final apkBytes = Uint8List.fromList(utf8.encode('PUBLISHED_APK_1_2_4_24'));
+      final tmpDir = await Directory.systemTemp.createTemp('hesabati_ota_124_');
+
+      Future<UpdateCheckResult> check(int code, String name) async {
+        final bridge = _FakePlatformBridge(
+          installed: InstalledAppInfo(
+            packageId: kOfficialReleasePackageId,
+            versionName: name,
+            versionCode: code,
+            signingCertSha256: cert,
+            isDebugSigned: false,
+            canInstallPackages: true,
+          ),
+        );
+        final transport = _FakeHttpsTransport(manifestBody: body, apkPayload: apkBytes);
+        return AppUpdateService(
+          platformBridge: bridge,
+          transport: transport,
+          downloadDirectoryProvider: () async => tmpDir,
+        ).checkForUpdate();
+      }
+
+      // الهاتف الآن على 1.2.3+23 ⇒ يجب أن يظهر 1.2.4 (24)
+      final fromCurrent = await check(23, '1.2.3');
+      expect(fromCurrent.status, UpdateCheckStatus.updateAvailable);
+      expect(fromCurrent.manifest!.versionName, '1.2.4');
+      expect(fromCurrent.manifest!.versionCode, 24);
+      expect(fromCurrent.manifest!.formattedVersion, '1.2.4 (24)');
+      expect(fromCurrent.isMandatory, isFalse);
+      expect(fromCurrent.manifest!.packageId, kOfficialReleasePackageId);
+      expect(fromCurrent.manifest!.normalizedSigningCertSha256, cert);
+      expect(
+        fromCurrent.manifest!.apkUrl,
+        'https://github.com/jadzd70-a11y/Hesabati/releases/download/'
+        'v1.2.4%2B24/hesabati-v1.2.4+24-arm64-release.apk',
+      );
+      expect(
+        fromCurrent.manifest!.normalizedSha256,
+        '331EFA7F2A9EE2AA6A2D22038E866591AE5204F96E4AAA30ED4AED6B7987CEDF',
+      );
+      expect(fromCurrent.manifest!.apkSizeBytes, 36063414);
+
+      // وأي نسخة أقدم كذلك
+      final fromOld = await check(21, '1.2.1');
+      expect(fromOld.status, UpdateCheckStatus.updateAvailable);
+      expect(fromOld.manifest!.versionCode, 24);
+
+      // من كان على 1.2.4+24 ⇒ لا تحديث
+      final same = await check(24, '1.2.4');
+      expect(same.status, UpdateCheckStatus.upToDate);
+
+      if (tmpDir.existsSync()) tmpDir.deleteSync(recursive: true);
+    },
+  );
+
 }
