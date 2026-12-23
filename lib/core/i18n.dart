@@ -120,6 +120,11 @@ class S {
   static String get dailyProfit => _s('الربح اليومي (إدخال يدوي)', 'Bénéfice du jour (manuel)');
   static String get dailyProfitNote => _s('يُحوَّل تلقائياً إلى صندوق البيت ولا يُحتسب مرتين', 'Viré automatiquement à la Maison — jamais compté deux fois');
   static String get prevLacis => _s('مجموع لاكيس البارحة', 'Caisses d’hier');
+  static String get prevLacisFootnote => _s('آخر يوم عمل مسجَّل', 'Dernier jour enregistré');
+  static String get closedDayTitle => _s('يوم عطلة — لا حركة مالية', 'Jour fermé — aucune activité');
+  static String get closedDayHelp => _s(
+      'لا يُنشأ سجل مالي لهذا اليوم ولا يُحسب كرصيد 0.00. «لاكيس البارح» هو لاكيس آخر يوم عمل مسجَّل، والأيام السابقة لا تتغيّر.',
+      'Aucun enregistrement créé pour ce jour et aucun solde 0,00. « Caisses d’hier » reste la caisse du dernier jour enregistré ; les journées passées ne changent pas.');
   static String get netProfit => _s('الربح الصافي (تلقائي)', 'Bénéfice net (auto)');
   static String get saveDay => _s('حفظ اليوم', 'Enregistrer la journée');
   static String get daySaved => _s('تم حفظ يوم المحل ✓', 'Journée de la boutique enregistrée ✓');

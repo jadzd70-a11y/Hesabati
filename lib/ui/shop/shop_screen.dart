@@ -245,6 +245,12 @@ class ShopScreenState extends State<ShopScreen> {
                         ),
                         const SizedBox(height: 12),
 
+                        // لافتة اليوم المغلق: لا سجل، ولا رصيد 0.00، ولا تغيير تاريخي
+                        if (_view.isClosedDay) ...[
+                          _buildClosedDayBanner(),
+                          const SizedBox(height: 12),
+                        ],
+
                         // 2) البطاقات الصغيرة البيضاء/العاجية الواضحة في شبكة متناسقة (عمودان)
                         LayoutBuilder(
                           builder: (context, constraints) {
@@ -271,6 +277,7 @@ class ShopScreenState extends State<ShopScreen> {
                                   child: _buildSmallShopCard(
                                     title: S.prevLacis,
                                     amount: _view.prevLacis,
+                                    footnote: _view.previousRecordedDate,
                                     customIcon: SizedBox(
                                       width: 32,
                                       height: 32,
@@ -619,6 +626,51 @@ class ShopScreenState extends State<ShopScreen> {
   }
 
   /// بطاقة بيضاء/عاجية صغيرة واضحة بحواف دائرية وظل ناعم لبقية مؤشرات المحل
+  /// لافتة صريحة ليوم العطلة: توضّح أن لا سجل مالي يُنشأ ولا يُحسب رصيد 0.00.
+  Widget _buildClosedDayBanner() {
+    final night = nightOf(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: night ? kNightSurface : const Color(0xFFFFF7E6),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: kGold.withValues(alpha: 0.45), width: 1.1),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          const Icon(Icons.event_busy_rounded, color: kGold, size: 20),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  S.closedDayTitle,
+                  style: TextStyle(
+                    color: appText(context),
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  S.closedDayHelp,
+                  style: TextStyle(
+                    color: night ? kNightMuted : kMuted,
+                    fontSize: 11.5,
+                    height: 1.45,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildSmallShopCard({
     required String title,
     required double amount,
@@ -627,6 +679,8 @@ class ShopScreenState extends State<ShopScreen> {
     Widget? customIcon,
     int? countBadge,
     VoidCallback? onTap,
+    /// سطر صغير أسفل المبلغ (يُستخدم لعرض تاريخ آخر يوم عمل مسجَّل).
+    String? footnote,
   }) {
     final tint = iconColor ?? kEmerald;
     return Container(
@@ -718,6 +772,20 @@ class ShopScreenState extends State<ShopScreen> {
                       ),
                   ],
                 ),
+                if (footnote != null && footnote.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    footnote,
+                    textDirection: TextDirection.ltr,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: nightOf(context) ? kNightMuted : kMuted,
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
               ],
             ),
           ),

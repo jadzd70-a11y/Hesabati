@@ -40,10 +40,25 @@ class ShopDayView {
   final double expensesTotal;
   final double goodsTotal;
   final double prevLacis;
+
+  /// **تاريخ آخر يوم عمل مسجَّل** الذي جاء منه `prevLacis` (null = لا يوم سابق).
+  ///
+  /// القاعدة: «لاكيس البارح» = لاكيس آخر يوم مسجَّل، لا تاريخ اليوم−1. فلو كان
+  /// الأحد عطلة بلا سجل، فصباح الاثنين يعرض لاكيس السبت وهذا الحقل يحمل تاريخه.
+  final String? previousRecordedDate;
+
   final double net;
 
   /// مجموع الكاش المسحوب من صندوق المحل لليوم والمحوَّل إلى صندوق البيت (مستقل تماماً عن مجموع لاكيس اليوم)
   double get cashToday => dailyProfit;
+
+  /// يوم بلا أي سجل ولا حركة (عطلة): لا يُعرض كيوم برصيد 0.00 ولا يُنشأ له سجل.
+  bool get isClosedDay =>
+      !exists &&
+      expensesTotal == 0 &&
+      goodsTotal == 0 &&
+      dailyProfit == 0 &&
+      worker == 0;
 
   const ShopDayView({
     required this.date,
@@ -55,6 +70,7 @@ class ShopDayView {
     required this.goodsTotal,
     required this.prevLacis,
     required this.net,
+    this.previousRecordedDate,
   });
 
   static const zero = ShopDayView(
@@ -67,6 +83,7 @@ class ShopDayView {
     goodsTotal: 0,
     prevLacis: 0,
     net: 0,
+    previousRecordedDate: null,
   );
 }
 
@@ -86,29 +103,61 @@ class ShopRepository {
     return (result.first['s'] as num).toDouble();
   }
 
+  /// هل في هذا التاريخ أي حركة حقيقية (مصروف/سلع) تجعل تسجيله مشروعاً؟
+  Future<bool> _hasActivityEx(DatabaseExecutor db, String date) async {
+    final exp = await _sum(db, 'shop_expenses', 'date = ?', <Object?>[date]);
+    final goods = await _sum(db, 'shop_goods', 'date = ?', <Object?>[date]);
+    return exp != 0 || goods != 0;
+  }
+
   Future<double> _shopOpeningEx(DatabaseExecutor db) async {
     final rows = await db.query('openings', columns: ['amount'], where: "box = 'shop'", limit: 1);
     if (rows.isEmpty) return 0;
     return (rows.first['amount'] as num).toDouble();
   }
 
-  Future<double> _prevLacisBeforeEx(DatabaseExecutor db, String date) async {
+  /// آخر **يوم عمل مسجَّل** قبل التاريخ المعطى (لا التاريخ السابق بالتقويم).
+  ///
+  /// تُستثنى الأيام المغلقة لأنها لا تُسجَّل إطلاقاً: لا صف `shop_days` ولا
+  /// رصيد 0.00. مثال: السبت مسجَّل، الأحد عطلة بلا سجل ⇒ صباح الاثنين يعيد
+  /// السبت. ولو تكرّرت العطل يعود إلى أبعد يوم مسجَّل متاح.
+  Future<({String? date, double? lacis})> _lastRecordedDayBeforeEx(
+    DatabaseExecutor db,
+    String date,
+  ) async {
     final rows = await db.query(
       'shop_days',
-      columns: ['lacis'],
+      columns: ['date', 'lacis'],
       where: 'date < ?',
       whereArgs: [date],
       orderBy: 'date DESC',
       limit: 1,
     );
-    if (rows.isEmpty) return _shopOpeningEx(db);
-    return (rows.first['lacis'] as num).toDouble();
+    if (rows.isEmpty) return (date: null, lacis: null);
+    return (
+      date: rows.first['date'] as String?,
+      lacis: (rows.first['lacis'] as num).toDouble(),
+    );
   }
 
-  /// لاكيس آخر يوم محفوظ قبل التاريخ المعطى (أو الرصيد الافتتاحي للمحل إن لم يوجد يوم سابق)
+  Future<double> _prevLacisBeforeEx(DatabaseExecutor db, String date) async {
+    final last = await _lastRecordedDayBeforeEx(db, date);
+    if (last.lacis == null) return _shopOpeningEx(db);
+    return last.lacis!;
+  }
+
+  /// لاكيس **آخر يوم عمل مسجَّل** قبل التاريخ المعطى (أو الرصيد الافتتاحي للمحل
+  /// إن لم يوجد أي يوم سابق). لا يُنشئ ولا يعدّل أي سجل.
   Future<double> prevLacisBefore(String date) async {
     final db = await _service.database;
     return _prevLacisBeforeEx(db, date);
+  }
+
+  /// تاريخ آخر يوم عمل مسجَّل قبل التاريخ المعطى (null = لا يوجد).
+  Future<String?> lastRecordedDayBefore(String date) async {
+    final db = await _service.database;
+    final last = await _lastRecordedDayBeforeEx(db, date);
+    return last.date;
   }
 
   /// رصيد صندوق المحل الحالي (آخر لاكيس محفوظ، أو الرصيد الافتتاحي للمحل)
@@ -129,7 +178,8 @@ class ShopRepository {
     final rows = await db.query('shop_days', where: 'date = ?', whereArgs: [date], limit: 1);
     final expenses = await _sum(db, 'shop_expenses', 'date = ?', [date]);
     final goods = await _sum(db, 'shop_goods', 'date = ?', [date]);
-    final prev = await prevLacisBefore(date);
+    final last = await _lastRecordedDayBeforeEx(db, date);
+    final prev = last.lacis ?? await _shopOpeningEx(db);
     if (rows.isEmpty) {
       return ShopDayView(
         date: date,
@@ -140,6 +190,7 @@ class ShopRepository {
         expensesTotal: expenses,
         goodsTotal: goods,
         prevLacis: prev,
+        previousRecordedDate: last.date,
         net: ProfitCalculator.netProfit(
           lacisToday: 0,
           worker: 0,
@@ -163,6 +214,7 @@ class ShopRepository {
       expensesTotal: expenses,
       goodsTotal: goods,
       prevLacis: prev,
+      previousRecordedDate: last.date,
       net: ProfitCalculator.netProfit(
         lacisToday: lacis,
         worker: worker,
@@ -253,6 +305,14 @@ class ShopRepository {
       final existing = await txn.query('shop_days', columns: ['date'], where: 'date = ?', whereArgs: [date], limit: 1);
       final now = DateTime.now().toIso8601String();
       if (existing.isEmpty) {
+        // يوم عطلة: لا يُنشأ له سجل مالي تلقائياً ولا يُسجَّل كيوم برصيد 0.00.
+        // يُسمح بالتسجيل فقط عند وجود قيمة حقيقية أو حركة (مصروف/سلع) في اليوم.
+        if (lacis == 0 && wrk == 0 && profit == 0 && !await _hasActivityEx(txn, date)) {
+          throw const HesabatiException(
+            'هذا اليوم بلا أي حركة مالية (عطلة): لم يُنشأ سجل، ولا يتغيّر أي حساب سابق. '
+            'أدخل لاكيس أو كاشاً حقيقياً إن كان المحل يعمل.',
+          );
+        }
         await txn.insert('shop_days', {
           'date': date,
           'lacis': lacis,
@@ -322,6 +382,12 @@ class ShopRepository {
       final existing = await txn.query('shop_days', where: 'date = ?', whereArgs: [date], limit: 1);
       final now = DateTime.now().toIso8601String();
       if (existing.isEmpty) {
+        // كاش صفري في يوم بلا سجل ولا حركة = عطلة: لا يُنشأ صف.
+        if (cash == 0 && !await _hasActivityEx(txn, date)) {
+          throw const HesabatiException(
+            'لا يوجد كاش ولا حركة في هذا اليوم (عطلة): لم يُنشأ سجل مالي.',
+          );
+        }
         // لا يوجد صف لليوم بعد: يُنشأ بلاكيس البارحة كما هو (لا يُخترع رقم ولا
         // يُخصم شيء)، ثم يعدّله التاجر عند إدخال لاكيس الصندوق المتبقي.
         final baseLacis = await _prevLacisBeforeEx(txn, date);
