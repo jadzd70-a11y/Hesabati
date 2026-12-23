@@ -691,4 +691,71 @@ void main() {
     },
   );
 
+  test(
+    '7) العقد المنشور 1.2.3+23: نسختا 1.2.2+22 و1.2.1+21 تتعرفان على الإصدار الجديد',
+    () async {
+      // مطابق بايت-ببايت لـ version.json المنشور في Release v1.2.3+23
+      // (تحقّق: SHA-256 = 96a56ea74eddb0a5ab0d88f590848a123632deb10e587074d4142f24d6328b1c).
+      final file = File('test/fixtures/version_1_2_3_23.json');
+      expect(file.existsSync(), isTrue);
+      final body = await file.readAsString();
+      final published = jsonDecode(body) as Map<String, dynamic>;
+
+      const cert =
+          'B91D461A5187F748EBABC4BC76F625B3817C8907D22BA4A8A4ED77AD4A9A5A04';
+      final apkBytes = Uint8List.fromList(utf8.encode('PUBLISHED_APK_1_2_3_23'));
+      final tmpDir = await Directory.systemTemp.createTemp('hesabati_ota_123_');
+
+      Future<UpdateCheckResult> check(int code, String name) async {
+        final bridge = _FakePlatformBridge(
+          installed: InstalledAppInfo(
+            packageId: kOfficialReleasePackageId,
+            versionName: name,
+            versionCode: code,
+            signingCertSha256: cert,
+            isDebugSigned: false,
+            canInstallPackages: true,
+          ),
+        );
+        final transport = _FakeHttpsTransport(manifestBody: body, apkPayload: apkBytes);
+        return AppUpdateService(
+          platformBridge: bridge,
+          transport: transport,
+          downloadDirectoryProvider: () async => tmpDir,
+        ).checkForUpdate();
+      }
+
+      for (final installed in <(int, String)>[(22, '1.2.2'), (21, '1.2.1')]) {
+        final r = await check(installed.$1, installed.$2);
+        expect(r.status, UpdateCheckStatus.updateAvailable);
+        expect(r.manifest!.versionName, '1.2.3');
+        expect(r.manifest!.versionCode, 23);
+        expect(r.manifest!.formattedVersion, '1.2.3 (23)');
+        expect(r.isMandatory, isFalse);
+      }
+
+      final r = await check(22, '1.2.2');
+      expect(r.manifest!.packageId, kOfficialReleasePackageId);
+      expect(r.manifest!.normalizedSigningCertSha256, cert);
+      expect(
+        r.manifest!.apkUrl,
+        'https://github.com/jadzd70-a11y/Hesabati/releases/download/'
+        'v1.2.3%2B23/hesabati-v1.2.3+23-arm64-release.apk',
+      );
+      expect(
+        r.manifest!.normalizedSha256,
+        '20F497F7437890872242C714B450F86F1717A88E1538151228B588B420502486',
+      );
+      expect(r.manifest!.apkSizeBytes, 35734226);
+      expect(published['sha256'], r.manifest!.normalizedSha256);
+      expect(published['apkUrl'], r.manifest!.apkUrl);
+
+      // النسخة 1.2.3+23 نفسها ⇒ «لا يوجد تحديث»
+      final same = await check(23, '1.2.3');
+      expect(same.status, UpdateCheckStatus.upToDate);
+
+      if (tmpDir.existsSync()) tmpDir.deleteSync(recursive: true);
+    },
+  );
+
 }

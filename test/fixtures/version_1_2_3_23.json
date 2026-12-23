@@ -1,0 +1,22 @@
+{
+  "appName": "Hesabati",
+  "packageId": "ma.hesabati.app",
+  "versionName": "1.2.3",
+  "versionCode": 23,
+  "minSupportedVersionCode": 1,
+  "releaseDate": "2026-12-23",
+  "apkUrl": "https://github.com/jadzd70-a11y/Hesabati/releases/download/v1.2.3%2B23/hesabati-v1.2.3+23-arm64-release.apk",
+  "apkSizeBytes": 35734226,
+  "sha256": "20F497F7437890872242C714B450F86F1717A88E1538151228B588B420502486",
+  "signingCertSha256": "B91D461A5187F748EBABC4BC76F625B3817C8907D22BA4A8A4ED77AD4A9A5A04",
+  "changelogAr": [
+    "لاكيس البارح = لاكيس آخر يوم عمل مسجَّل (لا اليوم−1)",
+    "يوم العطلة لا يُنشأ له سجل مالي ولا يُحسب 0.00",
+    "المزامنة والاسترجاع يحافظان على النتيجة نفسها"
+  ],
+  "changelogFr": [
+    "Caisses d'hier = dernier jour enregistré (pas J-1)",
+    "Aucun enregistrement créé pour un jour fermé",
+    "La synchronisation et la restauration conservent le même résultat"
+  ]
+}
