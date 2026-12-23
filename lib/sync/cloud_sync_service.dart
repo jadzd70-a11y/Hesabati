@@ -43,6 +43,13 @@ class CloudSyncService {
   bool _booting = false;
   bool _disposed = false;
 
+  /// آخر تحقق من المالك — يُنتظر في الاختبارات/التشخيص.
+  Future<void> _ownerCheck = Future<void>.value();
+
+  /// إعادة محاولة استئناف الجلسة إن فشلت أول مرة (فتح التطبيق بلا شبكة مثلاً).
+  Timer? _bootRetry;
+  int _bootAttempts = 0;
+
   /// حالة المزامنة الحيّة — تقرأها شاشة الحساب ويمكن لأي شاشة أخرى قراءتها.
   final ValueNotifier<SyncStatus> status =
       ValueNotifier<SyncStatus>(const SyncStatus.initial());
@@ -66,16 +73,29 @@ class CloudSyncService {
   }
 
   /// إعادة التحقق من صلاحية المالك (زر في الإعدادات / بعد الدخول).
+  ///
+  /// إن لم تكن هناك جلسة مستأنفة بعد (فتح بارد ثم ضغط الزر) نستأنفها أولاً،
+  /// فلا يبقى الزر بلا أثر حين يكون الربط متاحاً لكن الاستئناف لم يجرِ.
   Future<OwnerStatus> refreshOwner() async {
-    final s = _session;
+    var s = _session;
     if (s == null) {
-      owner.value = const OwnerStatus(isOwner: false);
+      await boot();
+      s = _session;
+    }
+    if (s == null) {
+      owner.value = const OwnerStatus(
+        isOwner: false,
+        error: 'لا توجد جلسة سحابية مستأنفة — سجّل الدخول ثم أعد المحاولة',
+      );
       return owner.value;
     }
     final result = await ownerService.verify(userId: s.userId, accessToken: s.accessToken);
     if (!_disposed) owner.value = result;
     return result;
   }
+
+  /// يكتمل عند انتهاء آخر تحقق من المالك (للتشخيص والاختبارات).
+  Future<void> get ownerCheckDone => _ownerCheck;
 
   bool get isLinked => _session != null;
 
@@ -150,6 +170,25 @@ class CloudSyncService {
     } finally {
       _booting = false;
     }
+    if (_session == null) {
+      // لم تُستأنف الجلسة (لا شبكة عند الفتح) — نعيد المحاولة بهدوء كي يظهر
+      // التحقق من المالك تلقائياً حين تعود الشبكة، بلا حاجة لإعادة تشغيل.
+      _scheduleBootRetry();
+    } else {
+      _bootAttempts = 0;
+      _bootRetry?.cancel();
+      _bootRetry = null;
+    }
+  }
+
+  void _scheduleBootRetry() {
+    if (_disposed || _session != null || _bootAttempts >= 6) return;
+    _bootRetry?.cancel();
+    _bootAttempts += 1;
+    _bootRetry = Timer(const Duration(seconds: 30), () {
+      if (_disposed) return;
+      unawaited(boot());
+    });
   }
 
   /// ربط جلسة جديدة بعد تسجيل أو دخول ناجح داخل الشاشة.
@@ -196,6 +235,14 @@ class CloudSyncService {
     // `syncNow` في المنسّق تُعيد الجولة الجارية نفسها، فانتظارها انتظار حقيقي.
     final result = await coordinator.syncNow();
     if (!_disposed) status.value = result;
+    // إصلاح 1.2.5: كان التحقق من المالك يحدث **مرة واحدة** عند الإقلاع فقط.
+    // أي فشل عابر حينها (لا شبكة بعد التثبيت، رمز منتهٍ) كان يُبقي تبويبي
+    // الترقيم والسلع مخفيين إلى الأبد رغم نجاح المزامنة بعدها. الآن كل جولة
+    // مزامنة ناجحة تُعيد التحقق ما لم تكن الحالة مؤكَّدة بلا خطأ.
+    final afterRound = _session;
+    if (afterRound != null && (!owner.value.isOwner || owner.value.error != null)) {
+      await _verifyOwner(afterRound);
+    }
   }
 
   Future<void> _start(AccountSession session) async {
@@ -215,7 +262,13 @@ class CloudSyncService {
     unawaited(_verifyOwner(session));
   }
 
-  Future<void> _verifyOwner(AccountSession session) async {
+  Future<void> _verifyOwner(AccountSession session) {
+    final run = _verifyOwnerNow(session);
+    _ownerCheck = run;
+    return run;
+  }
+
+  Future<void> _verifyOwnerNow(AccountSession session) async {
     try {
       final result = await ownerService.verify(
         userId: session.userId,
@@ -246,6 +299,8 @@ class CloudSyncService {
 
   void dispose() {
     _disposed = true;
+    _bootRetry?.cancel();
+    _bootRetry = null;
     _coordinator?.status.removeListener(_mirror);
     _coordinator?.dispose();
     _coordinator = null;

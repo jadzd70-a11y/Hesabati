@@ -29,6 +29,17 @@ class FakeSupabase {
   final List<String> requestLog = <String>[];
   String userId = 'seed-user';
 
+  /// صف `owner_identities` كما يراه الخادم (RLS: كل حساب يرى صفّه فقط).
+  /// null ⇒ لا صف ⇒ الحساب ليس مالكاً.
+  String? ownerIdentityUserId;
+
+  /// يحاكي نسخة PostgREST لا تعرف الدالة بعد (كاش مخطط قديم): 404 PGRST202.
+  /// يُستخدم لإثبات أن المسار الاحتياطي (جدول owner_identities) يكفي وحده.
+  bool rpcIsOwnerMissing = false;
+
+  /// عدد نداءات دالة `is_owner` (لإثبات أن التحقق جرى على الخادم فعلاً).
+  int rpcIsOwnerCalls = 0;
+
   /// البُرد المسجّلة فعلياً — كي يُعيد التسجيل المكرر رداً صريحاً (422).
   final Map<String, String> usersByEmail = <String, String>{};
 
@@ -453,6 +464,32 @@ class FakeSupabase {
       return;
     }
 
+    if (path == '/rest/v1/rpc/is_owner' && request.method == 'POST') {
+      rpcIsOwnerCalls += 1;
+      if (rpcIsOwnerMissing) {
+        await _json(
+          request,
+          <String, Object?>{
+            'code': 'PGRST202',
+            'message': 'Could not find the function public.is_owner',
+          },
+          status: 404,
+        );
+        return;
+      }
+      await _json(request, ownerIdentityUserId != null && ownerIdentityUserId == userId);
+      return;
+    }
+    if (path == '/rest/v1/owner_identities' && request.method == 'GET') {
+      // RLS: لا يرى الحساب إلا صفّه هو.
+      final rows = ownerIdentityUserId == null
+          ? const <Map<String, Object?>>[]
+          : <Map<String, Object?>>[
+              <String, Object?>{'user_id': ownerIdentityUserId},
+            ];
+      await _json(request, rows);
+      return;
+    }
     if (path == '/rest/v1/keyrings' && request.method == 'POST') {
       final data = (jsonDecode(body) as Map).cast<String, Object?>();
       keyrings[data['user_id'] as String] = data;

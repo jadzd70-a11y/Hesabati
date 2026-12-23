@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -108,6 +109,17 @@ class _MainShellState extends State<MainShell> {
     // صلاحية المالك تأتي من الخادم (CloudSyncService) — إخفاء/إظهار التبويبين
     // عرضٌ فقط؛ الحماية الحقيقية في المستودعات والمزامنة وقاعدة البيانات.
     widget.cloud?.owner.addListener(_onOwnerChanged);
+    // شبكة أمان: إن وصلت الشاشة قبل انتهاء التحقق (أو كان فاشلاً عابراً) نطلب
+    // تحققاً واحداً صريحاً بعد أول إطار — بلا حجب الواجهة ولا تكرار عند النجاح.
+    final cloud = widget.cloud;
+    if (cloud != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (!cloud.owner.value.isOwner && cloud.owner.value.userId == null) {
+          unawaited(cloud.refreshOwner());
+        }
+      });
+    }
     final shouldAutoCheck =
         widget.autoCheckUpdatesOnStartup ?? (Platform.isAndroid || widget.updateService != null);
     if (shouldAutoCheck) {
@@ -128,6 +140,22 @@ class _MainShellState extends State<MainShell> {
         _tab = 0;
       }
     });
+  }
+
+  @override
+  void didUpdateWidget(covariant MainShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // حين تُقلع السحابة بعد بناء الشاشة (حالة الإصلاح 1.2.5) تصل نسخة جديدة
+    // من `cloud`؛ نُعيد ربط المستمع كي تظهر التبويبات فور التحقق.
+    if (!identical(oldWidget.cloud, widget.cloud)) {
+      oldWidget.cloud?.owner.removeListener(_onOwnerChanged);
+      widget.cloud?.owner.addListener(_onOwnerChanged);
+      final cloud = widget.cloud;
+      if (cloud != null && !cloud.owner.value.isOwner) {
+        unawaited(cloud.refreshOwner());
+      }
+      _onOwnerChanged();
+    }
   }
 
   @override

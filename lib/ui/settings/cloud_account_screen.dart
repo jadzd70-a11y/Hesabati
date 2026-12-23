@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../../core/i18n.dart';
 import '../../crypto/keyring.dart';
 import '../../data/app_database.dart';
+import '../../data/owner_access.dart';
 import '../../data/recovery_availability.dart';
 import '../../sync/account_service.dart';
 import '../../sync/oauth_channel.dart';
@@ -61,9 +62,14 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
   String? _busyLabel;
   String? _error;
   String? _info;
+  String? _ownerNote;
   String? _freshRecoveryKey;
   String? _storedPhone;
   List<Map<String, Object?>> _devices = const <Map<String, Object?>>[];
+
+  /// الربط المحلي لهوية المالك (تشخيصي — يُقرأ من `_sync_state`).
+  String? _boundOwner;
+  bool _ownerBusy = false;
 
   String get _deviceName {
     final host = Platform.operatingSystem;
@@ -83,6 +89,49 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
       if (widget.config.isConfigured) {
         _account = AccountService(rest: _rest, db: widget.service);
       }
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) => _reloadOwnerBinding());
+  }
+
+  /// يقرأ الهوية المرتبطة محلياً (لعرض الفرق بين `auth.uid` والربط المحلي).
+  Future<void> _reloadOwnerBinding() async {
+    try {
+      final db = await widget.service.database;
+      final bound = await OwnerAccess.boundOwner(db);
+      if (!mounted) return;
+      setState(() => _boundOwner = bound);
+    } catch (_) {
+      // قراءة تشخيصية فقط — لا تُفشل الشاشة.
+    }
+  }
+
+  /// تحقق صريح من صلاحية المالك بضغطة واحدة، ويُظهر النتيجة/الخطأ الحقيقي.
+  Future<void> _recheckOwner() async {
+    final cloud = widget.cloud;
+    if (cloud == null || _ownerBusy) return;
+    setState(() {
+      _ownerBusy = true;
+      _ownerNote = null;
+    });
+    try {
+      final status = await cloud.refreshOwner();
+      await _reloadOwnerBinding();
+      if (!mounted) return;
+      final reason = status.error ?? ct('لا صف للمالك في owner_identities', 'aucune ligne propriétaire');
+      setState(() {
+        _ownerBusy = false;
+        _ownerNote = status.isOwner
+            ? ct('تم التأكيد: هذا الحساب مالك — الصفحتان مفعّلتان الآن.',
+                'Confirmé : ce compte est propriétaire — les deux pages sont activées.')
+            : ct('لم يؤكّد الخادم صلاحية المالك. السبب: $reason',
+                'Le serveur n’a pas confirmé le propriétaire. Cause : $reason');
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _ownerBusy = false;
+        _ownerNote = ct('فشل التحقق: $e', 'Échec de la vérification : $e');
+      });
     }
   }
 
@@ -662,6 +711,138 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
     );
   }
 
+  /// بطاقة تشخيص المالك — تجيب داخل التطبيق عن: هل الحساب مرتبط في
+  /// `owner_identities`؟ وهل `owner_uid` = `auth.uid()`؟ وما الخطأ الحقيقي؟
+  Widget _ownerCard(ThemeData theme) {
+    final cloud = widget.cloud;
+    final session = _session;
+    if (cloud == null) {
+      return Card(
+        child: ListTile(
+          leading: const Icon(Icons.info_outline),
+          title: Text(ct('خدمة المزامنة غير مهيّأة', 'Synchronisation non configurée')),
+          subtitle: Text(
+            ct('لا يمكن التحقق من صلاحية المالك في هذه النسخة.',
+                'Impossible de vérifier le propriétaire dans cette version.'),
+            style: theme.textTheme.bodySmall,
+          ),
+        ),
+      );
+    }
+    String sourceLabel(OwnerCheckSource s) {
+      switch (s) {
+        case OwnerCheckSource.rpc:
+          return ct('الخادم — دالة is_owner', 'Serveur — fonction is_owner');
+        case OwnerCheckSource.table:
+          return ct('الخادم — جدول owner_identities', 'Serveur — table owner_identities');
+        case OwnerCheckSource.cache:
+          return ct('تحقق محفوظ محلياً (بلا إنترنت)', 'Vérification en cache (hors ligne)');
+        case OwnerCheckSource.none:
+          return ct('لم يتم التحقق بعد', 'Pas encore vérifié');
+      }
+    }
+
+    String short(String? id) =>
+        (id == null || id.length < 8) ? (id ?? '—') : '${id.substring(0, 8)}…';
+
+    return ValueListenableBuilder<OwnerStatus>(
+      valueListenable: cloud.owner,
+      builder: (context, status, _) {
+        final matches = session != null && status.userId == session.userId;
+        final ok = status.isOwner && matches;
+        final boundMismatch =
+            _boundOwner != null && session != null && _boundOwner != session.userId;
+        final color = ok ? const Color(0xFF2E7D32) : const Color(0xFFB71C1C);
+        return Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Row(
+                  children: <Widget>[
+                    Icon(
+                      ok ? Icons.verified_user_rounded : Icons.gpp_maybe_rounded,
+                      color: color,
+                      size: 20,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        ct('حساب المالك — لوحة الترقيم والسلع',
+                            'Compte propriétaire — Pages véhicules et marchandises'),
+                        style: theme.textTheme.titleSmall,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  ok
+                      ? ct('مؤكَّد من الخادم ✔ — التبويبان ظاهران الآن.',
+                          'Confirmé par le serveur ✔ — les deux onglets sont visibles.')
+                      : ct('غير مؤكَّد — التبويبان مخفيان.',
+                          'Non confirmé — les deux onglets sont masqués.'),
+                  style: theme.textTheme.bodyMedium?.copyWith(color: color),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  '${ct('auth.uid', 'auth.uid')}: ${short(session?.userId)}'
+                  '\n${ct('الموثَّق', 'Vérifié')}: ${short(status.userId)}'
+                  '\n${ct('الربط المحلي', 'Liaison locale')}: ${short(_boundOwner)}',
+                  style: theme.textTheme.bodySmall,
+                  textDirection: TextDirection.ltr,
+                ),
+                Text(
+                  '${ct('المصدر', 'Source')}: ${sourceLabel(status.source)}',
+                  style: theme.textTheme.bodySmall,
+                ),
+                if (status.verifiedAt != null)
+                  Text(
+                    '${ct('آخر تحقق', 'Dernière vérification')}: '
+                    '${status.verifiedAt!.toLocal().toString().substring(0, 19)}',
+                    style: theme.textTheme.bodySmall,
+                    textDirection: TextDirection.ltr,
+                  ),
+                if (boundMismatch) ...<Widget>[
+                  const SizedBox(height: 6),
+                  Text(
+                    ct('الربط المحلي يخصّ حساباً آخر — لن تُفتح الصفحتان.',
+                        'La liaison locale appartient à un autre compte — pages fermées.'),
+                    style: theme.textTheme.bodySmall?.copyWith(color: const Color(0xFFB71C1C)),
+                  ),
+                ],
+                if (status.error != null) ...<Widget>[
+                  const SizedBox(height: 6),
+                  Text(
+                    status.error!,
+                    style: theme.textTheme.bodySmall?.copyWith(color: const Color(0xFFB71C1C)),
+                  ),
+                ],
+                if (_ownerNote != null) ...<Widget>[
+                  const SizedBox(height: 6),
+                  Text(_ownerNote!, style: theme.textTheme.bodySmall),
+                ],
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: _ownerBusy ? null : _recheckOwner,
+                  icon: _ownerBusy
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.refresh_rounded, size: 18),
+                  label: Text(ct('إعادة التحقق من صلاحية المالك', 'Revérifier le propriétaire')),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   List<Widget> _accountPanel(ThemeData theme) {
     final session = _session!;
     final coordinator = _coordinator;
@@ -753,6 +934,7 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
           ),
         ),
       ),
+      _ownerCard(theme),
       if (_devices.isNotEmpty)
         Card(
           child: Column(

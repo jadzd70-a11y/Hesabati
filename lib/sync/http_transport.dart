@@ -613,6 +613,35 @@ class SupabaseRestClient {
     return value == true || value == 'true';
   }
 
+  /// مسار احتياطي للتحقق من المالك: قراءة صفوف `owner_identities` المسموح بها
+  /// بـRLS (لا يرى الحساب إلا صفّه هو). يُستعمل عندما تفشل دالة `is_owner()`
+  /// (نسخة قديمة من الكاش/الدالة) فيبقى التحقق ممكناً من نفس الخادم.
+  ///
+  /// تعيد هوية المالك المرتبطة بالجلسة، أو null إذا لم يكن للحساب صف.
+  /// أي فشل شبكة/مصادقة يُرمى ليقرّره المستدعي (لا يُفسَّر كـ«ليس مالكاً»).
+  Future<String?> fetchOwnerIdentity({required String accessToken}) async {
+    final result = await _send(
+      'GET',
+      _uri('/rest/v1/owner_identities', <String, String>{
+        'select': 'user_id',
+        'limit': '1',
+      }),
+      headers: <String, String>{
+        ..._baseHeaders,
+        if (accessToken.isNotEmpty) 'Authorization': 'Bearer $accessToken',
+      },
+    );
+    final items = result['items'];
+    if (items is! List) return null;
+    for (final row in items) {
+      if (row is Map) {
+        final value = row['user_id'];
+        if (value is String && value.isNotEmpty) return value;
+      }
+    }
+    return null;
+  }
+
   Future<List<Map<String, Object?>>> pullOps({
     required SupabaseSession session,
     String? sinceHlc,

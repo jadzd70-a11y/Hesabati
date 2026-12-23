@@ -74,11 +74,15 @@ class HesabatiApp extends StatefulWidget {
   /// قابل للحقن في الاختبارات؛ الافتراضي يتحقق من الخادم الحقيقي.
   final RecoverySessionVerifier? recoveryVerifier;
 
+  /// عميل REST بديل لخدمة المزامنة (اختبارات المسار السحابي على خادم وهمي).
+  final SupabaseRestClient? cloudRest;
+
   const HesabatiApp({
     super.key,
     required this.auth,
     this.serviceOverride,
     this.recoveryVerifier,
+    this.cloudRest,
   });
 
   @override
@@ -98,6 +102,9 @@ class _HesabatiAppState extends State<HesabatiApp> {
   @override
   void dispose() {
     AppLanguage.instance.removeListener(_persistLang);
+    // إيقاف مؤقّتات المزامنة والتحقق عند إنهاء الواجهة (لا حذف بيانات).
+    _cloud?.dispose();
+    _cloud = null;
     super.dispose();
   }
 
@@ -159,6 +166,9 @@ class _AuthGateState extends State<_AuthGate> {
   /// مزامنة السحابة على مستوى التطبيق: تبدأ بعد فتح الحساب المحلي وتستمر
   /// في كل الشاشات، لا فقط داخل شاشة «الحساب والمزامنة».
   CloudSyncService? _cloud;
+
+  /// الخدمة التي بُنيت لها `_cloud` — لتفادي إقلاع مزدوج لنفس قاعدة البيانات.
+  DatabaseService? _cloudService;
 
   /// يزداد عند تغيير البيانات المالية من خارج الواجهة (تصفير النطاق) كي
   /// تُعاد بناءً كل تبويبات الدفتر من القرص بأرقام جديدة.
@@ -233,15 +243,41 @@ class _AuthGateState extends State<_AuthGate> {
       _service = service;
       _checking = false;
     });
+    // إصلاح 1.2.5 (سبب اختفاء تبويبي «السلع» و«لوحة ترقيم السيارات»):
+    // كانت السحابة تُقلع **فقط** بعد دخول يدوي من شاشة الحساب (`_onAuthenticated`)،
+    // أما فتح التطبيق مع حساب محفوظ (`_restore`) فكان يبني الشاشة الرئيسية بـ
+    // `cloud == null`، فلا يُسأل الخادم عن المالك أبداً وتبقى التبويبات مخفية.
+    if (account != null && service != null) {
+      await _bootCloud(service);
+    }
   }
 
   Future<void> _bootCloud(DatabaseService service) async {
-    final cloud = CloudSyncService(service: service);
-    if (!cloud.isConfigured) {
-      _cloud = cloud;
+    if (_cloud != null && identical(_cloudService, service)) {
+      // نفس القاعدة: الخدمة موجودة أصلاً، نكتفي بضمان بدء الجلسة.
+      await _cloud!.boot();
       return;
     }
-    _cloud = cloud;
+    final previous = _cloud;
+    if (previous != null) {
+      previous.dispose();
+    }
+    final rest = widget.cloudRest;
+    final cloud = rest == null
+        ? CloudSyncService(service: service)
+        : CloudSyncService(service: service, config: rest.config, rest: rest);
+    _cloudService = service;
+    // إصلاح 1.2.5: كانت الخدمة تُسنَد إلى الحقل **بلا setState**، فلا تعيد
+    // الشاشة الرئيسية البناء بـ`cloud` جديد، وتظل `ownerMode = false` للأبد
+    // حتى بعد نجاح التحقق من الخادم.
+    if (mounted) {
+      setState(() => _cloud = cloud);
+    } else {
+      _cloud = cloud;
+    }
+    if (!cloud.isConfigured) {
+      return;
+    }
     // لا نُعطّل فتح الدفتر إن فشلت السحابة: كل شيء محلي يعمل.
     await cloud.boot();
     if (!mounted) return;
@@ -290,6 +326,7 @@ class _AuthGateState extends State<_AuthGate> {
   Future<void> _onLoggedOut() async {
     _cloud?.dispose();
     _cloud = null;
+    _cloudService = null;
     final service = _service;
     _service = null;
     if (widget.serviceOverride == null) {

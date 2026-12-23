@@ -15,21 +15,50 @@ library;
 
 import 'package:sqflite/sqflite.dart';
 
+/// من أين جاء قرار المالك — للتشخيص المعروض في شاشة الحساب.
+enum OwnerCheckSource {
+  /// لم يُتحقق بعد (لا جلسة أو لم تكتمل المحاولة).
+  none,
+
+  /// `POST /rest/v1/rpc/is_owner` — المسار الأساسي.
+  rpc,
+
+  /// `GET /rest/v1/owner_identities` — مسار احتياطي إن تعذّرت الدالة.
+  table,
+
+  /// تحقق ناجح سابق محفوظ محلياً (وضع بلا إنترنت).
+  cache,
+}
+
 /// حالة المالك في واجهة المستخدم — تُحدَّث بعد كل تحقق من الخادم.
 class OwnerStatus {
-  const OwnerStatus({this.isOwner = false, this.userId, this.verifiedAt, this.error});
+  const OwnerStatus({
+    this.isOwner = false,
+    this.userId,
+    this.verifiedAt,
+    this.error,
+    this.source = OwnerCheckSource.none,
+  });
 
   final bool isOwner;
   final String? userId;
   final DateTime? verifiedAt;
   final String? error;
+  final OwnerCheckSource source;
 
-  OwnerStatus copyWith({bool? isOwner, String? userId, DateTime? verifiedAt, String? error}) =>
+  OwnerStatus copyWith({
+    bool? isOwner,
+    String? userId,
+    DateTime? verifiedAt,
+    String? error,
+    OwnerCheckSource? source,
+  }) =>
       OwnerStatus(
         isOwner: isOwner ?? this.isOwner,
         userId: userId ?? this.userId,
         verifiedAt: verifiedAt ?? this.verifiedAt,
         error: error,
+        source: source ?? this.source,
       );
 }
 
