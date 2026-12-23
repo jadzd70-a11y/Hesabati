@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../data/app_database.dart';
+import '../data/financial_scope.dart';
 import 'account_service.dart';
 import 'http_transport.dart';
 import 'sync_coordinator.dart';
@@ -45,6 +46,39 @@ class CloudSyncService {
       ValueNotifier<SyncStatus>(const SyncStatus.initial());
 
   bool get isLinked => _session != null;
+
+  /// المزامنة موقوفة لأن البيانات المحلية تخصّ حساباً سابقاً (لا رفع ولا سحب).
+  bool get scopeBlocked => _coordinator?.scopeBlocked ?? false;
+
+  /// تصفير **البيانات المالية المحلية فقط** ثم بدء المزامنة.
+  /// لا يمسّ: الحساب السحابي، الجلسة، المفاتيح، أو إعدادات اللغة/المظهر.
+  Future<void> resetLocalFinancialData() async {
+    final s = _session;
+    if (s == null) return;
+    final db = await service.database;
+    await FinancialScope.reset(db, userId: s.userId);
+    final c = _coordinator;
+    if (c != null) {
+      await c.resolveScope();
+    } else {
+      await _start(s);
+    }
+    if (!_disposed) status.value = _coordinator?.status.value ?? status.value;
+  }
+
+  /// ربط النطاق بالحساب بلا حذف (المستخدم اختار الاحتفاظ بالبيانات القديمة).
+  Future<void> keepLocalDataForScope() async {
+    final s = _session;
+    if (s == null) return;
+    final db = await service.database;
+    await FinancialScope.bind(db, s.userId);
+    final c = _coordinator;
+    if (c != null) {
+      await c.resolveScope();
+    } else {
+      await _start(s);
+    }
+  }
   bool get isConfigured => config.isConfigured;
   AccountSession? get session => _session;
 
@@ -64,7 +98,7 @@ class CloudSyncService {
         _session = await account.resumeLocal();
       }
       if (_session != null) {
-        _start(_session!);
+        await _start(_session!);
       } else if (!_disposed) {
         final pending = await _pending();
         status.value = SyncStatus(
@@ -112,7 +146,7 @@ class CloudSyncService {
         final renewed = await account.resumeLocal();
         if (renewed != null) {
           _session = renewed;
-          _start(renewed);
+          await _start(renewed);
         }
       } catch (_) {
         // بلا شبكة: تبقى الجولة الحالية، ويُعاد المحاولة في الدورة التالية.
@@ -131,7 +165,7 @@ class CloudSyncService {
     if (!_disposed) status.value = result;
   }
 
-  void _start(AccountSession session) {
+  Future<void> _start(AccountSession session) async {
     if (_disposed) return;
     _coordinator?.dispose();
     final coordinator = SyncCoordinator(
@@ -142,7 +176,8 @@ class CloudSyncService {
     _coordinator = coordinator;
     coordinator.status.addListener(_mirror);
     status.value = coordinator.status.value;
-    coordinator.start();
+    await coordinator.start();
+    if (!_disposed) status.value = coordinator.status.value;
   }
 
   void _mirror() {

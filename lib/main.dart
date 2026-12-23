@@ -18,6 +18,7 @@ import 'sync/recovery_gateway.dart';
 import 'sync/recovery_link.dart';
 import 'sync/recovery_redirect.dart';
 import 'ui/auth/login_screen.dart';
+import 'ui/settings/financial_reset_dialog.dart';
 import 'ui/auth/recovery_link_screen.dart';
 import 'ui/main_shell.dart';
 import 'ui/widgets.dart';
@@ -159,6 +160,10 @@ class _AuthGateState extends State<_AuthGate> {
   /// في كل الشاشات، لا فقط داخل شاشة «الحساب والمزامنة».
   CloudSyncService? _cloud;
 
+  /// يزداد عند تغيير البيانات المالية من خارج الواجهة (تصفير النطاق) كي
+  /// تُعاد بناءً كل تبويبات الدفتر من القرص بأرقام جديدة.
+  int _dataEpoch = 0;
+
   /// جلسة استرجاع قادمة من رابط البريد (Deep Link) — تعرض شاشة الكود الجديد.
   SupabaseSession? _recoverySession;
   String? _linkError;
@@ -239,6 +244,34 @@ class _AuthGateState extends State<_AuthGate> {
     _cloud = cloud;
     // لا نُعطّل فتح الدفتر إن فشلت السحابة: كل شيء محلي يعمل.
     await cloud.boot();
+    if (!mounted) return;
+    // الحساب الحالي لا يملك البيانات المحلية (لأنها من حساب سابق): نسأل صراحةً.
+    // المزامنة محجوبة حتى يُحسم النطاق، فلا يُرفع شيء من بيانات حساب آخر.
+    if (cloud.scopeBlocked) {
+      await _resolveScopePrompt(cloud, service);
+    }
+  }
+
+  /// عرض مصادر الأرقام ثم قرار المستخدم: تصفير المالي فقط، أو ربطه بالحساب.
+  Future<void> _resolveScopePrompt(CloudSyncService cloud, DatabaseService service) async {
+    final decision = await showFinancialResetDialog(
+      context,
+      service: service,
+    );
+    if (!mounted) return;
+    switch (decision) {
+      case ScopeDecision.wipe:
+        await cloud.resetLocalFinancialData();
+        _dataEpoch++;
+        break;
+      case ScopeDecision.keep:
+        await cloud.keepLocalDataForScope();
+        break;
+      case ScopeDecision.cancel:
+        break;
+    }
+    if (!mounted) return;
+    setState(() {});
   }
 
   Future<void> _onAuthenticated(HesabatiAccount account) async {
@@ -312,6 +345,7 @@ class _AuthGateState extends State<_AuthGate> {
       );
     }
     return MainShell(
+      key: ValueKey<String>('shell-$_dataEpoch'),
       service: _service!,
       auth: widget.auth,
       account: _account!,

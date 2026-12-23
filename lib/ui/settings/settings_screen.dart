@@ -11,6 +11,7 @@ import '../../data/app_database.dart';
 import '../../data/auth_repository.dart';
 import '../../data/backup_crypto.dart';
 import '../../data/backup_repository.dart';
+import '../../data/financial_scope.dart';
 import '../../services/app_update_service.dart';
 import '../../sync/cloud_sync_service.dart';
 import '../../sync/sync_coordinator.dart';
@@ -19,6 +20,7 @@ import '../backup/backup_options_sheet.dart';
 import 'activity_screen.dart';
 import 'backfill_plan_screen.dart';
 import 'cloud_account_screen.dart';
+import 'financial_reset_dialog.dart';
 import '../update/update_dialog.dart';
 import '../widgets.dart';
 import 'opening_balances_screen.dart';
@@ -99,6 +101,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   /// نسخ الاسترداد الصريحة: تُعرض وتُحذف بقرار المستخدم فقط، مع تسجيل الحذف.
+  /// تصفير **البيانات المالية المحلية فقط** مع عرض تقرير المصادر أولاً.
+  /// يحافظ على الحساب السحابي والجلسة والمفاتيح ومعرّف الجهاز واللغة والمظهر.
+  Future<void> _resetLocalFinancials() async {
+    final decision = await showFinancialResetDialog(
+      context,
+      service: widget.service,
+      allowKeep: false,
+    );
+    if (!mounted || decision != ScopeDecision.wipe) return;
+    final cloud = widget.cloud;
+    if (cloud != null && cloud.isLinked) {
+      await cloud.resetLocalFinancialData();
+    } else {
+      final db = await widget.service.database;
+      await FinancialScope.reset(db);
+    }
+    widget.onDataChanged?.call();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('صُفّرت البيانات المالية المحلية. الأرصدة الآن 0.00.')),
+    );
+  }
+
   Future<void> _managePlainCopies() async {
     final copies = await widget.service.plainRecoveryCopies();
     if (!mounted) return;
@@ -751,6 +776,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         _sectionTile(context, Icons.enhanced_encryption_rounded, 'حالة تشفير قاعدة البيانات', _showEncryptionStatus),
                         _divider(),
                         _sectionTile(context, Icons.cleaning_services_rounded, 'نسخ الاسترداد الصريحة', _managePlainCopies),
+                        _divider(),
+                        _sectionTile(
+                          context,
+                          Icons.restore_page_rounded,
+                          'تصفير البيانات المالية (مع تقرير المصادر)',
+                          _resetLocalFinancials,
+                        ),
                         _divider(),
                         _sectionTile(
                           context,

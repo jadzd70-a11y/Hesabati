@@ -359,6 +359,20 @@ class SyncEngine {
           skipped++;
           continue;
         }
+        // حرس الرصيد الافتتاحي: الواجهة تمنع السالب، فلا يُقبل السالب من الشبكة
+        // (كان يمكن لعملية واردة أن تكتب رصيداً مثل -1.00 بلا أي تحقق).
+        if (op.entity == 'openings') {
+          final amount = (payload['amount'] as num?)?.toDouble();
+          if (amount != null && amount < 0) {
+            await _parkConflict(
+              txn,
+              op,
+              reason: 'رصيد افتتاحي سالب مرفوض: ${amount.toStringAsFixed(2)}',
+            );
+            conflicts++;
+            continue;
+          }
+        }
         final data = Map<String, Object?>.from(payload)..remove('id');
         data[keyColumn] = op.entityKey;
         // صف واحد لا يطابق المخطط (مثلاً عمود إلزامي غائب في حمولة قديمة)

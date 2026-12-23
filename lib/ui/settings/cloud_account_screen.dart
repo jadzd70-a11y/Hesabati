@@ -14,6 +14,7 @@ import '../../sync/oauth_link.dart';
 import '../../sync/http_transport.dart';
 import '../../sync/cloud_sync_service.dart';
 import '../../sync/sync_coordinator.dart';
+import 'financial_reset_dialog.dart';
 import 'totp_screen.dart';
 import 'activity_screen.dart';
 import 'cloud_phone_account_screen.dart';
@@ -463,6 +464,8 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
         padding: const EdgeInsets.all(16),
         children: <Widget>[
           if (!configured) _notConfigured(theme),
+          if (configured && _session != null && (widget.cloud?.scopeBlocked ?? false))
+            _scopeBanner(theme),
           if (configured && _session == null) ..._authForm(theme),
           if (configured && _session != null) ..._accountPanel(theme),
           if (_error != null) _banner(_error!, Colors.red.shade700),
@@ -471,6 +474,64 @@ class _CloudAccountScreenState extends State<CloudAccountScreen> {
         ],
       ),
     );
+  }
+
+  /// لافتة النطاق: البيانات المحلية تخصّ حساباً سابقاً ⇒ المزامنة محجوبة.
+  Widget _scopeBanner(ThemeData theme) => Card(
+        color: Colors.amber.shade50,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(ct('بيانات مالية على هذا الجهاز تخصّ حساباً سابقاً',
+                      'Des données financières proviennent d’un compte précédent'),
+                  style: theme.textTheme.titleSmall),
+              const SizedBox(height: 6),
+              Text(ct('المزامنة متوقفة عمداً: لا رفع ولا سحب قبل حسم النطاق، '
+                      'فلا تنتقل بيانات الحساب القديم إلى هذا الحساب.',
+                      'La synchronisation est suspendue : aucun envoi ni réception avant '
+                      'd’avoir tranché, pour ne pas mêler les données de l’ancien compte.'),
+                  style: theme.textTheme.bodySmall),
+              const SizedBox(height: 10),
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: FilledButton.icon(
+                  onPressed: _busyLabel == null ? _openScopeDialog : null,
+                  icon: const Icon(Icons.cleaning_services_rounded, size: 18),
+                  label: Text(ct('عرض المصادر وتصفير البيانات القديمة',
+                      'Voir les sources et effacer les anciennes données')),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+
+  Future<void> _openScopeDialog() async {
+    final cloud = widget.cloud;
+    if (cloud == null) return;
+    final decision = await showFinancialResetDialog(context, service: widget.service);
+    if (!mounted) return;
+    switch (decision) {
+      case ScopeDecision.wipe:
+        await cloud.resetLocalFinancialData();
+        if (mounted) {
+          setState(() => _info = ct('صُفّرت البيانات المالية القديمة. الأرصدة الآن 0.00.',
+              'Anciennes données effacées. Soldes à 0,00.'));
+        }
+        break;
+      case ScopeDecision.keep:
+        await cloud.keepLocalDataForScope();
+        if (mounted) {
+          setState(() => _info = ct('ربطت البيانات المحلية بهذا الحساب (بلا حذف).',
+              'Données locales rattachées à ce compte (sans effacement).'));
+        }
+        break;
+      case ScopeDecision.cancel:
+        break;
+    }
+    if (mounted) setState(() {});
   }
 
   Widget _notConfigured(ThemeData theme) => Card(
