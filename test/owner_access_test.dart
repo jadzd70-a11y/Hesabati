@@ -239,8 +239,11 @@ void main() {
         final payload = op['payload'] as Map;
         expect(payload['e2ee'], isA<String>(), reason: 'الصور والأسماء مشفّرة على الخادم');
         final opened = codec.openOp(Map<String, Object?>.from(op), userId: ownerUid);
-        expect((opened['payload'] as Map).containsKey('name'), isTrue);
+        expect((opened['payload'] as Map), isNotEmpty);
       }
+      final goodsOp = sealed.firstWhere((op) => (op['entity'] as String) == 'goods_items');
+      final goodsOpened = codec.openOp(Map<String, Object?>.from(goodsOp), userId: ownerUid);
+      expect((goodsOpened['payload'] as Map)['name'], 'قهوة');
 
       // حساب آخر لا يفتح الحمولة
       final otherKey = Uint8List.fromList(List<int>.generate(32, (i) => (i * 5 + 1) % 256));

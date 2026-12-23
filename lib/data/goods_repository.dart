@@ -295,7 +295,7 @@ class GoodsRepository {
     _requireOwner();
     final db = await service.database;
     final rows = await db.rawQuery(
-      'SELECT DISTINCT category FROM goods_items WHERE owner_uid = ? AND category <> "" ORDER BY category ASC',
+      'SELECT DISTINCT category FROM goods_items WHERE owner_uid = ? AND category <> \'\' ORDER BY category ASC',
       <Object?>[ownerUid],
     );
     return rows.map((r) => r['category'] as String? ?? '').where((c) => c.isNotEmpty).toList(growable: false);

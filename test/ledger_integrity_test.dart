@@ -135,7 +135,9 @@ void main() {
     await BackupRepository(service).exportJsonTo(exportPath);
     final decoded = jsonDecode(await File(exportPath).readAsString()) as Map<String, dynamic>;
     final tables = decoded['tables'] as Map<String, dynamic>;
-    expect(tables.length, kLedgerTables.length);
+    // التصدير صار يشمل جداول المالك (v3) إضافةً إلى الدفتر الـ11، بلا حذف أي منها.
+    expect(tables.length, DatabaseService.backupTables.length);
+    expect(tables.length, greaterThanOrEqualTo(kLedgerTables.length));
     for (final table in kLedgerTables) {
       expect(tables.containsKey(table), isTrue, reason: 'الجدول غير مُصدَّر: $table');
     }
