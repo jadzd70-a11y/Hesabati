@@ -1,0 +1,233 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hesabati/data/app_database.dart';
+import 'package:hesabati/data/owner_access.dart';
+import 'package:hesabati/data/plates_repository.dart';
+import 'package:path/path.dart' as p;
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+/// R53 — لوحة ترقيم السيارات: إضافة/تعديل/حذف، التسبيق والباقي وحالات الأداء،
+/// البحث والفلترة، الإحصاءات حسب الفترة، ومنع المبالغ السالبة والتجاوز.
+void main() {
+  sqfliteFfiInit();
+  databaseFactory = databaseFactoryFfi;
+
+  const ownerUid = 'df401832-98cc-4bdd-a065-a106aed94645';
+
+  late Directory dir;
+  late DatabaseService service;
+  late PlatesRepository repo;
+
+  setUp(() async {
+    dir = await Directory.systemTemp.createTemp('hesabati_plates_');
+    service = DatabaseService(p.join(dir.path, 'plates.db'));
+    await service.database;
+    repo = PlatesRepository(service, ownerUid: ownerUid);
+  });
+
+  tearDown(() async {
+    await service.close();
+    if (dir.existsSync()) dir.deleteSync(recursive: true);
+  });
+
+  PlateJobDraft draft({
+    String date = '2026-12-23',
+    String name = 'أحمد العلوي',
+    String cin = 'AB123456',
+    String plate = '12345-A-6',
+    PlateQuality quality = PlateQuality.frenchLayer,
+    double total = 800,
+    double paid = 0,
+    String? notes,
+  }) =>
+      PlateJobDraft(
+        date: date,
+        customerName: name,
+        cin: cin,
+        plateNo: plate,
+        quality: quality,
+        total: total,
+        paid: paid,
+        notes: notes,
+      );
+
+  test('1) إضافة عملية: الباقي والحالة يُحسبان تلقائياً وسجل الأداءات صحيح', () async {
+    final id = await repo.createJob(draft(total: 800, paid: 300));
+    final job = await repo.get(id);
+    expect(job, isNotNull);
+    expect(job!.total, 800);
+    expect(job.paid, 300);
+    expect(job.remaining, 500);
+    expect(job.status, PlatePayStatus.deposit);
+    expect(job.plateNo, '12345-A-6');
+    expect(job.quality, PlateQuality.frenchLayer);
+
+    final pays = await repo.payments(id);
+    expect(pays, hasLength(1));
+    expect(pays.first.amount, 300);
+  });
+
+  test('2) الحالات الثلاث: غير مدفوع / تسبيق / مدفوع بالكامل', () async {
+    final unpaid = await repo.createJob(draft(plate: '1-A-1', total: 500, paid: 0));
+    final deposit = await repo.createJob(draft(plate: '2-A-2', total: 500, paid: 200));
+    final paid = await repo.createJob(draft(plate: '3-A-3', total: 500, paid: 500));
+
+    expect((await repo.get(unpaid))!.status, PlatePayStatus.unpaid);
+    expect((await repo.get(deposit))!.status, PlatePayStatus.deposit);
+    expect((await repo.get(paid))!.status, PlatePayStatus.paid);
+    expect((await repo.get(paid))!.remaining, 0);
+
+    expect((await repo.list(status: PlatePayStatus.deposit)).single.uuid, deposit);
+    expect((await repo.list(status: PlatePayStatus.unpaid)).single.uuid, unpaid);
+    expect((await repo.list(status: PlatePayStatus.paid)).single.uuid, paid);
+  });
+
+  test('3) منع المبالغ السالبة ومنع تجاوز المدفوع للثمن الإجمالي', () async {
+    expect(
+      () => repo.createJob(draft(total: -1)),
+      throwsA(isA<HesabatiException>()),
+    );
+    expect(
+      () => repo.createJob(draft(total: 100, paid: -5)),
+      throwsA(isA<HesabatiException>()),
+    );
+    expect(
+      () => repo.createJob(draft(total: 100, paid: 150)),
+      throwsA(isA<HesabatiException>()),
+    );
+    expect(
+      () => repo.createJob(draft(name: '  ')),
+      throwsA(isA<HesabatiException>()),
+    );
+    expect(
+      () => repo.createJob(draft(plate: '')),
+      throwsA(isA<HesabatiException>()),
+    );
+  });
+
+  test('4) الأداءات: إضافة دفعة ترفع المدفوع وتغيّر الحالة، وتُرفض الزيادة عن الإجمالي', () async {
+    final id = await repo.createJob(draft(total: 1000, paid: 0));
+    await repo.addPayment(jobUuid: id, amount: 400, date: '2026-12-23', note: 'دفعة أولى');
+    var job = await repo.get(id);
+    expect(job!.paid, 400);
+    expect(job.remaining, 600);
+    expect(job.status, PlatePayStatus.deposit);
+
+    await repo.addPayment(jobUuid: id, amount: 600, date: '2026-12-24');
+    job = await repo.get(id);
+    expect(job!.paid, 1000);
+    expect(job.remaining, 0);
+    expect(job.status, PlatePayStatus.paid);
+    expect(await repo.payments(id), hasLength(2));
+
+    expect(
+      () => repo.addPayment(jobUuid: id, amount: 1, date: '2026-12-24'),
+      throwsA(isA<HesabatiException>()),
+    );
+    expect(
+      () => repo.addPayment(jobUuid: id, amount: 0, date: '2026-12-24'),
+      throwsA(isA<HesabatiException>()),
+    );
+
+    // حذف دفعة يعيد الحساب
+    final pays = await repo.payments(id);
+    await repo.deletePayment(pays.first.uuid);
+    job = await repo.get(id);
+    expect(job!.paid, 600);
+    expect(job.status, PlatePayStatus.deposit);
+  });
+
+  test('5) تعديل العملية: تغيير الإجمالي والمدفوع مع مطابقة سجل الأداءات', () async {
+    final id = await repo.createJob(draft(total: 600, paid: 200));
+    await repo.updateJob(id, draft(total: 700, paid: 300, name: 'أحمد العلوي المحدّث'));
+    var job = await repo.get(id);
+    expect(job!.total, 700);
+    expect(job.paid, 300);
+    expect(job.customerName, 'أحمد العلوي المحدّث');
+    expect(job.remaining, 400);
+
+    // تقليل المدفوع لا يخلق مبالغ سالبة
+    await repo.updateJob(id, draft(total: 700, paid: 100));
+    job = await repo.get(id);
+    expect(job!.paid, 100);
+    final pays = await repo.payments(id);
+    expect(pays.fold<double>(0, (s, e) => s + e.amount), 100);
+    expect(pays.every((e) => e.amount > 0), isTrue);
+  });
+
+  test('6) حذف العملية يحذف أداءاتها ولا يمسّ غيرها', () async {
+    final a = await repo.createJob(draft(plate: 'A-1', total: 100, paid: 50));
+    final b = await repo.createJob(draft(plate: 'B-2', total: 200, paid: 100));
+    await repo.deleteJob(a);
+    expect(await repo.get(a), isNull);
+    expect(await repo.payments(a), isEmpty);
+    expect(await repo.get(b), isNotNull);
+
+    final db = await service.database;
+    final orphans = await db.query('plate_payments', where: 'job_uuid = ?', whereArgs: <Object?>[a]);
+    expect(orphans, isEmpty);
+  });
+
+  test('7) البحث والفلترة (اسم/CIN/لوحة) وحسب الجودة', () async {
+    await repo.createJob(draft(name: 'سعيد', cin: 'AA111', plate: '1000-A-1', quality: PlateQuality.germanLayer));
+    await repo.createJob(draft(name: 'فاطمة', cin: 'BB222', plate: '2000-B-2', quality: PlateQuality.frenchPaint));
+    await repo.createJob(draft(name: 'يوسف', cin: 'CC333', plate: '3000-C-3', quality: PlateQuality.germanPaint));
+
+    expect((await repo.list(query: 'سعيد')).single.customerName, 'سعيد');
+    expect((await repo.list(query: 'BB222')).single.customerName, 'فاطمة');
+    expect((await repo.list(query: '3000')).single.customerName, 'يوسف');
+    expect((await repo.list(quality: PlateQuality.germanLayer)).single.customerName, 'سعيد');
+    expect(await repo.list(query: 'لا يوجد'), isEmpty);
+  });
+
+  test('8) الإحصاءات: العدد والمبيعات والمقبوض والمتبقي، وحسب الفترة', () async {
+    await repo.createJob(draft(date: '2026-12-01', plate: '1', total: 1000, paid: 1000));
+    await repo.createJob(draft(date: '2026-12-15', plate: '2', total: 500, paid: 200));
+    await repo.createJob(draft(date: '2026-12-23', plate: '3', total: 300, paid: 0));
+
+    final all = await repo.stats();
+    expect(all.count, 3);
+    expect(all.totalSales, 1800);
+    expect(all.totalPaid, 1200);
+    expect(all.totalRemaining, 600);
+
+    final december = await repo.stats(from: '2026-12-01', to: '2026-12-31');
+    expect(december.count, 3);
+
+    final week = await repo.stats(from: '2026-12-20', to: '2026-12-31');
+    expect(week.count, 1);
+    expect(week.totalSales, 300);
+    expect(week.totalRemaining, 300);
+  });
+
+  test('9) الجداول المالية لا تتأثر بعمليات الترقيم', () async {
+    await repo.createJob(draft(total: 900, paid: 900));
+    final db = await service.database;
+    for (final table in <String>['shop_days', 'transfers', 'home_income', 'openings']) {
+      expect(await db.query(table), isEmpty, reason: '$table يجب أن يبقى فارغاً');
+    }
+  });
+
+  test('10) كل تعديل يُسجَّل في سجل المزامنة', () async {
+    final id = await repo.createJob(draft(total: 300, paid: 100));
+    await repo.addPayment(jobUuid: id, amount: 100, date: '2026-12-24');
+    await repo.updateJob(id, draft(total: 300, paid: 250));
+    await repo.deleteJob(id);
+
+    final db = await service.database;
+    final ops = await db.query('_ops', where: 'entity IN (?, ?)', whereArgs: <Object?>['plate_jobs', 'plate_payments']);
+    expect(ops, isNotEmpty);
+    final types = ops.map((o) => o['op_type']).toSet();
+    expect(types.contains('insert'), isTrue);
+    expect(types.contains('update'), isTrue);
+    expect(types.contains('delete'), isTrue);
+    // ولا عملية واحدة في كيانات الدفتر المالي
+    final financial = await db.query(
+      '_ops',
+      where: 'entity IN (?, ?, ?)',
+      whereArgs: <Object?>['shop_days', 'transfers', 'openings'],
+    );
+    expect(financial, isEmpty);
+  });
+}

@@ -4,8 +4,10 @@ import 'package:flutter/foundation.dart';
 
 import '../data/app_database.dart';
 import '../data/financial_scope.dart';
+import '../data/owner_access.dart';
 import 'account_service.dart';
 import 'http_transport.dart';
+import 'owner_service.dart';
 import 'sync_coordinator.dart';
 
 /// المزامنة السحابية على **مستوى التطبيق** لا على مستوى شاشة.
@@ -44,6 +46,36 @@ class CloudSyncService {
   /// حالة المزامنة الحيّة — تقرأها شاشة الحساب ويمكن لأي شاشة أخرى قراءتها.
   final ValueNotifier<SyncStatus> status =
       ValueNotifier<SyncStatus>(const SyncStatus.initial());
+
+  /// حالة المالك — مصدرها الخادم. الشاشة الرئيسية تقرأها لإظهار الصفحتين.
+  final ValueNotifier<OwnerStatus> owner =
+      ValueNotifier<OwnerStatus>(const OwnerStatus());
+
+  OwnerService? _ownerService;
+
+  OwnerService get ownerService => _ownerService ??=
+      OwnerService(rest: _rest, service: service);
+
+  /// هوية المالك الموثّقة (فارغة ⇒ لا وصول لصفحتي الترقيم والسلع).
+  String? get ownerUid {
+    final status = owner.value;
+    final current = _session;
+    if (!status.isOwner) return null;
+    if (current == null || status.userId != current.userId) return null;
+    return status.userId;
+  }
+
+  /// إعادة التحقق من صلاحية المالك (زر في الإعدادات / بعد الدخول).
+  Future<OwnerStatus> refreshOwner() async {
+    final s = _session;
+    if (s == null) {
+      owner.value = const OwnerStatus(isOwner: false);
+      return owner.value;
+    }
+    final result = await ownerService.verify(userId: s.userId, accessToken: s.accessToken);
+    if (!_disposed) owner.value = result;
+    return result;
+  }
 
   bool get isLinked => _session != null;
 
@@ -132,6 +164,7 @@ class CloudSyncService {
     _coordinator = null;
     _session = null;
     await account.signOut();
+    if (!_disposed) owner.value = const OwnerStatus(isOwner: false);
     final pending = await _pending();
     if (!_disposed) {
       status.value = SyncStatus(phase: SyncPhase.idle, pending: pending);
@@ -178,6 +211,20 @@ class CloudSyncService {
     status.value = coordinator.status.value;
     await coordinator.start();
     if (!_disposed) status.value = coordinator.status.value;
+    // التحقق من المالك بعد بدء الجلسة — لا يعطّل المزامنة ولا يفشل عند انقطاع الشبكة.
+    unawaited(_verifyOwner(session));
+  }
+
+  Future<void> _verifyOwner(AccountSession session) async {
+    try {
+      final result = await ownerService.verify(
+        userId: session.userId,
+        accessToken: session.accessToken,
+      );
+      if (!_disposed) owner.value = result;
+    } catch (e) {
+      if (!_disposed) owner.value = OwnerStatus(isOwner: false, userId: session.userId, error: '$e');
+    }
   }
 
   void _mirror() {
@@ -203,6 +250,7 @@ class CloudSyncService {
     _coordinator?.dispose();
     _coordinator = null;
     status.dispose();
+    owner.dispose();
   }
 
   /// لاختبارات الوحدة: بناء الخدمة على عميل REST جاهز (بدون قراءة المتغيّرات).

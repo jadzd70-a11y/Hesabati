@@ -1,0 +1,408 @@
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../../core/formatters.dart';
+import '../../core/theme.dart';
+import '../../data/goods_repository.dart';
+import '../design/adaptive.dart';
+import '../widgets.dart';
+import 'goods_screen.dart' show GoodsFormSheet;
+import 'owner_strings.dart';
+import 'owner_widgets.dart';
+
+/// تفاصيل منتوج — معرض صور كامل، تغيير الصورة الرئيسية، تحديث الكمية،
+/// سجل حركات المخزون، وتعديل/حذف المنتوج.
+class GoodsDetailScreen extends StatefulWidget {
+  final GoodsRepository repo;
+  final GoodsItem item;
+  const GoodsDetailScreen({super.key, required this.repo, required this.item});
+
+  @override
+  State<GoodsDetailScreen> createState() => _GoodsDetailScreenState();
+}
+
+class _GoodsDetailScreenState extends State<GoodsDetailScreen> {
+  late GoodsItem _item = widget.item;
+  List<GoodsImage> _images = const <GoodsImage>[];
+  List<GoodsStockMove> _moves = const <GoodsStockMove>[];
+  bool _busy = false;
+  bool _changed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final images = await widget.repo.images(_item.uuid);
+    final moves = await widget.repo.moves(_item.uuid);
+    final fresh = await widget.repo.get(_item.uuid);
+    if (!mounted) return;
+    setState(() {
+      _images = images;
+      _moves = moves;
+      if (fresh != null) _item = fresh;
+    });
+  }
+
+  Future<void> _addImages() async {
+    try {
+      final result = await FilePicker.pickFiles(type: FileType.image, allowMultiple: true);
+      if (result.isEmpty) return;
+      setState(() => _busy = true);
+      for (final f in result) {
+        final path = f.path;
+        if (path == null) continue;
+        final bytes = await File(path).readAsBytes();
+        if (bytes.length > GoodsRepository.maxImageBytes) continue;
+        await widget.repo.addImage(
+          _item.uuid,
+          GoodsImageInput(bytes: bytes),
+          makeMain: _item.mainImageUuid == null,
+        );
+      }
+      _changed = true;
+      await _load();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _deleteImage(GoodsImage img) async {
+    final ok = await ownerConfirm(
+      context,
+      ot('حذف هذه الصورة؟', 'Supprimer cette photo ?'),
+    );
+    if (!ok) return;
+    await widget.repo.deleteImage(img.uuid);
+    _changed = true;
+    await _load();
+  }
+
+  Future<void> _setMain(GoodsImage img) async {
+    await widget.repo.setMainImage(_item.uuid, img.uuid);
+    _changed = true;
+    await _load();
+  }
+
+  Future<void> _updateQty() async {
+    final controller = TextEditingController(text: fmtNumber(_item.qty));
+    final value = await showDialog<double>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(OS.updateQty,
+            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          inputFormatters: <TextInputFormatter>[westernDigitsInputFormatter],
+          textDirection: TextDirection.ltr,
+          decoration: InputDecoration(labelText: OS.newQty, suffixText: 'DH'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(ot('إلغاء', 'Annuler'))),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, parseAmount(controller.text)),
+            child: Text(ot('تحديث', 'Mettre à jour')),
+          ),
+        ],
+      ),
+    );
+    if (value == null || value < 0) return;
+    await widget.repo.updateQty(_item.uuid, value);
+    _changed = true;
+    await _load();
+  }
+
+  Future<void> _edit() async {
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => GoodsFormSheet(repo: widget.repo, item: _item),
+    );
+    if (saved == true) {
+      _changed = true;
+      await _load();
+    }
+  }
+
+  Future<void> _delete() async {
+    final ok = await ownerConfirm(context, '${OS.deleteProduct}؟\n${OS.deleteConfirm}');
+    if (!ok) return;
+    await widget.repo.deleteItem(_item.uuid);
+    if (!mounted) return;
+    Navigator.of(context).pop(true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context;
+    final statusColor = _item.isOut ? appBad(c) : (_item.isLow ? appGold(c) : appGood(c));
+    return Scaffold(
+        backgroundColor: appBg(c),
+        body: Column(
+          children: [
+            UnifiedPageHeader(
+              title: _item.name,
+              subtitle: _item.category.isEmpty ? OS.goodsTitle : _item.category,
+              icon: Icons.inventory_2_rounded,
+              onLeading: () => Navigator.of(context).pop(_changed),
+              leadingIcon: Icons.arrow_forward_rounded,
+              leadingTooltip: ot('رجوع', 'Retour'),
+            ),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(14, 14, 14, 30),
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextButton.icon(
+                          onPressed: _edit,
+                          icon: const Icon(Icons.edit_rounded, size: 17),
+                          label: Text(OS.editProduct,
+                              style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800)),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextButton.icon(
+                          onPressed: _delete,
+                          icon: Icon(Icons.delete_outline_rounded, size: 17, color: appBad(c)),
+                          label: Text(OS.deleteProduct,
+                              style: TextStyle(
+                                  fontSize: 11.5, fontWeight: FontWeight.w800, color: appBad(c))),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  // معرض الصور
+                  PremiumCard(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SectionHeader(
+                          icon: Icons.photo_library_rounded,
+                          title: OS.images,
+                          trailing: TextButton.icon(
+                            onPressed: _busy ? null : _addImages,
+                            icon: const Icon(Icons.add_photo_alternate_rounded, size: 18),
+                            label: Text(OS.addImages, style: const TextStyle(fontSize: 11)),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        if (_images.isEmpty)
+                          Text(OS.noImages,
+                              style: TextStyle(fontSize: 12, color: appMuted(c)))
+                        else
+                          SizedBox(
+                            height: 120,
+                            child: ListView.separated(
+                              scrollDirection: Axis.horizontal,
+                              itemCount: _images.length,
+                              separatorBuilder: (_, __) => const SizedBox(width: 8),
+                              itemBuilder: (_, i) {
+                                final img = _images[i];
+                                return GestureDetector(
+                                  onTap: () => _setMain(img),
+                                  child: Stack(
+                                    children: [
+                                      ClipRRect(
+                                        borderRadius: BorderRadius.circular(14),
+                                        child: Image.memory(
+                                          Uint8List.fromList(img.bytes),
+                                          width: 120,
+                                          height: 120,
+                                          fit: BoxFit.cover,
+                                          errorBuilder: (_, __, ___) => Container(
+                                            width: 120,
+                                            height: 120,
+                                            color: appSurfaceHigh(c),
+                                            child: Icon(Icons.broken_image_outlined,
+                                                color: appMuted(c)),
+                                          ),
+                                        ),
+                                      ),
+                                      Positioned(
+                                        top: 4,
+                                        left: 4,
+                                        child: GestureDetector(
+                                          onTap: () => _deleteImage(img),
+                                          child: Container(
+                                            padding: const EdgeInsets.all(3),
+                                            decoration: const BoxDecoration(
+                                              color: Color(0xCC000000),
+                                              shape: BoxShape.circle,
+                                            ),
+                                            child: const Icon(Icons.close_rounded,
+                                                size: 13, color: Colors.white),
+                                          ),
+                                        ),
+                                      ),
+                                      if (img.isMain)
+                                        Positioned(
+                                          bottom: 4,
+                                          right: 4,
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 6, vertical: 2),
+                                            decoration: BoxDecoration(
+                                              color: kGold,
+                                              borderRadius: BorderRadius.circular(999),
+                                            ),
+                                            child: const Text(OS.mainImage,
+                                                style: TextStyle(
+                                                    fontSize: 8.5,
+                                                    fontWeight: FontWeight.w900,
+                                                    color: kEmeraldDark)),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                        if (_images.isNotEmpty) ...[
+                          const SizedBox(height: 6),
+                          Text(
+                            ot('اضغط على صورة لتعيينها رئيسية', 'Touchez une photo pour la définir principale'),
+                            style: TextStyle(fontSize: 10, color: appMuted(c)),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  // الحالة والأرقام
+                  PremiumCard(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(Icons.inventory_2_rounded, size: 18, color: appEmerald(c)),
+                            const SizedBox(width: 8),
+                            Text('${OS.qty}: ${fmtNumber(_item.qty)}',
+                                style: TextStyle(
+                                    fontSize: 14, fontWeight: FontWeight.w900, color: appText(c))),
+                            const Spacer(),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: statusColor.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(color: statusColor.withValues(alpha: 0.45)),
+                              ),
+                              child: Text(
+                                _item.isOut ? OS.outOfStock : (_item.isLow ? OS.lowStock : OS.available),
+                                style: TextStyle(
+                                    fontSize: 9, fontWeight: FontWeight.w900, color: statusColor),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        Row(
+                          children: [
+                            Expanded(child: _kv(c, OS.purchasePrice, fmtMoney(_item.purchasePrice))),
+                            Expanded(child: _kv(c, OS.salePrice, fmtMoney(_item.salePrice))),
+                            Expanded(child: _kv(c, OS.stockValue, fmtMoney(_item.stockValue))),
+                          ],
+                        ),
+                        if ((_item.description ?? '').trim().isNotEmpty) ...[
+                          const SizedBox(height: 12),
+                          _kv(c, OS.description, _item.description!),
+                        ],
+                        if ((_item.notes ?? '').trim().isNotEmpty) ...[
+                          const SizedBox(height: 10),
+                          _kv(c, OS.notes, _item.notes!),
+                        ],
+                        const SizedBox(height: 12),
+                        SecondaryButton(
+                          label: OS.updateQty,
+                          icon: Icons.add_shopping_cart_rounded,
+                          onPressed: _updateQty,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  PremiumCard(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SectionHeader(icon: Icons.swap_vert_rounded, title: OS.stockMoves),
+                        const SizedBox(height: 6),
+                        if (_moves.isEmpty)
+                          Text(ot('لا توجد حركات', 'Aucun mouvement'),
+                              style: TextStyle(fontSize: 11.5, color: appMuted(c)))
+                        else
+                          ..._moves.take(20).map((m) => Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 5),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      m.delta >= 0
+                                          ? Icons.arrow_upward_rounded
+                                          : Icons.arrow_downward_rounded,
+                                      size: 15,
+                                      color: m.delta >= 0 ? appGood(c) : appBad(c),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      '${m.delta >= 0 ? '+' : ''}${fmtNumber(m.delta)}',
+                                      style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w800,
+                                          color: m.delta >= 0 ? appGood(c) : appBad(c)),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        '${m.reason ?? ''} · ${OS.qty}: ${fmtNumber(m.qtyAfter)}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(fontSize: 10.5, color: appMuted(c)),
+                                      ),
+                                    ),
+                                    Text(
+                                      m.createdAt.length >= 10 ? m.createdAt.substring(0, 10) : '',
+                                      style: TextStyle(fontSize: 9.5, color: appMuted(c)),
+                                    ),
+                                  ],
+                                ),
+                              )),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+    );
+  }
+
+  Widget _kv(BuildContext c, String label, String value) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label,
+              style: TextStyle(fontSize: 9.5, color: appMuted(c), fontWeight: FontWeight.w600)),
+          const SizedBox(height: 2),
+          Text(value,
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: appText(c))),
+        ],
+      );
+}

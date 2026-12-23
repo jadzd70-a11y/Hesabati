@@ -566,17 +566,51 @@ class SupabaseRestClient {
     required List<Map<String, Object?>> rows,
   }) async {
     if (rows.isEmpty) return;
-    await _send(
+    Future<void> send(List<Map<String, Object?>> payload) => _send(
+          'POST',
+          _uri('/rest/v1/ops', <String, String>{'on_conflict': 'op_id'}),
+          headers: <String, String>{
+            ..._auth(session),
+            'Prefer': 'resolution=ignore-duplicates,return=minimal',
+          },
+          body: payload
+              .map((r) => <String, Object?>{...r, 'user_id': session.userId})
+              .toList(growable: false),
+        );
+
+    try {
+      await send(rows);
+    } on HttpTransportException catch (e) {
+      // مشروع لم يُطبَّق عليه ترحيل صفحات المالك بعد (لا يزال بلا عمود domain):
+      // نُعيد المحاولة بلا العمود بدل أن يتعطّل كل الرفع. الحماية تبقى على
+      // الخادم عندما يكون الترحيل مطبَّقاً (حرس owner domain).
+      final text = '${e.errorText ?? ''} ${e.errorCode ?? ''} ${e.toString()}'.toLowerCase();
+      final missingDomainColumn = e.statusCode == 400 &&
+          rows.any((r) => r.containsKey('domain')) &&
+          (text.contains('domain') || text.contains('pgrst204') || text.contains('column'));
+      if (!missingDomainColumn) rethrow;
+      await send(
+        rows
+            .map((r) => Map<String, Object?>.from(r)..remove('domain'))
+            .toList(growable: false),
+      );
+    }
+  }
+
+  /// هل هذا الحساب هو مالك التطبيق؟ القرار على الخادم فقط (دالة SECURITY DEFINER).
+  /// أي فشل (شبكة/دالة غير موجودة) ⇒ يُرمى استثناء ويعالجه المستدعي.
+  Future<bool> rpcIsOwner({required String accessToken}) async {
+    final result = await _send(
       'POST',
-      _uri('/rest/v1/ops', <String, String>{'on_conflict': 'op_id'}),
+      _uri('/rest/v1/rpc/is_owner'),
       headers: <String, String>{
-        ..._auth(session),
-        'Prefer': 'resolution=ignore-duplicates,return=minimal',
+        ..._baseHeaders,
+        if (accessToken.isNotEmpty) 'Authorization': 'Bearer $accessToken',
       },
-      body: rows
-          .map((r) => <String, Object?>{...r, 'user_id': session.userId})
-          .toList(growable: false),
+      body: const <String, Object?>{},
     );
+    final value = result['value'] ?? result['items'];
+    return value == true || value == 'true';
   }
 
   Future<List<Map<String, Object?>>> pullOps({
@@ -638,12 +672,21 @@ class SupabaseSyncTransport implements SyncTransport {
         'op_group': op['op_group'],
         'payload': op['payload'],
       };
+      // نطاق العملية (عمود إضافي على الخادم): يُمكّن حرس قاعدة البيانات من
+      // رفض عمليات صفحات المالك لحساب غير مالك (42501) قبل حفظها.
+      final entity = (op['entity'] as String?) ?? '';
+      final domain = entity.startsWith('plate_')
+          ? 'owner_plates'
+          : entity.startsWith('goods_')
+              ? 'owner_goods'
+              : null;
       rows.add(<String, Object?>{
         'op_id': op['op_id'],
         'device_id': op['device_id'],
         'hlc': op['hlc'],
         'ciphertext': seal(envelope),
         'created_at': op['created_at'] ?? DateTime.now().toUtc().toIso8601String(),
+        if (domain != null) 'domain': domain,
       });
       accepted.add(op['op_id'] as String);
     }

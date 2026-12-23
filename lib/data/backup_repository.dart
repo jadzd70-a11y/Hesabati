@@ -36,6 +36,9 @@ class BackupRepository {
     try {
       final db = await _service.database;
       await const LedgerBackfill().run(db);
+      // جداول صفحات المالك: كل صف مستورد بلا عملية يُولَّد له سجل مزامنة،
+      // فينجو من إعادة التثبيت ويصل إلى بقية أجهزة المالك.
+      await const LedgerBackfill().runOwnerTables(db);
     } catch (_) {
       // استرجاع ناجح لا يُفشل بسبب التوليد؛ تُعاد المحاولة في الجولة التالية.
     }
@@ -58,7 +61,9 @@ class BackupRepository {
     return (key == null || key.isEmpty) ? null : key;
   }
 
-  static const List<String> _tables = DatabaseService.ledgerTables;
+  /// يشمل جداول الدفتر المالي **وجداول صفحات المالك** (v3) كي تنجو من
+  /// إعادة التثبيت. التصفير المالي لا يمسّ جداول المالك (يستخدم ledgerTables).
+  static const List<String> _tables = DatabaseService.backupTables;
 
   String get _dbPath => _service.dbPath;
 
@@ -685,6 +690,70 @@ class BackupRepository {
         if (createdAt is! String || createdAt.trim().isEmpty) {
           out['created_at'] = DateTime.now().toIso8601String();
         }
+        break;
+
+      // ---------- جداول صفحات المالك (مستقلة، بلا أي أثر مالي) ----------
+      case 'plate_jobs':
+        out['uuid'] = reqNonEmptyText('uuid');
+        out['owner_uid'] = reqNonEmptyText('owner_uid');
+        out['date'] = reqNonEmptyText('date');
+        out['customer_name'] = reqNonEmptyText('customer_name');
+        out['plate_no'] = reqNonEmptyText('plate_no');
+        out['quality'] = reqNonEmptyText('quality');
+        out['total'] = reqFiniteNum('total', fallbackIfNull: 0);
+        out['paid'] = reqFiniteNum('paid', fallbackIfNull: 0);
+        out['remaining'] = reqFiniteNum('remaining', fallbackIfNull: 0);
+        out['status'] = (out['status'] as String?)?.trim().isNotEmpty == true
+            ? out['status']
+            : 'unpaid';
+        final createdAt = out['created_at'];
+        if (createdAt is! String || createdAt.trim().isEmpty) {
+          out['created_at'] = out['date'];
+        }
+        break;
+
+      case 'plate_payments':
+        out['uuid'] = reqNonEmptyText('uuid');
+        out['owner_uid'] = reqNonEmptyText('owner_uid');
+        out['job_uuid'] = reqNonEmptyText('job_uuid');
+        out['date'] = reqNonEmptyText('date');
+        out['amount'] = reqFiniteNum('amount', fallbackIfNull: 0);
+        break;
+
+      case 'goods_items':
+        out['uuid'] = reqNonEmptyText('uuid');
+        out['owner_uid'] = reqNonEmptyText('owner_uid');
+        out['name'] = reqNonEmptyText('name');
+        out['purchase_price'] = reqFiniteNum('purchase_price', fallbackIfNull: 0);
+        out['sale_price'] = reqFiniteNum('sale_price', fallbackIfNull: 0);
+        out['qty'] = reqFiniteNum('qty', fallbackIfNull: 0);
+        out['low_stock'] = reqFiniteNum('low_stock', fallbackIfNull: 1);
+        out['status'] = (out['status'] as String?)?.trim().isNotEmpty == true
+            ? out['status']
+            : (((out['qty'] as num?) ?? 0) > 0 ? 'available' : 'out');
+        final createdAt = out['created_at'];
+        if (createdAt is! String || createdAt.trim().isEmpty) {
+          out['created_at'] = DateTime.now().toIso8601String();
+        }
+        break;
+
+      case 'goods_images':
+        out['uuid'] = reqNonEmptyText('uuid');
+        out['owner_uid'] = reqNonEmptyText('owner_uid');
+        out['goods_uuid'] = reqNonEmptyText('goods_uuid');
+        out['data_b64'] = reqNonEmptyText('data_b64');
+        final createdAt = out['created_at'];
+        if (createdAt is! String || createdAt.trim().isEmpty) {
+          out['created_at'] = DateTime.now().toIso8601String();
+        }
+        break;
+
+      case 'goods_stock_moves':
+        out['uuid'] = reqNonEmptyText('uuid');
+        out['owner_uid'] = reqNonEmptyText('owner_uid');
+        out['goods_uuid'] = reqNonEmptyText('goods_uuid');
+        out['delta'] = reqFiniteNum('delta', fallbackIfNull: 0);
+        out['qty_after'] = reqFiniteNum('qty_after', fallbackIfNull: 0);
         break;
     }
     return out;

@@ -15,6 +15,8 @@ import '../services/backup_export_service.dart';
 import 'backup/backup_options_sheet.dart';
 import 'bank/bank_screen.dart';
 import 'home_box/home_box_screen.dart';
+import 'owner/goods_screen.dart';
+import 'owner/plates_screen.dart';
 import 'reports/reports_screen.dart';
 import 'settings/settings_screen.dart';
 import 'shop/shop_screen.dart';
@@ -87,6 +89,8 @@ class _MainShellState extends State<MainShell> {
   final _homeKey = GlobalKey<HomeBoxScreenState>();
   final _bankKey = GlobalKey<BankScreenState>();
   final _reportsKey = GlobalKey<ReportsScreenState>();
+  final _platesKey = GlobalKey<OwnerPlatesScreenState>();
+  final _goodsKey = GlobalKey<OwnerGoodsScreenState>();
 
   late final LedgerRepository _ledger;
   late final ShopRepository _shop;
@@ -101,6 +105,9 @@ class _MainShellState extends State<MainShell> {
     if (_tab == -1) {
       _dashboardFuture = _loadDashboard();
     }
+    // صلاحية المالك تأتي من الخادم (CloudSyncService) — إخفاء/إظهار التبويبين
+    // عرضٌ فقط؛ الحماية الحقيقية في المستودعات والمزامنة وقاعدة البيانات.
+    widget.cloud?.owner.addListener(_onOwnerChanged);
     final shouldAutoCheck =
         widget.autoCheckUpdatesOnStartup ?? (Platform.isAndroid || widget.updateService != null);
     if (shouldAutoCheck) {
@@ -112,6 +119,21 @@ class _MainShellState extends State<MainShell> {
         );
       });
     }
+  }
+
+  void _onOwnerChanged() {
+    if (!mounted) return;
+    setState(() {
+      if (widget.cloud?.ownerUid == null && (_tab == 4 || _tab == 5)) {
+        _tab = 0;
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    widget.cloud?.owner.removeListener(_onOwnerChanged);
+    super.dispose();
   }
 
   Future<_DashboardData> _loadDashboard() async {
@@ -151,6 +173,8 @@ class _MainShellState extends State<MainShell> {
     _homeKey.currentState?.reload();
     _bankKey.currentState?.reload();
     _reportsKey.currentState?.reload();
+    _platesKey.currentState?.reloadPublic();
+    _goodsKey.currentState?.reloadPublic();
   }
 
   void _selectTab(int index) {
@@ -227,6 +251,8 @@ class _MainShellState extends State<MainShell> {
 
   @override
   Widget build(BuildContext context) {
+    final ownerUid = widget.cloud?.ownerUid;
+    final isOwner = ownerUid != null;
     return Scaffold(
       backgroundColor: nightOf(context) ? kNightBg : kIvory,
       body: IndexedStack(
@@ -261,9 +287,31 @@ class _MainShellState extends State<MainShell> {
             onOpenSettings: _openSettings,
             onDataChanged: _reloadAllTabs,
           ),
+          if (isOwner)
+            OwnerPlatesScreen(
+              key: _platesKey,
+              service: widget.service,
+              ownerUid: ownerUid,
+              onDashboard: _goDashboard,
+              onOpenSettings: _openSettings,
+              onDataChanged: _reloadAllTabs,
+            ),
+          if (isOwner)
+            OwnerGoodsScreen(
+              key: _goodsKey,
+              service: widget.service,
+              ownerUid: ownerUid,
+              onDashboard: _goDashboard,
+              onOpenSettings: _openSettings,
+              onDataChanged: _reloadAllTabs,
+            ),
         ],
       ),
-      bottomNavigationBar: HesabatiBottomBar(activeIndex: _tab, onSelect: _selectTab),
+      bottomNavigationBar: HesabatiBottomBar(
+        activeIndex: _tab,
+        onSelect: _selectTab,
+        ownerMode: isOwner,
+      ),
     );
   }
 

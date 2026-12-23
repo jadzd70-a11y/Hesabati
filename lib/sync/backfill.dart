@@ -505,6 +505,45 @@ class LedgerBackfill {
   }
 
   /// هل يوجد سجل عملية سابق لنفس الصف؟ (يمنع أي مضاعفة عند إعادة المحاولة)
+  /// تعبئة عمليات جداول صفحات المالك بعد استرجاع نسخة.
+  ///
+  /// تختلف عن تعبئة الدفتر المالي: لا مفتاح حالة عام، بل فحص لكل صف ⇒ إعادة
+  /// الاسترجاع تُولّد عمليات للصفوف الجديدة فقط، والصفوف المعروفة تُترك.
+  /// مرتبطة بهوية المالك المحفوظة في الصف نفسه (`owner_uid`)، فلا تُرفع
+  /// بيانات مالك من جهاز مربوط بحساب آخر (حرس المزامنة يرفضها).
+  Future<int> runOwnerTables(Database db, {OpRecorder? recorder}) async {
+    final rec = recorder ?? OpRecorder();
+    var written = 0;
+
+    await db.transaction((txn) async {
+      Future<void> pass(String entity, String table) async {
+        for (final raw in await txn.query(table)) {
+          final row = Map<String, Object?>.from(raw);
+          final key = (row['uuid'] as String?)?.trim() ?? '';
+          if (key.isEmpty) continue;
+          if (await _known(txn, entity, key)) continue;
+          final op = await rec.record(
+            txn,
+            entity: entity,
+            entityKey: key,
+            type: OpType.insert,
+            after: row,
+            opId: _opId(entity, key, row),
+          );
+          if (op != null) written++;
+        }
+      }
+
+      await pass('plate_jobs', 'plate_jobs');
+      await pass('plate_payments', 'plate_payments');
+      await pass('goods_items', 'goods_items');
+      await pass('goods_images', 'goods_images');
+      await pass('goods_stock_moves', 'goods_stock_moves');
+    });
+
+    return written;
+  }
+
   static Future<bool> _known(
     DatabaseExecutor db,
     String entity,

@@ -46,6 +46,14 @@ class S {
   static String get navBank => _s('البنك', 'Banque');
   static String get navReports => _s('التقارير', 'Rapports');
 
+  // تبويبات المالك (تظهر لحساب المالك فقط)
+  static String get navPlates => _s('الترقيم', 'Plaques');
+  static String get navGoods => _s('السلع', 'Stock');
+  static String get ownerOnlyHint => _s(
+        'هاتان الصفحتان خاصّتان بمالك التطبيق فقط',
+        'Ces deux pages sont réservées au propriétaire de l’application',
+      );
+
   // تسجيل الدخول / إنشاء حساب / استرجاع
   static String get loginTitle => _s('تسجيل الدخول', 'Connexion');
   static String get welcomeBack => _s('مرحباً بك في حساباتي', 'Bienvenue sur Hesabati');

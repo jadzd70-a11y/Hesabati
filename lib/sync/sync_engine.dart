@@ -17,6 +17,7 @@ import 'dart:typed_data';
 import 'package:sqflite/sqflite.dart';
 
 import '../data/app_database.dart';
+import '../data/owner_access.dart';
 import 'e2ee_payload.dart';
 import 'op_log.dart';
 
@@ -187,6 +188,12 @@ class SyncEngine {
     'home_goods': 'uuid',
     'transfers': 'uuid',
     'audit_log': 'uuid',
+    // صفحات المالك (مستقلة تماماً عن الدفتر المالي)
+    'plate_jobs': 'uuid',
+    'plate_payments': 'uuid',
+    'goods_items': 'uuid',
+    'goods_images': 'uuid',
+    'goods_stock_moves': 'uuid',
   };
 
   /// جولة كاملة: رفع ثم جلب ثم تطبيق.
@@ -234,7 +241,7 @@ class SyncEngine {
       }
 
       final incoming = readable.map(OpRecord.fromJson).toList(growable: false);
-      final outcome = await applyIncoming(db, incoming);
+      final outcome = await applyIncoming(db, incoming, userId: userId);
       blocked.addAll(outcome.unappliedHlcs);
 
       final nextCursor = advanceCursor(
@@ -270,13 +277,14 @@ class SyncEngine {
     Database db,
     List<OpRecord> ops, {
     bool inTransaction = false,
+    String? userId,
   }) async {
     if (inTransaction) {
-      return _apply(txn: db, ops: ops);
+      return _apply(txn: db, ops: ops, userId: userId);
     }
     late ApplyOutcome outcome;
     await db.transaction((txn) async {
-      outcome = await _apply(txn: txn, ops: ops);
+      outcome = await _apply(txn: txn, ops: ops, userId: userId);
     });
     return outcome;
   }
@@ -284,6 +292,7 @@ class SyncEngine {
   Future<ApplyOutcome> _apply({
     required DatabaseExecutor txn,
     required List<OpRecord> ops,
+    String? userId,
   }) async {
     var applied = 0;
     var skipped = 0;
@@ -302,6 +311,18 @@ class SyncEngine {
       if (await log.isKnown(txn, op.opId)) {
         skipped++;
         continue;
+      }
+
+      // 1.b) صفحات المالك: تُطبَّق فقط إذا كانت هوية الجلسة هي هوية المالك
+      // المرتبطة بهذه القاعدة. غير ذلك ⇒ لا تُطبَّق ولا يُتقدّم المؤشّر فوقها
+      // (تُعاد المحاولة بعد ربط الملكية) — فلا تتسرّب بيانات مالك إلى حساب آخر.
+      if (OwnerAccess.isOwnerEntity(op.entity)) {
+        final bound = await OwnerAccess.boundOwner(txn);
+        if (!OwnerAccess.allowsSyncApply(boundUserId: bound, sessionUserId: userId)) {
+          unapplied.add(op.hlc);
+          skipped++;
+          continue;
+        }
       }
 
       final keyColumn = entityKeys[op.entity];

@@ -520,7 +520,16 @@ class HesabatiBottomBar extends StatelessWidget {
   /// -1 = لوحة القيادة (لا تبويب مضاء)
   final int activeIndex;
   final ValueChanged<int> onSelect;
-  const HesabatiBottomBar({super.key, required this.activeIndex, required this.onSelect});
+
+  /// وضع المالك: يضيف تبويبَي «الترقيم» و«السلع» (4 و5). لمستخدم عادي: 4 تبويبات فقط.
+  final bool ownerMode;
+
+  const HesabatiBottomBar({
+    super.key,
+    required this.activeIndex,
+    required this.onSelect,
+    this.ownerMode = false,
+  });
 
   static const List<(IconData, String Function())> _tabs = [
     (Icons.storefront_rounded, _navShop),
@@ -533,6 +542,17 @@ class HesabatiBottomBar extends StatelessWidget {
   static String _navHome() => S.navHome;
   static String _navBank() => S.navBank;
   static String _navReports() => S.navReports;
+
+  List<(IconData, String Function())> get _activeTabs => ownerMode
+      ? <(IconData, String Function())>[
+          ..._tabs,
+          (Icons.confirmation_number_rounded, _navPlates),
+          (Icons.inventory_2_rounded, _navGoods),
+        ]
+      : _tabs;
+
+  static String _navPlates() => S.navPlates;
+  static String _navGoods() => S.navGoods;
 
   @override
   Widget build(BuildContext context) {
@@ -554,7 +574,7 @@ class HesabatiBottomBar extends StatelessWidget {
           height: 66,
           child: Row(
             children: [
-              for (var i = 0; i < _tabs.length; i++)
+              for (var i = 0; i < _activeTabs.length; i++)
                 Expanded(child: _buildTab(context, i)),
             ],
           ),
@@ -564,7 +584,7 @@ class HesabatiBottomBar extends StatelessWidget {
   }
 
   Widget _buildTab(BuildContext context, int index) {
-    final (icon, label) = _tabs[index];
+    final (icon, label) = _activeTabs[index];
     final selected = activeIndex == index;
     final fg = selected ? kGoldLight : kIvory.withValues(alpha: 0.88);
     return GestureDetector(
@@ -594,12 +614,12 @@ class HesabatiBottomBar extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.center,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, size: 23, color: fg),
+              Icon(icon, size: _activeTabs.length > 5 ? 20 : 23, color: fg),
               const SizedBox(height: 2),
               Text(
                 label(),
                 style: TextStyle(
-                  fontSize: 11,
+                  fontSize: _activeTabs.length > 5 ? 9 : 11,
                   fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
                   color: fg,
                 ),
