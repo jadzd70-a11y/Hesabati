@@ -45,6 +45,6 @@ jobs:
           rc=$?
           tail -n 30 /tmp/ui.log
           if [ $rc -ne 0 ]; then
-            echo "::error title=OwnerUiFailed::$(grep -m8 -E '\[E\]|Expected:|Actual:|Which:|overflow|Exception' /tmp/ui.log | tr '\n' '|' | cut -c1-1800)"
+            echo "::error title=OwnerUiFailed::$(grep -m20 -A3 -E '\[E\]|Expected:|Actual:|Which:|overflowed|Exception' /tmp/ui.log | tr '\n' '|' | cut -c1-3500)"
           fi
           exit $rc

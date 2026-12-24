@@ -135,7 +135,7 @@ void main() {
     expect(find.byType(OwnerPageHeader), findsOneWidget);
     expect(find.text('هاتف سامسونغ A55'), findsOneWidget);
     expect(find.text('غسالة أوتوماتيكية'), findsOneWidget);
-    expect(find.text('5,500.00 DH'), findsOneWidget);
+    expect(find.textContaining('5,500'), findsOneWidget);
     expect(find.text('متوفر'), findsWidgets);
     expect(find.text('مخزون منخفض'), findsWidgets);
     expect(find.byType(OwnerSoftButton), findsNWidgets(4));

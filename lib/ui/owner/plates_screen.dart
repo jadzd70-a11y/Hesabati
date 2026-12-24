@@ -511,42 +511,59 @@ class OwnerPlatesScreenState extends State<OwnerPlatesScreen> {
                 ],
               ),
             ),
-            const SizedBox(width: 6),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: <Widget>[
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: statusColor,
-                    borderRadius: BorderRadius.circular(999),
+            const SizedBox(width: 4),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 96),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerRight,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: statusColor,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        statusLabel(j.status),
+                        maxLines: 1,
+                        style: const TextStyle(
+                            fontSize: 9, fontWeight: FontWeight.w900, color: kWhite),
+                      ),
+                    ),
                   ),
-                  child: Text(
-                    statusLabel(j.status),
-                    style: const TextStyle(
-                        fontSize: 9, fontWeight: FontWeight.w900, color: kWhite),
+                  const SizedBox(height: 8),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerRight,
+                    child: Text(
+                      fmtMoney(j.total),
+                      maxLines: 1,
+                      style: TextStyle(
+                          fontSize: 13.5, fontWeight: FontWeight.w900, color: appText(c)),
+                    ),
                   ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  fmtMoney(j.total),
-                  maxLines: 1,
-                  style: TextStyle(
-                      fontSize: 13.5, fontWeight: FontWeight.w900, color: appText(c)),
-                ),
-                if (j.status != PlatePayStatus.paid) ...<Widget>[
+                  if (j.status != PlatePayStatus.paid) ...<Widget>[
+                    const SizedBox(height: 2),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerRight,
+                      child: Text(
+                        '(${fmtNumber(j.paid)} + ${fmtNumber(j.remaining)})',
+                        maxLines: 1,
+                        textDirection: TextDirection.ltr,
+                        style: TextStyle(
+                            fontSize: 10, fontWeight: FontWeight.w700, color: appMuted(c)),
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 2),
-                  Text(
-                    '(${fmtNumber(j.paid)} + ${fmtNumber(j.remaining)})',
-                    maxLines: 1,
-                    textDirection: TextDirection.ltr,
-                    style: TextStyle(
-                        fontSize: 10, fontWeight: FontWeight.w700, color: appMuted(c)),
-                  ),
+                  Icon(Icons.chevron_left_rounded, size: 20, color: appMuted(c)),
                 ],
-                const SizedBox(height: 2),
-                Icon(Icons.chevron_left_rounded, size: 20, color: appMuted(c)),
-              ],
+              ),
             ),
           ],
         ),
