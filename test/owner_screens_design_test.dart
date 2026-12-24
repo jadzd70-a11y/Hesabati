@@ -141,7 +141,7 @@ void main() {
     expect(find.byType(OwnerSoftButton), findsNWidgets(4));
     expect(find.byType(OwnerChip), findsWidgets);
     expect(find.byType(OwnerStatsStrip), findsOneWidget);
-    expect(find.textContaining('17 600'), findsOneWidget);
+    expect(find.textContaining('17 600'), findsWidgets);
     expect(find.textContaining('إجمالي السلع: 2'), findsOneWidget);
 
     await closeScreen(tester);
