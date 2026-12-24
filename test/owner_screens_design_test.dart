@@ -140,6 +140,8 @@ void main() {
     expect(find.text('مخزون منخفض'), findsWidgets);
     expect(find.byType(OwnerSoftButton), findsNWidgets(4));
     expect(find.byType(OwnerChip), findsWidgets);
+    expect(find.byType(OwnerStatsStrip), findsOneWidget);
+    expect(find.textContaining('32 300'), findsOneWidget);
     expect(find.textContaining('إجمالي السلع: 2'), findsOneWidget);
 
     await closeScreen(tester);

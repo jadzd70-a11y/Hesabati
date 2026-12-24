@@ -5,6 +5,12 @@ import '../../core/theme.dart';
 import '../design/adaptive.dart';
 import '../design/tokens.dart';
 
+/// يعزل مقطعاً لاتينياً (أرقام/عملة) داخل نص عربي كي لا ينقلب ترتيبه بصرياً.
+///
+/// في واجهة RTL يظهر «1 700.00 DH» مقلوباً («DH 700.00 1»)؛ تغليف المقطع
+/// بعازل LRI/PDI يثبّته كما هو داخل الجملة العربية.
+String ownerLtr(String value) => '\u2066$value\u2069';
+
 /// عناصر مشتركة بين صفحتي المالك — نفس الهوية البصرية (زمردي/ذهبي/عاجي).
 Widget ownerLabel(BuildContext c, String text) => Padding(
       padding: const EdgeInsets.only(bottom: 6),
@@ -350,6 +356,7 @@ class OwnerStatsStrip extends StatelessWidget {
                         child: Text(
                           items[i].value,
                           maxLines: 1,
+                          textDirection: TextDirection.ltr,
                           style: TextStyle(
                             fontSize: 13.5,
                             fontWeight: FontWeight.w900,

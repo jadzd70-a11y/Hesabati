@@ -542,6 +542,7 @@ class OwnerPlatesScreenState extends State<OwnerPlatesScreen> {
                     child: Text(
                       fmtMoney(j.total),
                       maxLines: 1,
+                      textDirection: TextDirection.ltr,
                       style: TextStyle(
                           fontSize: 13.5, fontWeight: FontWeight.w900, color: appText(c)),
                     ),

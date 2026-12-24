@@ -45,6 +45,7 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
   Map<String, String> _mainImages = const <String, String>{};
   List<String> _categories = const <String>[];
   GoodsStats _stats = GoodsStats.empty;
+  num _salesValue = 0;
   bool _loading = true;
   String? _filterCategory;
   _StockFilter _filter = _StockFilter.all;
@@ -97,6 +98,7 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
         onlyOut: _filter == _StockFilter.out,
       );
       final stats = await _repo.stats();
+      final all = await _repo.list();
       final cats = await _repo.categories();
       final images = <String, String>{};
       for (final item in items) {
@@ -111,6 +113,7 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
       setState(() {
         _items = items;
         _stats = stats;
+        _salesValue = all.fold<num>(0, (sum, g) => sum + g.salePrice * g.qty);
         _categories = cats;
         _mainImages = images;
         _loading = false;
@@ -222,6 +225,35 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
                           ),
                           const SizedBox(height: 10),
                         ],
+                        OwnerStatsStrip(
+                          items: <OwnerStatItem>[
+                            OwnerStatItem(
+                              icon: Icons.inventory_2_rounded,
+                              color: kEmerald,
+                              value: fmtInt(_stats.products),
+                              label: OS.totalGoods,
+                            ),
+                            OwnerStatItem(
+                              icon: Icons.layers_rounded,
+                              color: kGold,
+                              value: fmtInt(_stats.totalQty),
+                              label: OS.qty,
+                            ),
+                            OwnerStatItem(
+                              icon: Icons.savings_rounded,
+                              color: kEmeraldSoft,
+                              value: fmtMoney(_stats.stockValue),
+                              label: OS.stockValue,
+                            ),
+                            OwnerStatItem(
+                              icon: Icons.sell_rounded,
+                              color: kGold,
+                              value: fmtMoney(_salesValue),
+                              label: OS.salesValue,
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
                         _chips(c),
                         const SizedBox(height: 12),
                         if (_error != null)
@@ -254,7 +286,7 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
                           const SizedBox(height: 12),
                           OwnerSummaryBar(
                             text: '${OS.totalGoods}: ${_stats.products} ${OS.goodsUnit}'
-                                '  ·  ${OS.stockValue}: ${fmtMoney(_stats.stockValue)}',
+                                '  ·  ${OS.stockValue}: ${ownerLtr(fmtMoney(_stats.stockValue))}',
                           ),
                         ],
                       ],
@@ -398,6 +430,7 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
                 Text(
                   fmtMoney(g.salePrice),
                   maxLines: 1,
+                  textDirection: TextDirection.ltr,
                   style: TextStyle(
                       fontSize: 13, fontWeight: FontWeight.w900, color: appEmerald(c)),
                 ),
@@ -417,6 +450,22 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
                         overflow: TextOverflow.ellipsis,
                         textDirection: TextDirection.ltr,
                         style: TextStyle(fontSize: 9.5, color: appMuted(c)),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                      decoration: BoxDecoration(
+                        color: statusColor.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        '${OS.qty} ${fmtInt(g.qty)}',
+                        maxLines: 1,
+                        style: TextStyle(
+                            fontSize: 9,
+                            fontWeight: FontWeight.w900,
+                            color: statusColor),
                       ),
                     ),
                   ],
