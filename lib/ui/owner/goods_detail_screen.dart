@@ -180,8 +180,8 @@ class _GoodsDetailScreenState extends State<GoodsDetailScreen> {
       ),
     );
     if (ok != true) return;
-    final qty = parseAmount(qtyCtrl.text);
-    final price = parseAmount(priceCtrl.text);
+    final qty = parseAmount(qtyCtrl.text) ?? 0;
+    final price = parseAmount(priceCtrl.text) ?? 0;
     final receivedRaw = receivedCtrl.text.trim();
     final received = receivedRaw.isEmpty ? null : parseAmount(receivedRaw);
     if (qty <= 0 || price < 0) return;
