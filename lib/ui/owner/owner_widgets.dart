@@ -220,7 +220,7 @@ class OwnerChip extends StatelessWidget {
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         decoration: BoxDecoration(
           color: active ? appEmerald(c) : appSurface(c),
           borderRadius: BorderRadius.circular(999),
@@ -229,7 +229,7 @@ class OwnerChip extends StatelessWidget {
         child: Text(
           label,
           style: TextStyle(
-            fontSize: 11.5,
+            fontSize: 10.5,
             fontWeight: FontWeight.w800,
             color: active ? kGoldLight : appText(c),
           ),
@@ -502,14 +502,9 @@ class MoroccanPlateBadge extends StatelessWidget {
         border: Border.all(color: kEmerald.withValues(alpha: 0.55), width: 1.2),
       ),
       child: Row(
+        // اتجاه ثابت: أرقام في البيضاء، الرمز داخل الشريط الأحمر يميناً.
+        textDirection: TextDirection.ltr,
         children: <Widget>[
-          Container(
-            width: 13,
-            color: const Color(0xFFC1272D),
-            child: const Center(
-              child: Icon(Icons.star_rounded, size: 9, color: kWhite),
-            ),
-          ),
           Expanded(
             child: Center(
               child: Padding(
@@ -529,24 +524,30 @@ class MoroccanPlateBadge extends StatelessWidget {
               ),
             ),
           ),
-          if (letter.isNotEmpty) ...<Widget>[
-            Container(width: 1, height: 24, color: appBorder(context)),
-            SizedBox(
-              width: 20,
-              child: Center(
-                child: Text(
-                  letter,
-                  maxLines: 1,
-                  style: TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w900,
-                    color: appText(context),
-                  ),
-                ),
+          Container(width: 1, height: 26, color: appBorder(context)),
+          Container(
+            width: 24,
+            color: const Color(0xFFC1272D),
+            child: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  const Icon(Icons.star_rounded, size: 8, color: kWhite),
+                  if (letter.isNotEmpty)
+                    Text(
+                      letter,
+                      maxLines: 1,
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w900,
+                        height: 1.1,
+                        color: kWhite,
+                      ),
+                    ),
+                ],
               ),
             ),
-          ],
-          const SizedBox(width: 3),
+          ),
         ],
       ),
     );

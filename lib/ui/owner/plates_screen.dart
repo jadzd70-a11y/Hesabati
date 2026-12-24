@@ -530,8 +530,12 @@ class OwnerPlatesScreenState extends State<OwnerPlatesScreen> {
                       child: Text(
                         statusLabel(j.status),
                         maxLines: 1,
-                        style: const TextStyle(
-                            fontSize: 9, fontWeight: FontWeight.w900, color: kWhite),
+                        style: TextStyle(
+                          fontSize: 9,
+                          fontWeight: FontWeight.w900,
+                          // في الوضع الداكن الشارة فاتحة ⇒ النص داكن لتباين واضح.
+                          color: nightOf(c) ? const Color(0xFF07130E) : kWhite,
+                        ),
                       ),
                     ),
                   ),
