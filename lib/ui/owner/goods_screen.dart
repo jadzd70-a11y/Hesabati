@@ -247,7 +247,7 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
                               crossAxisCount: 2,
                               mainAxisSpacing: 10,
                               crossAxisSpacing: 10,
-                              childAspectRatio: 0.58,
+                              childAspectRatio: 0.70,
                             ),
                             itemBuilder: (_, i) => _productCard(c, _items[i]),
                           ),

@@ -1,0 +1,50 @@
+name: Owner pages UI (fast)
+
+# بوابة سريعة لتصميم صفحتي المالك: تحليل ثابت + اختبار تصميم الشاشتين.
+# لا تبني APK ولا تنشر شيئاً.
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'lib/ui/owner/**'
+      - 'test/owner_screens_design_test.dart'
+      - '.github/workflows/owner-ui.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  owner-ui:
+    name: owner screens analyze + widget tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          channel: stable
+          cache: true
+      - name: pub get
+        run: flutter pub get
+      - name: analyze (owner screens)
+        run: |
+          set +e
+          flutter analyze --no-fatal-infos > /tmp/analyze.log 2>&1
+          rc=$?
+          grep -E "error|warning" /tmp/analyze.log | head -40 || true
+          if [ $rc -ne 0 ]; then
+            echo "::error title=AnalyzeFailed::$(grep -m6 -E 'error •|warning •' /tmp/analyze.log | tr '\n' '|' | cut -c1-1800)"
+          fi
+          exit $rc
+      - name: owner screens widget tests
+        run: |
+          set +e
+          flutter test test/owner_screens_design_test.dart --reporter expanded > /tmp/ui.log 2>&1
+          rc=$?
+          tail -n 30 /tmp/ui.log
+          if [ $rc -ne 0 ]; then
+            echo "::error title=OwnerUiFailed::$(grep -m8 -E '\[E\]|Expected:|Actual:|Which:|overflow|Exception' /tmp/ui.log | tr '\n' '|' | cut -c1-1800)"
+          fi
+          exit $rc
