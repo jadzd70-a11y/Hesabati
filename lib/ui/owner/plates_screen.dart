@@ -1018,30 +1018,92 @@ class _PlateDetailsSheetState extends State<_PlateDetailsSheet> {
 
   Future<void> _addPayment() async {
     final controller = TextEditingController();
-    final amount = await showDialog<double>(
+    final noteCtrl = TextEditingController();
+    var method = 'نقداً';
+    final saved = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(OS.addPayment, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          inputFormatters: <TextInputFormatter>[westernDigitsInputFormatter],
-          textDirection: TextDirection.ltr,
-          decoration: InputDecoration(labelText: OS.paymentAmount, suffixText: 'DH'),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(ot('إلغاء', 'Annuler'))),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, parseAmount(controller.text)),
-            child: Text(ot('إضافة', 'Ajouter')),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: Text(OS.addPayment,
+              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                TextField(
+                  controller: controller,
+                  autofocus: true,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  inputFormatters: <TextInputFormatter>[westernDigitsInputFormatter],
+                  textDirection: TextDirection.ltr,
+                  decoration: InputDecoration(labelText: OS.paymentAmount, suffixText: 'DH'),
+                ),
+                const SizedBox(height: 10),
+                Text(ot('طريقة الدفع', 'Mode de paiement'),
+                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: appMuted(ctx))),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: <Widget>[
+                    for (final m in <String>['نقداً', 'تحويل بنكي', 'شيك'])
+                      GestureDetector(
+                        onTap: () => setLocal(() => method = m),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: method == m
+                                ? appEmerald(ctx)
+                                : appSurface(ctx),
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(
+                                color: method == m ? appGold(ctx) : appBorder(ctx)),
+                          ),
+                          child: Text(
+                            m,
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w800,
+                              color: method == m ? kGoldLight : appText(ctx),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: noteCtrl,
+                  decoration: InputDecoration(labelText: ot('ملاحظة (اختياري)', 'Remarque')),
+                ),
+              ],
+            ),
           ),
-        ],
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(ot('إلغاء', 'Annuler'))),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(ot('إضافة', 'Ajouter')),
+            ),
+          ],
+        ),
       ),
     );
-    if (amount == null || amount <= 0) return;
+    if (saved != true) return;
+    final amount = parseAmount(controller.text) ?? 0;
+    if (amount <= 0) return;
+    final note = <String>[
+      'طريقة الدفع: $method',
+      if (noteCtrl.text.trim().isNotEmpty) noteCtrl.text.trim(),
+    ].join(' · ');
     try {
-      await widget.repo.addPayment(jobUuid: _job.uuid, amount: amount, date: isoDate(DateTime.now()));
+      await widget.repo.addPayment(
+        jobUuid: _job.uuid,
+        amount: amount,
+        date: isoDate(DateTime.now()),
+        note: note,
+      );
       _changed = true;
       await _loadPayments();
     } catch (e) {
