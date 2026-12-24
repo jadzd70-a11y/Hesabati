@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   capture:
-    name: Boot real app on Linux & capture 7 screens in both themes
+    name: Boot real app on Linux & capture 8 screens in both themes
     runs-on: ubuntu-latest
     timeout-minutes: 35
 
@@ -69,6 +69,7 @@ jobs:
           import 'core/formatters.dart';
           import 'core/i18n.dart';
           import 'core/theme.dart';
+          import 'ui/preview/preview_entry_screen.dart';
           import 'data/app_database.dart';
           import 'data/auth_repository.dart';
           import 'data/goods_repository.dart';
@@ -297,6 +298,9 @@ jobs:
                     onLoggedOut: () {},
                     initialTab: 3,
                   );
+                case 'preview':
+                  // شاشة وضع المعاينة المحلي (بلا شبكة ولا حساب).
+                  return PreviewEntryScreen(onEnter: () async {});
                 case 'plates':
                   return OwnerPlatesScreen(
                     service: service,
@@ -350,7 +354,7 @@ jobs:
 
           L="$(mktemp)"; flutter build linux --debug -t lib/_ui2027_preview_main.dart >"$L" 2>&1 || fail "$L" "linux build"
 
-      - name: Capture screenshots (7 screens × light/dark)
+      - name: Capture screenshots (8 screens × light/dark)
         run: |
           set -uo pipefail
           mkdir -p screenshots/ui-2027
@@ -362,7 +366,7 @@ jobs:
           OB_PID=$!
           sleep 1
 
-          for screen in dashboard shop reports settings login plates goods; do
+          for screen in dashboard shop reports settings login plates goods preview; do
             for theme in light dark; do
               HS_SCREEN="$screen" HS_THEME="$theme" ./build/linux/x64/debug/bundle/hesabati &
               APP_PID=$!
