@@ -1,0 +1,42 @@
+name: OTA contract (published manifest vs installed app)
+
+# بوابة صغيرة وسريعة: تُثبت أن ملف `version.json` المنشور فعلاً يجعل التطبيق
+# المثبَّت يرى التحديث (ومن كان على أحدث إصدار لا يرى شيئاً).
+# لا تبني APK ولا تنشر شيئاً — اختبار Dart فقط على fixtures المنشورة.
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'test/update_service_test.dart'
+      - 'test/fixtures/version_*.json'
+      - 'lib/services/app_update_service.dart'
+      - '.github/workflows/ota-contract.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  ota-contract:
+    name: flutter test update_service (OTA contract)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          channel: stable
+          cache: true
+      - name: pub get
+        run: flutter pub get
+      - name: OTA contract tests
+        run: |
+          set +e
+          flutter test test/update_service_test.dart --reporter expanded > /tmp/ota.log 2>&1
+          rc=$?
+          tail -n 25 /tmp/ota.log
+          if [ $rc -ne 0 ]; then
+            echo "::error title=OTAContractFailed::$(grep -m6 -E '\[E\]|Expected:|Actual:' /tmp/ota.log | tr '\n' '|' | cut -c1-1500)"
+          fi
+          exit $rc
