@@ -1,10 +1,10 @@
-name: Build Preview APK (ma.hesabati.preview — offline, no release)
+name: Build Preview APK (ma.hesabati.preview, offline, no official release)
 
 # نسخة معاينة مستقلة للاختبار فقط:
 #  * الحزمة: ma.hesabati.preview (تُثبَّت بجانب الرسمي ولا تستبدله)
 #  * بلا أي إعداد Supabase (offline) وبلا تحديثات OTA
-#  * توقيع بمفتاح معاينة مستقل (يُولَّد داخل التشغيل) — لا يمسّ مفتاح الرسمي
-#  * لا تنشر أي Release رسمي؛ تنشئ Pre-release موسوم PREVIEW فقط
+#  * توقيع بمفتاح معاينة مؤقّت يُولَّد داخل التشغيل (لا يمسّ المفتاح الرسمي)
+#  * لا تنشر أي Release رسمي؛ تنشئ Pre-release موسوم PREVIEW فقط ولا تحدّث Latest
 
 on:
   workflow_dispatch:
@@ -43,7 +43,7 @@ jobs:
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
-          distribution: 'temurin'
+          distribution: temurin
           java-version: '17'
 
       - name: Set up Android SDK
@@ -89,7 +89,7 @@ jobs:
       - name: Generate isolated preview keystore (never the official key)
         run: |
           set -euo pipefail
-          PW="$(head -c 18 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 20)"
+          PW="$(head -c 32 /dev/urandom | tr -dc 'A-Za-z0-9' | head -c 24)"
           echo "PREVIEW_PW=${PW}" >> "${GITHUB_ENV}"
           keytool -genkeypair -v \
             -keystore android/preview.jks \
@@ -104,7 +104,7 @@ jobs:
           keyAlias=preview
           storeFile=preview.jks
           EOF
-          echo "Preview keystore generated (ephemeral, isolated from official signing)."
+          echo "Preview keystore generated (ephemeral, isolated from the official signing key)."
 
       - name: Write EMPTY cloud config (offline preview, no production Supabase)
         run: |
@@ -125,7 +125,7 @@ jobs:
             --dart-define=AUTH_CALLBACK_SCHEME=ma.hesabati.preview \
             2>&1 | tee /tmp/preview_build.log
 
-      - name: Verify package id, ABI, offline config, signature & checksum
+      - name: Verify package, ABI, offline config, signature and checksum
         run: |
           set -euo pipefail
           APK="build/app/outputs/flutter-apk/app-release.apk"
@@ -140,13 +140,8 @@ jobs:
             echo "::error::Preview APK package must be ma.hesabati.preview, got ${PKG}"
             exit 1
           fi
-          if [ "${PKG}" = "ma.hesabati.app" ]; then
-            echo "::error::Refusing to ship an APK with the official package id"
-            exit 1
-          fi
           echo "${BADGING}" | grep -q "arm64-v8a" || { echo "::error::missing arm64-v8a"; exit 1; }
 
-          # لا حساب إنتاج مضمَّن: لا يظهر عنوان Supabase داخل الحزمة.
           if unzip -p "${APK}" lib/arm64-v8a/libapp.so 2>/dev/null | strings \
               | grep -Eq "https://[a-z0-9]+\.supabase\.co|ivdkenslvyvlzkggvpjq"; then
             echo "::error::Production Supabase host found inside the preview binary"
@@ -154,7 +149,17 @@ jobs:
           fi
           echo "no production Supabase host inside libapp.so"
 
-          "${BT}/apksigner" verify --print-certs "${APK}" | grep -E "Signer #1 certificate SHA-256|DN" | head -3
+          "${BT}/apksigner" verify --print-certs "${APK}" | head -5
+          OFFICIAL_FP="b91d461a5187f748ebabc4bc76f625b3817c8907d22ba4a8a4ed77ad4a9a5a04"
+          APK_FP="$("${BT}/apksigner" verify --print-certs "${APK}" 2>/dev/null \
+            | grep -i 'SHA-256' | head -1 | sed 's/.*: *//' | tr -d ':' | tr -d ' \r' | tr '[:upper:]' '[:lower:]')"
+          echo "APK cert SHA-256=${APK_FP}"
+          if [ -z "${APK_FP}" ]; then echo "::error::cannot read APK certificate"; exit 1; fi
+          if [ "${APK_FP}" = "${OFFICIAL_FP}" ]; then
+            echo "::error::Preview APK is signed with the OFFICIAL key, refusing."
+            exit 1
+          fi
+          echo "preview key differs from the official key (official signing untouched)"
 
           mkdir -p dist
           OUT="dist/hesabati-preview-v${VN}+${VC}-arm64.apk"
@@ -162,13 +167,23 @@ jobs:
           SIZE="$(stat -c %s "${OUT}")"
           SHA="$(sha256sum "${OUT}" | awk '{print toupper($1)}')"
           (cd dist && sha256sum "hesabati-preview-v${VN}+${VC}-arm64.apk" > "hesabati-preview-v${VN}+${VC}-arm64.apk.sha256")
-          echo "APK_SIZE=${SIZE}" >> "${GITHUB_ENV}"
-          echo "APK_SHA=${SHA}" >> "${GITHUB_ENV}"
-          echo "APK_FILE=${OUT}" >> "${GITHUB_ENV}"
-          echo "VN=${VN}" >> "${GITHUB_ENV}"
-          echo "VC=${VC}" >> "${GITHUB_ENV}"
-          echo "file=${OUT} bytes=${SIZE} sha256=${SHA} version=${VN}+${VC}" \
-            | tee -a "${GITHUB_STEP_SUMMARY}"
+          {
+            echo "APK_SIZE=${SIZE}"
+            echo "APK_SHA=${SHA}"
+            echo "APK_FILE=${OUT}"
+            echo "APK_CERT=${APK_FP}"
+            echo "VN=${VN}"
+            echo "VC=${VC}"
+            echo "PKG=${PKG}"
+          } >> "${GITHUB_ENV}"
+          {
+            echo "### Preview APK"
+            echo "- package: ${PKG}"
+            echo "- version: ${VN}+${VC} (arm64-v8a)"
+            echo "- bytes: ${SIZE}"
+            echo "- sha256: ${SHA}"
+            echo "- cert: ${APK_FP} (ephemeral preview key, not the official key)"
+          } >> "${GITHUB_STEP_SUMMARY}"
           echo "::notice title=Preview APK::bytes=${SIZE} sha256=${SHA} version=${VN}+${VC} package=${PKG}"
 
       - name: Upload artifact
@@ -181,31 +196,34 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Attach to PREVIEW pre-release (direct download link, not Latest)
+      - name: Attach to PREVIEW pre-release (direct link, never Latest)
         if: ${{ inputs.create_prerelease == true }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           TAG="preview-v${VN}+${VC}"
-          NOTES="$(printf '%s\n' \
-            'نسخة **معاينة للاختبار فقط** — ليست إصداراً رسمياً ولا تحدّث Latest.' \
-            '' \
-            "- الحزمة: \`ma.hesabati.preview\` (تُثبَّت بجانب الرسمي \`ma.hesabati.app\`)" \
-            "- الإصدار: \`${VN}+${VC}\` · arm64-v8a" \
-            "- الحجم: ${APK_SIZE} بايت" \
-            "- SHA-256: \`${APK_SHA}\`" \
-            '- بيانات محلية منفصلة تماماً، بلا Supabase وبلا تحديثات OTA.' \
-            '- لا تُحذف النسخة الرسمية ولا بياناتها عند تثبيت هذه النسخة.')"
+          {
+            echo "نسخة معاينة للاختبار فقط — ليست إصداراً رسمياً ولا تحدّث Latest."
+            echo
+            echo "- الحزمة: ma.hesabati.preview (تُثبَّت بجانب الرسمي ma.hesabati.app)"
+            echo "- الإصدار: ${VN}+${VC} · arm64-v8a"
+            echo "- الحجم: ${APK_SIZE} بايت"
+            echo "- SHA-256: ${APK_SHA}"
+            echo "- شهادة المعاينة: ${APK_CERT} (مفتاح مؤقّت، ليس المفتاح الرسمي؛ للتحديث أزل المعاينة ثم ثبّتها)"
+            echo "- بيانات محلية منفصلة تماماً، بلا Supabase وبلا تحديثات OTA."
+            echo "- تثبيتها لا يحذف النسخة الرسمية ولا بياناتها."
+          } > /tmp/notes.md
           if gh release view "${TAG}" >/dev/null 2>&1; then
             gh release upload "${TAG}" "${APK_FILE}" --clobber
+            gh release edit "${TAG}" --prerelease --title "PREVIEW ${VN}+${VC}" --notes-file /tmp/notes.md
           else
             gh release create "${TAG}" "${APK_FILE}" \
               --prerelease \
-              --title "PREVIEW ${VN}+${VC} — للاختبار فقط" \
-              --notes "${NOTES}"
+              --title "PREVIEW ${VN}+${VC}" \
+              --notes-file /tmp/notes.md
           fi
-          echo "Pre-release asset: $(gh release view "${TAG}" --json assets --jq '.assets[0].url')"
+          echo "pre-release ready: ${TAG}"
 
       - name: Clean temporary signing material
         if: always()
