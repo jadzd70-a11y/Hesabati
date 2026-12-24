@@ -1,0 +1,212 @@
+name: Build Preview APK (ma.hesabati.preview — offline, no release)
+
+# نسخة معاينة مستقلة للاختبار فقط:
+#  * الحزمة: ma.hesabati.preview (تُثبَّت بجانب الرسمي ولا تستبدله)
+#  * بلا أي إعداد Supabase (offline) وبلا تحديثات OTA
+#  * توقيع بمفتاح معاينة مستقل (يُولَّد داخل التشغيل) — لا يمسّ مفتاح الرسمي
+#  * لا تنشر أي Release رسمي؛ تنشئ Pre-release موسوم PREVIEW فقط
+
+on:
+  workflow_dispatch:
+    inputs:
+      create_prerelease:
+        description: 'Attach APK to a PREVIEW (pre-release) for a direct download link'
+        required: false
+        default: true
+        type: boolean
+      run_tests:
+        description: 'Run analyze + owner/UI tests before building'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-preview-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  preview:
+    name: Preview APK (ma.hesabati.preview, arm64, offline)
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+          fetch-depth: 0
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          accept-android-sdk-licenses: 'true'
+          log-accepted-android-sdk-licenses: 'false'
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+
+      - name: Set up Flutter 3.50.1
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.1'
+          cache: true
+
+      - name: Enable Android SDK for Flutter
+        run: |
+          set -euo pipefail
+          flutter config --android-sdk "${ANDROID_HOME}"
+          flutter --version
+
+      - name: Install dependencies
+        run: |
+          set -euo pipefail
+          flutter pub get
+
+      - name: Analyze + targeted tests
+        if: ${{ inputs.run_tests == true }}
+        run: |
+          set -uo pipefail
+          flutter analyze --no-fatal-infos
+          flutter test \
+            test/owner_screens_design_test.dart \
+            test/owner_accounting_test.dart \
+            test/owner_access_test.dart \
+            test/owner_plates_test.dart \
+            test/owner_goods_test.dart \
+            test/ui_navigation_test.dart \
+            test/ui_screens_smoke_test.dart \
+            --reporter expanded
+
+      - name: Generate isolated preview keystore (never the official key)
+        run: |
+          set -euo pipefail
+          PW="$(head -c 18 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 20)"
+          echo "PREVIEW_PW=${PW}" >> "${GITHUB_ENV}"
+          keytool -genkeypair -v \
+            -keystore android/preview.jks \
+            -storetype JKS \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -alias preview \
+            -storepass "${PW}" -keypass "${PW}" \
+            -dname "CN=Hesabati Preview,O=Hesabati,L=Fes,C=MA" >/dev/null 2>&1
+          cat > android/key.properties <<EOF
+          storePassword=${PW}
+          keyPassword=${PW}
+          keyAlias=preview
+          storeFile=preview.jks
+          EOF
+          echo "Preview keystore generated (ephemeral, isolated from official signing)."
+
+      - name: Write EMPTY cloud config (offline preview: no production Supabase)
+        run: |
+          set -euo pipefail
+          printf '{"SUPABASE_URL":"","SUPABASE_ANON_KEY":""}' > supabase_env.json
+          cat supabase_env.json
+          echo "Preview build is offline: no Supabase URL/key at compile time."
+
+      - name: Build Preview APK (ma.hesabati.preview)
+        env:
+          ORG_GRADLE_PROJECT_hesabatiPreviewBuild: 'true'
+        run: |
+          set -o pipefail
+          flutter build apk --release \
+            --target-platform android-arm64 \
+            --dart-define-from-file=supabase_env.json \
+            --dart-define=PREVIEW_BUILD=true \
+            --dart-define=AUTH_CALLBACK_SCHEME=ma.hesabati.preview \
+            2>&1 | tee /tmp/preview_build.log
+
+      - name: Verify package id, ABI, offline config, signature & checksum
+        run: |
+          set -euo pipefail
+          APK="build/app/outputs/flutter-apk/app-release.apk"
+          test -s "${APK}"
+          BT="$(ls -d "${ANDROID_HOME}/build-tools/"* | sort -V | tail -n 1)"
+          BADGING="$("${BT}/aapt2" dump badging "${APK}")"
+          PKG="$(echo "${BADGING}" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -1)"
+          VC="$(echo "${BADGING}" | sed -n "s/.* versionCode='\([^']*\)'.*/\1/p" | head -1)"
+          VN="$(echo "${BADGING}" | sed -n "s/.* versionName='\([^']*\)'.*/\1/p" | head -1)"
+          echo "package=${PKG} versionName=${VN} versionCode=${VC}"
+          if [ "${PKG}" != "ma.hesabati.preview" ]; then
+            echo "::error::Preview APK package must be ma.hesabati.preview, got ${PKG}"
+            exit 1
+          fi
+          if [ "${PKG}" = "ma.hesabati.app" ]; then
+            echo "::error::Refusing to ship an APK with the official package id"
+            exit 1
+          fi
+          echo "${BADGING}" | grep -q "arm64-v8a" || { echo "::error::missing arm64-v8a"; exit 1; }
+
+          # لا حساب إنتاج مضمَّن: لا يظهر عنوان Supabase داخل الحزمة.
+          if unzip -p "${APK}" lib/arm64-v8a/libapp.so 2>/dev/null | strings \
+              | grep -Eq "https://[a-z0-9]+\.supabase\.co|ivdkenslvyvlzkggvpjq"; then
+            echo "::error::Production Supabase host found inside the preview binary"
+            exit 1
+          fi
+          echo "no production Supabase host inside libapp.so"
+
+          "${BT}/apksigner" verify --print-certs "${APK}" | grep -E "Signer #1 certificate SHA-256|DN" | head -3
+
+          mkdir -p dist
+          OUT="dist/hesabati-preview-v${VN}+${VC}-arm64.apk"
+          cp "${APK}" "${OUT}"
+          SIZE="$(stat -c %s "${OUT}")"
+          SHA="$(sha256sum "${OUT}" | awk '{print toupper($1)}')"
+          (cd dist && sha256sum "hesabati-preview-v${VN}+${VC}-arm64.apk" > "hesabati-preview-v${VN}+${VC}-arm64.apk.sha256")
+          echo "APK_SIZE=${SIZE}" >> "${GITHUB_ENV}"
+          echo "APK_SHA=${SHA}" >> "${GITHUB_ENV}"
+          echo "APK_FILE=${OUT}" >> "${GITHUB_ENV}"
+          echo "VN=${VN}" >> "${GITHUB_ENV}"
+          echo "VC=${VC}" >> "${GITHUB_ENV}"
+          echo "file=${OUT} bytes=${SIZE} sha256=${SHA} version=${VN}+${VC}" \
+            | tee -a "${GITHUB_STEP_SUMMARY}"
+          echo "::notice title=Preview APK::bytes=${SIZE} sha256=${SHA} version=${VN}+${VC} package=${PKG}"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: hesabati-preview-apk
+          path: |
+            dist/*.apk
+            dist/*.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Attach to PREVIEW pre-release (direct download link, not Latest)
+        if: ${{ inputs.create_prerelease == true }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="preview-v${VN}+${VC}"
+          NOTES="$(printf '%s\n' \
+            'نسخة **معاينة للاختبار فقط** — ليست إصداراً رسمياً ولا تحدّث Latest.' \
+            '' \
+            "- الحزمة: \`ma.hesabati.preview\` (تُثبَّت بجانب الرسمي \`ma.hesabati.app\`)" \
+            "- الإصدار: \`${VN}+${VC}\` · arm64-v8a" \
+            "- الحجم: ${APK_SIZE} بايت" \
+            "- SHA-256: \`${APK_SHA}\`" \
+            '- بيانات محلية منفصلة تماماً، بلا Supabase وبلا تحديثات OTA.' \
+            '- لا تُحذف النسخة الرسمية ولا بياناتها عند تثبيت هذه النسخة.')"
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "${APK_FILE}" --clobber
+          else
+            gh release create "${TAG}" "${APK_FILE}" \
+              --prerelease \
+              --title "PREVIEW ${VN}+${VC} — للاختبار فقط" \
+              --notes "${NOTES}"
+          fi
+          echo "Pre-release asset: $(gh release view "${TAG}" --json assets --jq '.assets[0].url')"
+
+      - name: Clean temporary signing material
+        if: always()
+        run: rm -f android/preview.jks android/key.properties supabase_env.json

@@ -23,6 +23,7 @@ import 'settings/settings_screen.dart';
 import 'shop/shop_screen.dart';
 import 'transfers/shop_home_transfer_screen.dart';
 import 'update/update_dialog.dart';
+import '../core/preview.dart';
 import 'widgets.dart';
 
 class _DashboardData {
@@ -120,8 +121,10 @@ class _MainShellState extends State<MainShell> {
         }
       });
     }
-    final shouldAutoCheck =
-        widget.autoCheckUpdatesOnStartup ?? (Platform.isAndroid || widget.updateService != null);
+    // نسخة المعاينة لا تتحقق من تحديثات OTA إطلاقاً (لا تُشعر بتحديث رسمي).
+    final shouldAutoCheck = !kPreviewBuild &&
+        (widget.autoCheckUpdatesOnStartup ??
+            (Platform.isAndroid || widget.updateService != null));
     if (shouldAutoCheck) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
@@ -279,7 +282,10 @@ class _MainShellState extends State<MainShell> {
 
   @override
   Widget build(BuildContext context) {
-    final ownerUid = widget.cloud?.ownerUid;
+    // في المعاينة (بلا خادم) نمنح حساب المعاينة المحلي هوية مالك محليّة
+    // حتى يمكن تجربة الصفحتين؛ البناء الرسمي لا يتأثر (kPreviewBuild = false).
+    final ownerUid =
+        widget.cloud?.ownerUid ?? (kPreviewBuild ? previewOwnerUid(widget.account.id) : null);
     final isOwner = ownerUid != null;
     return Scaffold(
       backgroundColor: nightOf(context) ? kNightBg : kIvory,
@@ -355,6 +361,34 @@ class _MainShellState extends State<MainShell> {
         return CustomScrollView(
           slivers: [
             SliverToBoxAdapter(child: _buildHeader()),
+            if (kPreviewBuild)
+              SliverToBoxAdapter(
+                child: Container(
+                  margin: const EdgeInsets.fromLTRB(14, 10, 14, 0),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: kGold.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: kGold.withValues(alpha: 0.55)),
+                  ),
+                  child: Row(
+                    children: <Widget>[
+                      Icon(Icons.science_rounded, size: 16, color: kGold),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'نسخة معاينة للاختبار — بيانات محلية منفصلة، بلا مزامنة ولا تحديثات',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w800,
+                            color: appText(context),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             SliverPadding(
               padding: const EdgeInsets.fromLTRB(14, 14, 14, 24),
               sliver: SliverList(

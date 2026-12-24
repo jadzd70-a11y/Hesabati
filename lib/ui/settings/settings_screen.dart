@@ -23,6 +23,7 @@ import 'cloud_account_screen.dart';
 import 'financial_reset_dialog.dart';
 import '../update/update_dialog.dart';
 import '../widgets.dart';
+import '../../core/preview.dart';
 import 'opening_balances_screen.dart';
 
 /// شاشة إعدادات التطبيق الموحّدة — الحساب، تعديل PIN، الأرصدة الافتتاحية، النسخ الاحتياطي، الاستعادة، OTP، اللغة والمظهر، وتسجيل الخروج
@@ -737,12 +738,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       _sectionTile(context, Icons.cloud_sync_rounded, S.secSync, _busy ? null : _openSyncSheet),
                       _divider(),
                       _sectionTile(context, Icons.palette_rounded, S.langThemeItem, _openLangAndThemeSheet),
-                      _divider(),
-                      _sectionTile(context, Icons.system_update_rounded, S.checkForUpdatesItem,
-                          _busy ? null : () => AppUpdateCoordinator.checkFromSettings(
-                                context,
-                                service: widget.updateService ?? const AppUpdateService(),
-                              )),
+                      // نسخة المعاينة لا تفحص تحديثات OTA الرسمية إطلاقاً.
+                      if (!kPreviewBuild) ...<Widget>[
+                        _divider(),
+                        _sectionTile(context, Icons.system_update_rounded, S.checkForUpdatesItem,
+                            _busy ? null : () => AppUpdateCoordinator.checkFromSettings(
+                                  context,
+                                  service: widget.updateService ?? const AppUpdateService(),
+                                )),
+                      ],
                       _divider(),
                       _sectionTile(context, Icons.info_rounded, S.aboutAppItem, _showAboutDialog),
                       _divider(),
