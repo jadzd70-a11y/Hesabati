@@ -284,8 +284,10 @@ class _MainShellState extends State<MainShell> {
   Widget build(BuildContext context) {
     // في المعاينة (بلا خادم) نمنح حساب المعاينة المحلي هوية مالك محليّة
     // حتى يمكن تجربة الصفحتين؛ البناء الرسمي لا يتأثر (kPreviewBuild = false).
-    final ownerUid =
-        widget.cloud?.ownerUid ?? (previewActive ? previewOwnerUid(widget.account.id.toString()) : null);
+    final ownerUid = resolveOwnerUid(
+      cloudOwnerUid: widget.cloud?.ownerUid,
+      accountId: widget.account.id,
+    );
     final isOwner = ownerUid != null;
     return Scaffold(
       backgroundColor: nightOf(context) ? kNightBg : kIvory,

@@ -30,6 +30,15 @@ bool get previewActive => kPreviewBuild || PreviewMode.testOverride;
 /// الترقيم والسلع معزولة بين الحسابات على نفس الجهاز.
 String previewOwnerUid(String accountId) => 'preview-owner-$accountId';
 
+/// قرار هوية المالك: هوية الخادم إن وُجدت، وإلا هوية معاينة محلية في وضع المعاينة.
+///
+/// البناء الرسمي (`previewActive = false`) بلا خادم ⇒ `null` (الصفحتان مقفلتان).
+String? resolveOwnerUid({String? cloudOwnerUid, required int accountId}) {
+  if (cloudOwnerUid != null && cloudOwnerUid.isNotEmpty) return cloudOwnerUid;
+  if (!previewActive) return null;
+  return previewOwnerUid(accountId.toString());
+}
+
 /// بيانات حساب المعاينة المحلي (بلا بريد ولا شبكة).
 const String previewAccountName = 'حساب المعاينة (محلي)';
 const String previewAccountPhone = '0600000000';

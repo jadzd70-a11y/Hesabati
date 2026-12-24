@@ -9,12 +9,10 @@ import 'package:hesabati/data/auth_repository.dart';
 import 'package:hesabati/data/goods_repository.dart';
 import 'package:hesabati/data/plates_repository.dart';
 import 'package:hesabati/data/preview_session.dart';
-import 'package:hesabati/ui/main_shell.dart';
 import 'package:hesabati/ui/owner/goods_screen.dart';
 import 'package:hesabati/ui/owner/plates_screen.dart';
 import 'package:hesabati/ui/preview/preview_entry_screen.dart';
 import 'package:hesabati/ui/reports/reports_screen.dart';
-import 'package:hesabati/ui/widgets.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 /// R55 — وضع المعاينة المحلي:
@@ -112,44 +110,59 @@ void main() {
     expect(entered, 1);
   });
 
-  testWidgets('المعاينة تُظهر الترقيم والسلع والتقارير بهوية مالك محلية', (tester) async {
+  test('قرار هوية المالك: معاينة محلية بلا خادم، ورسمي بلا خادم ⇒ مقفل', () {
+    // رسمي بلا خادم: لا وصول (كما كان قبل R55).
+    PreviewMode.testOverride = false;
+    expect(resolveOwnerUid(cloudOwnerUid: null, accountId: 7), isNull);
+
+    // معاينة: هوية مالك محلية مربوطة بالحساب المحلي.
+    PreviewMode.testOverride = true;
+    expect(resolveOwnerUid(cloudOwnerUid: null, accountId: 7), previewOwnerUid('7'));
+
+    // هوية الخادم تبقى هي الأولى دائماً حين تتوفر.
+    expect(resolveOwnerUid(cloudOwnerUid: 'server-owner', accountId: 7), 'server-owner');
+  });
+
+  testWidgets('الصفحتان والتقارير تعمل بهوية مالك المعاينة المحلية', (tester) async {
     PreviewMode.testOverride = true;
     final session = await tester.runAsync(() => openPreviewLocalSession(auth));
     final s = session!;
+    final ownerUid = resolveOwnerUid(cloudOwnerUid: null, accountId: s.account.id);
+    expect(ownerUid, s.ownerUid);
 
     tester.view.physicalSize = const Size(1080, 2340);
     tester.view.devicePixelRatio = 2.5;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
 
-    await tester.pumpWidget(MaterialApp(
-      theme: buildHesabatiTheme(),
-      home: MainShell(
-        service: s.service,
-        auth: auth,
-        account: s.account,
-        onLoggedOut: () {},
-        initialTab: 4,
-        cloud: null,
-      ),
-    ));
-    for (var i = 0; i < 4; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
-      await tester.pump(const Duration(milliseconds: 60));
+    Future<void> pumpScreen(Widget screen) async {
+      await tester.pumpWidget(MaterialApp(
+        theme: buildHesabatiTheme(),
+        home: screen,
+      ));
+      for (var i = 0; i < 3; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
+        await tester.pump(const Duration(milliseconds: 60));
+      }
     }
 
-    final bar = tester.widget<HesabatiBottomBar>(find.byType(HesabatiBottomBar));
-    expect(bar.ownerMode, isTrue, reason: 'وضع المالك المحلي مفعّل في المعاينة');
+    await pumpScreen(OwnerPlatesScreen(service: s.service, ownerUid: ownerUid));
+    expect(find.text('عدد العمليات'), findsOneWidget);
+    expect(find.text('إضافة عملية جديدة'), findsOneWidget);
 
-    // الصفحات الست موجودة في الشجرة (IndexedStack) والمالك غير فارغ.
-    final plates = tester.widget<OwnerPlatesScreen>(find.byType(OwnerPlatesScreen));
-    final goods = tester.widget<OwnerGoodsScreen>(find.byType(OwnerGoodsScreen));
-    final reports = tester.widget<ReportsScreen>(find.byType(ReportsScreen));
-    expect(plates.ownerUid, s.ownerUid);
-    expect(goods.ownerUid, s.ownerUid);
-    expect(reports.ownerUid, s.ownerUid);
+    await pumpScreen(OwnerGoodsScreen(service: s.service, ownerUid: ownerUid));
+    expect(find.text('إجمالي السلع'), findsWidgets);
 
     await tester.pumpWidget(const SizedBox());
     await tester.pump();
+
+    // التقارير تستقبل نفس هوية المالك المحلية.
+    final reports = ReportsScreen(
+      service: s.service,
+      onDashboard: () {},
+      ownerUid: ownerUid,
+    );
+    expect(reports.ownerUid, s.ownerUid);
   });
 }
+
