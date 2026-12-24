@@ -11,8 +11,6 @@ import '../widgets.dart';
 import 'owner_strings.dart';
 import 'owner_widgets.dart';
 
-enum _Period { all, today, week, month, custom }
-
 class OwnerPlatesScreen extends StatefulWidget {
   final DatabaseService service;
   final String? ownerUid;
@@ -42,10 +40,10 @@ class OwnerPlatesScreenState extends State<OwnerPlatesScreen> {
   bool _loading = true;
   String? _error;
 
-  _Period _period = _Period.all;
   PlatePayStatus? _status;
   PlateQuality? _quality;
-  DateTimeRange? _custom;
+  DateTime? _from;
+  DateTime? _to;
   int _periodSeq = 0;
 
   bool get _allowed => widget.ownerUid != null && widget.ownerUid!.isNotEmpty;
@@ -74,24 +72,10 @@ class OwnerPlatesScreenState extends State<OwnerPlatesScreen> {
     super.dispose();
   }
 
-  (String?, String?) get _range {
-    final now = DateTime.now();
-    String d(DateTime x) => isoDate(x);
-    switch (_period) {
-      case _Period.all:
-        return (null, null);
-      case _Period.today:
-        return (d(now), d(now));
-      case _Period.week:
-        return (d(now.subtract(const Duration(days: 6))), d(now));
-      case _Period.month:
-        return (d(DateTime(now.year, now.month, 1)), d(now));
-      case _Period.custom:
-        final r = _custom;
-        if (r == null) return (null, null);
-        return (d(r.start), d(r.end));
-    }
-  }
+  (String?, String?) get _range => (
+        _from == null ? null : isoDate(_from!),
+        _to == null ? null : isoDate(_to!),
+      );
 
   /// إعادة تحميل من الغلاف الرئيسي (بعد أي تغيير مالي أو مزامنة).
   Future<void> reloadPublic() => _load();
@@ -160,20 +144,44 @@ class OwnerPlatesScreenState extends State<OwnerPlatesScreen> {
     }
   }
 
-  Future<void> _pickCustomRange() async {
+  Future<void> _pickDate({required bool isFrom}) async {
     final now = DateTime.now();
-    final picked = await showDateRangePicker(
+    final current = isFrom ? _from : _to;
+    final picked = await showDatePicker(
       context: context,
+      initialDate: current ?? now,
       firstDate: DateTime(2020),
       lastDate: DateTime(now.year + 2, 12, 31),
-      initialDateRange: _custom,
     );
     if (picked == null) return;
     setState(() {
-      _custom = picked;
-      _period = _Period.custom;
+      if (isFrom) {
+        _from = picked;
+        if (_to != null && _to!.isBefore(picked)) _to = picked;
+      } else {
+        _to = picked;
+        if (_from != null && _from!.isAfter(picked)) _from = picked;
+      }
     });
     await _load();
+  }
+
+  void _clearDates() {
+    setState(() {
+      _from = null;
+      _to = null;
+    });
+    _load();
+  }
+
+  /// إحصاءات اليوم/الشهر/السنة (أيقونة المخطّط في الترويسة).
+  Future<void> _openStatsSheet() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _PlateStatsSheet(repo: _repo),
+    );
   }
 
   @override
@@ -181,28 +189,38 @@ class OwnerPlatesScreenState extends State<OwnerPlatesScreen> {
     return Scaffold(
       backgroundColor: appBg(context),
       body: Column(
-        children: [
-          UnifiedPageHeader(
+        children: <Widget>[
+          OwnerPageHeader(
             title: OS.platesTitle,
-            subtitle: OS.ownerOnly,
-            icon: Icons.confirmation_number_rounded,
-            onLeading: widget.onDashboard,
-            onSettings: widget.onOpenSettings,
+            icon: Icons.directions_car_filled_rounded,
+            onMenu: widget.onDashboard,
+            menuTooltip: 'لوحة القيادة',
+            action: IconButton(
+              onPressed: _allowed ? _openStatsSheet : null,
+              tooltip: OS.statsTitle,
+              icon: const Icon(Icons.bar_chart_rounded, color: kGoldLight, size: 23),
+            ),
           ),
           Expanded(
             child: !_allowed
-                ? EmptyState(
-                    icon: Icons.lock_outline_rounded,
-                    message: OS.ownerOnly,
-                  )
+                ? EmptyState(icon: Icons.lock_outline_rounded, message: OS.ownerOnly)
                 : RefreshIndicator(
                     onRefresh: _load,
                     child: ListView(
-                      padding: const EdgeInsets.fromLTRB(14, 14, 14, 110),
-                      children: [
-                        _statsGrid(context),
+                      padding: const EdgeInsets.fromLTRB(14, 14, 14, 26),
+                      children: <Widget>[
+                        _statsStrip(context),
                         const SizedBox(height: 12),
-                        _filters(context),
+                        OwnerPrimaryAction(
+                          label: OS.newOperationFull,
+                          onTap: () => _openForm(),
+                        ),
+                        const SizedBox(height: 12),
+                        _searchField(context),
+                        const SizedBox(height: 10),
+                        _filtersRow(context),
+                        const SizedBox(height: 8),
+                        _statusChips(context),
                         const SizedBox(height: 12),
                         if (_error != null)
                           Padding(
@@ -217,180 +235,221 @@ class OwnerPlatesScreenState extends State<OwnerPlatesScreen> {
                           )
                         else if (_jobs.isEmpty)
                           EmptyState(icon: Icons.receipt_long_rounded, message: OS.noResults)
-                        else
+                        else ...<Widget>[
                           ..._jobs.map((j) => Padding(
                                 padding: const EdgeInsets.only(bottom: 10),
                                 child: _jobCard(context, j),
                               )),
+                          const SizedBox(height: 4),
+                          OwnerSummaryBar(
+                            text: '${OS.totalOperations}: ${_stats.count} ${OS.operationUnit}',
+                          ),
+                        ],
                       ],
                     ),
                   ),
           ),
         ],
       ),
-      floatingActionButton: _allowed
-          ? FloatingActionButton.extended(
-              onPressed: () => _openForm(),
-              backgroundColor: kEmerald,
-              foregroundColor: kGoldLight,
-              icon: const Icon(Icons.add_rounded),
-              label: Text(OS.newOperation,
-                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5)),
-            )
-          : null,
     );
   }
 
-  Widget _statsGrid(BuildContext c) {
-    final width = (MediaQuery.of(c).size.width - 14 * 2 - 10) / 2;
-    return Wrap(
-      spacing: 10,
-      runSpacing: 10,
-      children: [
-        SizedBox(
-          width: width,
-          child: OwnerStatCard(
-            label: OS.count,
-            value: '${_stats.count}',
-            icon: Icons.receipt_long_rounded,
-            color: appEmerald(c),
+  Widget _statsStrip(BuildContext c) {
+    return OwnerStatsStrip(
+      items: <OwnerStatItem>[
+        OwnerStatItem(
+          icon: Icons.directions_car_filled_rounded,
+          value: '${_stats.count}',
+          label: OS.count,
+          color: appEmerald(c),
+        ),
+        OwnerStatItem(
+          icon: Icons.monetization_on_rounded,
+          value: fmtMoney(_stats.totalSales),
+          label: OS.totalAll,
+          color: appGold(c),
+        ),
+        OwnerStatItem(
+          icon: Icons.handshake_rounded,
+          value: fmtMoney(_stats.totalPaid),
+          label: OS.collected,
+          color: appGood(c),
+        ),
+        OwnerStatItem(
+          icon: Icons.schedule_rounded,
+          value: fmtMoney(_stats.totalRemaining),
+          label: OS.outstanding,
+          color: appBad(c),
+        ),
+      ],
+    );
+  }
+
+  Widget _searchField(BuildContext c) {
+    return TextField(
+      controller: _search,
+      textInputAction: TextInputAction.search,
+      style: TextStyle(fontSize: 13, color: appText(c), fontWeight: FontWeight.w600),
+      decoration: InputDecoration(
+        hintText: OS.search,
+        prefixIcon: const Icon(Icons.search_rounded, size: 20),
+        suffixIcon: _search.text.isEmpty
+            ? null
+            : IconButton(
+                onPressed: () {
+                  _search.clear();
+                  _load();
+                },
+                icon: const Icon(Icons.close_rounded, size: 18),
+              ),
+        isDense: true,
+      ),
+      onChanged: (_) => _load(),
+    );
+  }
+
+  Widget _filtersRow(BuildContext c) {
+    return Row(
+      children: <Widget>[
+        Expanded(
+          flex: 3,
+          child: _qualityDropdown(c),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          flex: 4,
+          child: OwnerDateRangeBox(
+            label: OS.fromDate,
+            value: _from == null ? OS.all : isoDate(_from!),
+            onTap: () => _pickDate(isFrom: true),
           ),
         ),
-        SizedBox(
-          width: width,
-          child: OwnerStatCard(
-            label: OS.sales,
-            value: fmtMoney(_stats.totalSales),
-            icon: Icons.sell_rounded,
-            color: appGold(c),
-          ),
-        ),
-        SizedBox(
-          width: width,
-          child: OwnerStatCard(
-            label: OS.collected,
-            value: fmtMoney(_stats.totalPaid),
-            icon: Icons.payments_rounded,
-            color: appGood(c),
-          ),
-        ),
-        SizedBox(
-          width: width,
-          child: OwnerStatCard(
-            label: OS.outstanding,
-            value: fmtMoney(_stats.totalRemaining),
-            icon: Icons.pending_actions_rounded,
-            color: appBad(c),
+        const SizedBox(width: 8),
+        Expanded(
+          flex: 4,
+          child: OwnerDateRangeBox(
+            label: OS.toDate,
+            value: _to == null ? OS.all : isoDate(_to!),
+            onTap: () => _pickDate(isFrom: false),
           ),
         ),
       ],
     );
   }
 
-  Widget _filters(BuildContext c) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        TextField(
-          controller: _search,
-          textInputAction: TextInputAction.search,
-          style: TextStyle(fontSize: 13, color: appText(c), fontWeight: FontWeight.w600),
-          decoration: InputDecoration(
-            hintText: OS.search,
-            prefixIcon: const Icon(Icons.search_rounded, size: 20),
-            isDense: true,
+  Widget _qualityDropdown(BuildContext c) {
+    return Material(
+      color: appSurface(c),
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: () async {
+          final picked = await showModalBottomSheet<Object>(
+            context: context,
+            backgroundColor: Colors.transparent,
+            builder: (_) => OwnerSheet(
+              title: OS.quality,
+              child: Column(
+                children: <Widget>[
+                  _qualityOption(context, const _AllQualities(), OS.all),
+                  for (final q in PlateQuality.values) _qualityOption(context, q, qualityLabel(q)),
+                ],
+              ),
+            ),
+          );
+          if (!mounted || picked == null) return;
+          final next = picked is _AllQualities ? null : picked as PlateQuality;
+          if (next == _quality) return;
+          setState(() => _quality = next);
+          await _load();
+        },
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: appBorder(c)),
           ),
-          onChanged: (_) => _load(),
-        ),
-        const SizedBox(height: 10),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              for (final p in _Period.values)
-                if (p != _Period.custom)
-                  Padding(
-                    padding: const EdgeInsetsDirectional.only(end: 6),
-                    child: OwnerChip(
-                      label: switch (p) {
-                        _Period.all => OS.periodAll,
-                        _Period.today => OS.periodToday,
-                        _Period.week => OS.periodWeek,
-                        _Period.month => OS.periodMonth,
-                        _Period.custom => OS.periodCustom,
-                      },
-                      active: _period == p,
-                      onTap: () {
-                        setState(() => _period = p);
-                        _load();
-                      },
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(OS.qualityShort,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                      fontSize: 9, fontWeight: FontWeight.w700, color: appMuted(c))),
+              const SizedBox(height: 3),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      _quality == null ? OS.all : qualityLabel(_quality!),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          fontSize: 11.5, fontWeight: FontWeight.w900, color: appText(c)),
                     ),
                   ),
-              OwnerChip(
-                label: OS.periodCustom,
-                active: _period == _Period.custom,
-                onTap: _pickCustomRange,
+                  Icon(Icons.expand_more_rounded, size: 16, color: appMuted(c)),
+                ],
               ),
             ],
           ),
         ),
-        const SizedBox(height: 8),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              OwnerChip(
-                label: OS.all,
-                active: _status == null,
+      ),
+    );
+  }
+
+  Widget _qualityOption(BuildContext c, Object value, String label) {
+    final selected = value is _AllQualities ? _quality == null : _quality == value;
+    return ListTile(
+      dense: true,
+      onTap: () => Navigator.of(context).pop<Object>(value),
+      leading: Icon(
+        selected ? Icons.radio_button_checked_rounded : Icons.radio_button_off_rounded,
+        size: 18,
+        color: selected ? appEmerald(c) : appMuted(c),
+      ),
+      title: Text(label,
+          style: TextStyle(
+            fontSize: 12.5,
+            fontWeight: selected ? FontWeight.w900 : FontWeight.w600,
+            color: appText(c),
+          )),
+    );
+  }
+
+  Widget _statusChips(BuildContext c) {
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: <Widget>[
+          OwnerChip(
+            label: OS.all,
+            active: _status == null,
+            onTap: () {
+              setState(() => _status = null);
+              _load();
+            },
+          ),
+          for (final st in PlatePayStatus.values)
+            Padding(
+              padding: const EdgeInsetsDirectional.only(start: 6),
+              child: OwnerChip(
+                label: statusLabel(st),
+                active: _status == st,
                 onTap: () {
-                  setState(() => _status = null);
+                  setState(() => _status = st);
                   _load();
                 },
               ),
-              for (final st in PlatePayStatus.values)
-                Padding(
-                  padding: const EdgeInsetsDirectional.only(start: 6),
-                  child: OwnerChip(
-                    label: statusLabel(st),
-                    active: _status == st,
-                    onTap: () {
-                      setState(() => _status = st);
-                      _load();
-                    },
-                  ),
-                ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 8),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              OwnerChip(
-                label: OS.all,
-                active: _quality == null,
-                onTap: () {
-                  setState(() => _quality = null);
-                  _load();
-                },
-              ),
-              for (final q in PlateQuality.values)
-                Padding(
-                  padding: const EdgeInsetsDirectional.only(start: 6),
-                  child: OwnerChip(
-                    label: qualityLabel(q),
-                    active: _quality == q,
-                    onTap: () {
-                      setState(() => _quality = q);
-                      _load();
-                    },
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ],
+            ),
+          if (_from != null || _to != null)
+            Padding(
+              padding: const EdgeInsetsDirectional.only(start: 6),
+              child: OwnerChip(label: OS.clearDates, active: false, onTap: _clearDates),
+            ),
+        ],
+      ),
     );
   }
 
@@ -398,121 +457,254 @@ class OwnerPlatesScreenState extends State<OwnerPlatesScreen> {
     final statusColor = switch (j.status) {
       PlatePayStatus.paid => appGood(c),
       PlatePayStatus.deposit => appGold(c),
-      PlatePayStatus.unpaid => appBad(c),
+      PlatePayStatus.unpaid => const Color(0xFF1D6FD0),
     };
-    return PremiumCard(
-      padding: const EdgeInsets.all(12),
-      child: InkWell(
+    return Container(
+      padding: const EdgeInsets.fromLTRB(10, 10, 8, 10),
+      decoration: BoxDecoration(
+        color: appSurface(c),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: appBorder(c)),
+        boxShadow: appShadowList(c),
+      ),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(16),
+        child: InkWell(
+        borderRadius: BorderRadius.circular(16),
         onTap: () => _openDetails(j),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                _plateBadge(c, j.plateNo),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        j.customerName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w900, color: appText(c)),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: <Widget>[
+            MoroccanPlateBadge(plate: j.plateNo),
+            const SizedBox(width: 9),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  _iconLine(c, Icons.calendar_month_rounded, j.date),
+                  const SizedBox(height: 3),
+                  _iconLine(c, Icons.person_rounded, j.customerName, bold: true),
+                  if (j.cin.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 3),
+                    _iconLine(c, Icons.badge_rounded, j.cin),
+                  ],
+                  const SizedBox(height: 6),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: kGoldSoft.withValues(alpha: nightOf(c) ? 0.16 : 0.55),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: kGold.withValues(alpha: 0.45)),
+                    ),
+                    child: Text(
+                      '${OS.qualityShort}: ${qualityLabel(j.quality)}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 9,
+                        fontWeight: FontWeight.w800,
+                        color: nightOf(c) ? kGoldLight : const Color(0xFF7A5A12),
                       ),
-                      const SizedBox(height: 2),
-                      Text(
-                        '${j.date}${j.cin.isEmpty ? '' : ' · ${j.cin}'}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 10.5, color: appMuted(c)),
-                      ),
-                    ],
+                    ),
                   ),
-                ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 6),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: <Widget>[
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
                   decoration: BoxDecoration(
-                    color: statusColor.withValues(alpha: 0.12),
+                    color: statusColor,
                     borderRadius: BorderRadius.circular(999),
-                    border: Border.all(color: statusColor.withValues(alpha: 0.45)),
                   ),
                   child: Text(
                     statusLabel(j.status),
-                    style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w900, color: statusColor),
+                    style: const TextStyle(
+                        fontSize: 9, fontWeight: FontWeight.w900, color: kWhite),
                   ),
                 ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  child: _money(c, OS.total, fmtMoney(j.total), appText(c)),
-                ),
-                Expanded(child: _money(c, OS.paidAmount, fmtMoney(j.paid), appGood(c))),
-                Expanded(child: _money(c, OS.remaining, fmtMoney(j.remaining), j.remaining > 0 ? appBad(c) : appGood(c))),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Icon(Icons.workspace_premium_rounded, size: 13, color: appGold(c)),
-                const SizedBox(width: 5),
+                const SizedBox(height: 8),
                 Text(
-                  qualityLabel(j.quality),
-                  style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: appMuted(c)),
+                  fmtMoney(j.total),
+                  maxLines: 1,
+                  style: TextStyle(
+                      fontSize: 13.5, fontWeight: FontWeight.w900, color: appText(c)),
                 ),
-                const Spacer(),
-                Icon(Icons.chevron_left_rounded, size: 18, color: appMuted(c)),
+                if (j.status != PlatePayStatus.paid) ...<Widget>[
+                  const SizedBox(height: 2),
+                  Text(
+                    '(${fmtNumber(j.paid)} + ${fmtNumber(j.remaining)})',
+                    maxLines: 1,
+                    textDirection: TextDirection.ltr,
+                    style: TextStyle(
+                        fontSize: 10, fontWeight: FontWeight.w700, color: appMuted(c)),
+                  ),
+                ],
+                const SizedBox(height: 2),
+                Icon(Icons.chevron_left_rounded, size: 20, color: appMuted(c)),
               ],
             ),
           ],
         ),
       ),
-    );
-  }
-
-  Widget _money(BuildContext c, String label, String value, Color color) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label, style: TextStyle(fontSize: 9.5, color: appMuted(c), fontWeight: FontWeight.w600)),
-        const SizedBox(height: 2),
-        Text(value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w900, color: color)),
-      ],
-    );
-  }
-
-  Widget _plateBadge(BuildContext c, String plate) {
-    return Container(
-      width: 86,
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-      decoration: BoxDecoration(
-        color: nightOf(c) ? const Color(0xFF20303A) : const Color(0xFFF2F2F2),
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: appGold(c), width: 1.4),
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text('MAROC', style: TextStyle(fontSize: 6.5, letterSpacing: 1, color: appMuted(c))),
-          Text(
-            plate,
-            textDirection: TextDirection.ltr,
+    );
+  }
+
+  Widget _iconLine(BuildContext c, IconData icon, String text, {bool bold = false}) {
+    return Row(
+      children: <Widget>[
+        Icon(icon, size: 12.5, color: appMuted(c)),
+        const SizedBox(width: 5),
+        Expanded(
+          child: Text(
+            text,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               fontSize: 11,
-              fontWeight: FontWeight.w900,
-              letterSpacing: 0.4,
-              color: appText(c),
+              fontWeight: bold ? FontWeight.w900 : FontWeight.w600,
+              color: bold ? appText(c) : appMuted(c),
             ),
           ),
+        ),
+      ],
+    );
+  }
+}
+
+/// علامة خيار «كل الجودات» في قائمة الفلترة (null يعني لا فلترة).
+class _AllQualities {
+  const _AllQualities();
+}
+
+/// ورقة إحصاءات اليوم/الشهر/السنة.
+class _PlateStatsSheet extends StatefulWidget {
+  final PlatesRepository repo;
+  const _PlateStatsSheet({required this.repo});
+
+  @override
+  State<_PlateStatsSheet> createState() => _PlateStatsSheetState();
+}
+
+class _PlateStatsSheetState extends State<_PlateStatsSheet> {
+  String _scope = 'month';
+  PlateStats _stats = PlateStats.empty;
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  (String?, String?) get _range {
+    final now = DateTime.now();
+    switch (_scope) {
+      case 'day':
+        return (isoDate(now), isoDate(now));
+      case 'year':
+        return (isoDate(DateTime(now.year, 1, 1)), isoDate(DateTime(now.year, 12, 31)));
+      default:
+        return (isoDate(DateTime(now.year, now.month, 1)), isoDate(now));
+    }
+  }
+
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    final range = _range;
+    try {
+      final stats = await widget.repo.stats(from: range.$1, to: range.$2);
+      if (!mounted) return;
+      setState(() {
+        _stats = stats;
+        _loading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context;
+    return OwnerSheet(
+      title: OS.statsTitle,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              OwnerChip(
+                label: OS.today,
+                active: _scope == 'day',
+                onTap: () {
+                  setState(() => _scope = 'day');
+                  _load();
+                },
+              ),
+              const SizedBox(width: 6),
+              OwnerChip(
+                label: OS.thisMonth,
+                active: _scope == 'month',
+                onTap: () {
+                  setState(() => _scope = 'month');
+                  _load();
+                },
+              ),
+              const SizedBox(width: 6),
+              OwnerChip(
+                label: OS.thisYear,
+                active: _scope == 'year',
+                onTap: () {
+                  setState(() => _scope = 'year');
+                  _load();
+                },
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (_loading)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 24),
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else ...<Widget>[
+            OwnerStatsStrip(
+              items: <OwnerStatItem>[
+                OwnerStatItem(
+                    icon: Icons.directions_car_filled_rounded,
+                    value: '${_stats.count}',
+                    label: OS.count,
+                    color: appEmerald(c)),
+                OwnerStatItem(
+                    icon: Icons.monetization_on_rounded,
+                    value: fmtMoney(_stats.totalSales),
+                    label: OS.totalAll,
+                    color: appGold(c)),
+                OwnerStatItem(
+                    icon: Icons.handshake_rounded,
+                    value: fmtMoney(_stats.totalPaid),
+                    label: OS.collected,
+                    color: appGood(c)),
+                OwnerStatItem(
+                    icon: Icons.schedule_rounded,
+                    value: fmtMoney(_stats.totalRemaining),
+                    label: OS.outstanding,
+                    color: appBad(c)),
+              ],
+            ),
+            const SizedBox(height: 10),
+            OwnerSummaryBar(
+              text: '${OS.statsScope}: ${_scope == 'day' ? OS.today : (_scope == 'year' ? OS.thisYear : OS.thisMonth)}',
+              icon: Icons.insights_rounded,
+            ),
+          ],
         ],
       ),
     );

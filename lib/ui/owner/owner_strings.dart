@@ -95,4 +95,29 @@ class OS {
   static String get saved => ot('تم الحفظ', 'Enregistré');
   static String get requiredField => ot('هذا الحقل مطلوب', 'Champ obligatoire');
   static String get pickQuality => ot('اختر نوع الجودة', 'Choisir la qualité');
+
+  // R55 — تصميم الصفحتين والملخّصات
+  static String get newOperationFull => ot('إضافة عملية جديدة', 'Nouvelle opération');
+  static String get totalAll => ot('المجموع الكلي', 'Total général');
+  static String get fromDate => ot('من تاريخ', 'Du');
+  static String get toDate => ot('إلى تاريخ', 'Au');
+  static String get qualityShort => ot('نوع اللوحة', 'Type');
+  static String get clearDates => ot('كل الفترات', 'Toutes les dates');
+  static String get totalOperations => ot('إجمالي العمليات', 'Total opérations');
+  static String get operationUnit => ot('عملية', 'opérations');
+  static String get totalGoods => ot('إجمالي السلع', 'Total articles');
+  static String get goodsUnit => ot('سلعة', 'articles');
+  static String get stockStatus => ot('حالة المخزون', 'Stock');
+  static String get edit => ot('تعديل', 'Modifier');
+  static String get delete => ot('حذف', 'Supprimer');
+  static String get statsTitle => ot('إحصاءات', 'Statistiques');
+  static String get statsScope => ot('الفترة', 'Période');
+  static String get today => ot('اليوم', 'Aujourd’hui');
+  static String get thisMonth => ot('هذا الشهر', 'Ce mois');
+  static String get thisYear => ot('هذه السنة', 'Cette année');
+  static String get searchGoodsShort => ot('بحث عن سلعة…', 'Rechercher un article…');
+  static String get searchHint => ot('بحث', 'Rechercher');
+  static String get addProduct => ot('إضافة منتوج', 'Ajouter un produit');
+  static String get newProductFull => ot('إضافة منتوج جديد', 'Nouveau produit');
+  static String get type => ot('النوع', 'Type');
 }

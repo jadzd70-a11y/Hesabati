@@ -3,8 +3,8 @@
 /// يُحدَّث مع `pubspec.yaml` في كل إصدار رسمي.
 library;
 
-const String appVersionName = '1.2.5';
-const int appVersionCode = 25;
+const String appVersionName = '1.2.6';
+const int appVersionCode = 26;
 
-/// الصيغة المعروضة: «1.2.5 (25)»
+/// الصيغة المعروضة: «1.2.6 (26)»
 String get appVersionLabel => '$appVersionName ($appVersionCode)';

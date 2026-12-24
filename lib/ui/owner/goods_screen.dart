@@ -50,6 +50,7 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
   _StockFilter _filter = _StockFilter.all;
   String? _error;
   int _seq = 0;
+  bool _searchOpen = false;
 
   bool get _allowed => widget.ownerUid != null && widget.ownerUid!.isNotEmpty;
 
@@ -124,16 +125,33 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
     }
   }
 
-  Future<void> _openForm() async {
+  Future<void> _openForm({GoodsItem? item}) async {
     final saved = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => GoodsFormSheet(repo: _repo),
+      builder: (_) => GoodsFormSheet(repo: _repo, item: item),
     );
     if (saved == true) {
       await _load();
       widget.onDataChanged?.call();
+    }
+  }
+
+  /// حذف منتوج بعد تأكيد صريح (لا حذف صامت).
+  Future<void> _delete(GoodsItem item) async {
+    final ok = await ownerConfirm(
+      context,
+      '${OS.deleteProduct}: ${item.name}\n${OS.deleteConfirm}',
+    );
+    if (!ok) return;
+    try {
+      await _repo.deleteItem(item.uuid);
+      await _load();
+      widget.onDataChanged?.call();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = '$e');
     }
   }
 
@@ -155,13 +173,21 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
     return Scaffold(
       backgroundColor: appBg(c),
       body: Column(
-        children: [
-          UnifiedPageHeader(
+        children: <Widget>[
+          OwnerPageHeader(
             title: OS.goodsTitle,
-            subtitle: OS.ownerOnly,
             icon: Icons.inventory_2_rounded,
-            onLeading: widget.onDashboard,
-            onSettings: widget.onOpenSettings,
+            onMenu: widget.onDashboard,
+            menuTooltip: 'لوحة القيادة',
+            action: IconButton(
+              tooltip: OS.searchHint,
+              onPressed: () => setState(() => _searchOpen = !_searchOpen),
+              icon: Icon(
+                _searchOpen ? Icons.close_rounded : Icons.search_rounded,
+                color: kGoldLight,
+                size: 23,
+              ),
+            ),
           ),
           Expanded(
             child: !_allowed
@@ -169,66 +195,34 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
                 : RefreshIndicator(
                     onRefresh: _load,
                     child: ListView(
-                      padding: const EdgeInsets.fromLTRB(14, 14, 14, 110),
-                      children: [
-                        _statsGrid(c),
-                        const SizedBox(height: 12),
-                        TextField(
-                          controller: _search,
-                          style: TextStyle(
-                              fontSize: 13, color: appText(c), fontWeight: FontWeight.w600),
-                          decoration: InputDecoration(
-                            hintText: OS.searchGoods,
-                            prefixIcon: const Icon(Icons.search_rounded, size: 20),
-                            isDense: true,
+                      padding: const EdgeInsets.fromLTRB(14, 12, 14, 96),
+                      children: <Widget>[
+                        if (_searchOpen) ...<Widget>[
+                          TextField(
+                            controller: _search,
+                            autofocus: true,
+                            textInputAction: TextInputAction.search,
+                            style: TextStyle(
+                                fontSize: 13, color: appText(c), fontWeight: FontWeight.w600),
+                            decoration: InputDecoration(
+                              hintText: OS.searchGoodsShort,
+                              prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                              suffixIcon: _search.text.isEmpty
+                                  ? null
+                                  : IconButton(
+                                      onPressed: () {
+                                        _search.clear();
+                                        _load();
+                                      },
+                                      icon: const Icon(Icons.close_rounded, size: 18),
+                                    ),
+                              isDense: true,
+                            ),
+                            onChanged: (_) => _load(),
                           ),
-                          onChanged: (_) => _load(),
-                        ),
-                        const SizedBox(height: 10),
-                        SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: Row(
-                            children: [
-                              OwnerChip(
-                                label: OS.all,
-                                active: _filter == _StockFilter.all && _filterCategory == null,
-                                onTap: () {
-                                  setState(() {
-                                    _filter = _StockFilter.all;
-                                    _filterCategory = null;
-                                  });
-                                  _load();
-                                },
-                              ),
-                              for (final f in <_StockFilter>[_StockFilter.low, _StockFilter.out])
-                                Padding(
-                                  padding: const EdgeInsetsDirectional.only(start: 6),
-                                  child: OwnerChip(
-                                    label: f == _StockFilter.low ? OS.lowStock : OS.outOfStock,
-                                    active: _filter == f,
-                                    onTap: () {
-                                      setState(() => _filter = f);
-                                      _load();
-                                    },
-                                  ),
-                                ),
-                              for (final cat in _categories)
-                                Padding(
-                                  padding: const EdgeInsetsDirectional.only(start: 6),
-                                  child: OwnerChip(
-                                    label: cat,
-                                    active: _filterCategory == cat,
-                                    onTap: () {
-                                      setState(() {
-                                        _filterCategory = _filterCategory == cat ? null : cat;
-                                      });
-                                      _load();
-                                    },
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
+                          const SizedBox(height: 10),
+                        ],
+                        _chips(c),
                         const SizedBox(height: 12),
                         if (_error != null)
                           Padding(
@@ -243,11 +237,26 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
                           )
                         else if (_items.isEmpty)
                           EmptyState(icon: Icons.inventory_2_outlined, message: OS.noResults)
-                        else
-                          ..._items.map((g) => Padding(
-                                padding: const EdgeInsets.only(bottom: 10),
-                                child: _itemCard(c, g),
-                              )),
+                        else ...<Widget>[
+                          GridView.builder(
+                            shrinkWrap: true,
+                            physics: const NeverScrollableScrollPhysics(),
+                            padding: EdgeInsets.zero,
+                            itemCount: _items.length,
+                            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                              crossAxisCount: 2,
+                              mainAxisSpacing: 10,
+                              crossAxisSpacing: 10,
+                              childAspectRatio: 0.58,
+                            ),
+                            itemBuilder: (_, i) => _productCard(c, _items[i]),
+                          ),
+                          const SizedBox(height: 12),
+                          OwnerSummaryBar(
+                            text: '${OS.totalGoods}: ${_stats.products} ${OS.goodsUnit}'
+                                '  ·  ${OS.stockValue}: ${fmtMoney(_stats.stockValue)}',
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -260,140 +269,184 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
               backgroundColor: kEmerald,
               foregroundColor: kGoldLight,
               icon: const Icon(Icons.add_rounded),
-              label: Text(OS.newProduct,
+              label: Text(OS.addProduct,
                   style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5)),
             )
           : null,
     );
   }
 
-  Widget _statsGrid(BuildContext c) {
-    final width = (MediaQuery.of(c).size.width - 14 * 2 - 10) / 2;
-    return Wrap(
-      spacing: 10,
-      runSpacing: 10,
-      children: [
-        SizedBox(
-          width: width,
-          child: OwnerStatCard(
-            label: OS.products,
-            value: '${_stats.products}',
-            icon: Icons.category_rounded,
-            color: appEmerald(c),
+  Widget _chips(BuildContext c) {
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: <Widget>[
+          OwnerChip(
+            label: OS.all,
+            active: _filter == _StockFilter.all && _filterCategory == null,
+            onTap: () {
+              setState(() {
+                _filter = _StockFilter.all;
+                _filterCategory = null;
+              });
+              _load();
+            },
           ),
-        ),
-        SizedBox(
-          width: width,
-          child: OwnerStatCard(
-            label: OS.totalQty,
-            value: fmtNumber(_stats.totalQty),
-            icon: Icons.numbers_rounded,
-            color: appGold(c),
-          ),
-        ),
-        SizedBox(
-          width: width,
-          child: OwnerStatCard(
-            label: OS.stockValue,
-            value: fmtMoney(_stats.stockValue),
-            icon: Icons.account_balance_wallet_rounded,
-            color: appGood(c),
-          ),
-        ),
-        SizedBox(
-          width: width,
-          child: OwnerStatCard(
-            label: OS.outOfStock,
-            value: '${_stats.outOfStock} · ${OS.lowStock}: ${_stats.lowStock}',
-            icon: Icons.warning_amber_rounded,
-            color: appBad(c),
-          ),
-        ),
-      ],
+          for (final cat in _categories)
+            Padding(
+              padding: const EdgeInsetsDirectional.only(start: 6),
+              child: OwnerChip(
+                label: cat,
+                active: _filterCategory == cat,
+                onTap: () {
+                  setState(() {
+                    _filterCategory = _filterCategory == cat ? null : cat;
+                  });
+                  _load();
+                },
+              ),
+            ),
+          for (final f in <_StockFilter>[_StockFilter.low, _StockFilter.out])
+            Padding(
+              padding: const EdgeInsetsDirectional.only(start: 6),
+              child: OwnerChip(
+                label: f == _StockFilter.low ? OS.lowStock : OS.outOfStock,
+                active: _filter == f,
+                onTap: () {
+                  setState(() => _filter = f);
+                  _load();
+                },
+              ),
+            ),
+        ],
+      ),
     );
   }
 
-  Widget _itemCard(BuildContext c, GoodsItem g) {
+  Widget _productCard(BuildContext c, GoodsItem g) {
     final statusColor = g.isOut ? appBad(c) : (g.isLow ? appGold(c) : appGood(c));
     final thumbnail = _mainImages[g.uuid];
-    return PremiumCard(
-      padding: const EdgeInsets.all(10),
-      child: InkWell(
-        onTap: () => _openDetails(g),
-        child: Row(
-          children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(12),
-              child: Container(
-                width: 58,
-                height: 58,
-                color: appSurfaceHigh(c),
-                child: thumbnail == null
-                    ? Icon(Icons.image_outlined, size: 22, color: appMuted(c))
-                    : Image.memory(
-                        Uint8List.fromList(_decode(thumbnail)),
-                        fit: BoxFit.cover,
-                        gaplessPlayback: true,
-                        errorBuilder: (_, __, ___) =>
-                            Icon(Icons.broken_image_outlined, size: 20, color: appMuted(c)),
-                      ),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          g.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                              fontSize: 13, fontWeight: FontWeight.w900, color: appText(c)),
-                        ),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: statusColor.withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(999),
-                          border: Border.all(color: statusColor.withValues(alpha: 0.45)),
-                        ),
-                        child: Text(
-                          g.isOut ? OS.outOfStock : (g.isLow ? OS.lowStock : OS.available),
-                          style: TextStyle(
-                              fontSize: 8.5, fontWeight: FontWeight.w900, color: statusColor),
-                        ),
-                      ),
-                    ],
+    return Container(
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: appSurface(c),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: appBorder(c)),
+        boxShadow: appShadowList(c),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Expanded(
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+              onTap: () => _openDetails(g),
+              child: Stack(
+                fit: StackFit.expand,
+                children: <Widget>[
+                  Container(
+                    color: appSurfaceHigh(c),
+                    child: thumbnail == null
+                        ? Icon(Icons.inventory_2_outlined, size: 34, color: appMuted(c))
+                        : Image.memory(
+                            Uint8List.fromList(_decode(thumbnail)),
+                            fit: BoxFit.cover,
+                            gaplessPlayback: true,
+                            errorBuilder: (_, __, ___) => Icon(
+                                Icons.broken_image_outlined, size: 26, color: appMuted(c)),
+                          ),
                   ),
-                  const SizedBox(height: 3),
-                  Text(
-                    '${g.category.isEmpty ? '—' : g.category} · ${OS.qty}: ${fmtNumber(g.qty)}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 10.5, color: appMuted(c)),
-                  ),
-                  const SizedBox(height: 3),
-                  Row(
-                    children: [
-                      Text('${OS.purchasePrice}: ${fmtMoney(g.purchasePrice)}',
-                          style: TextStyle(fontSize: 10, color: appMuted(c))),
-                      const SizedBox(width: 8),
-                      Text('${OS.salePrice}: ${fmtMoney(g.salePrice)}',
-                          style: TextStyle(
-                              fontSize: 10, fontWeight: FontWeight.w700, color: appGold(c))),
-                    ],
+                  PositionedDirectional(
+                    top: 6,
+                    start: 6,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: statusColor,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        g.isOut ? OS.outOfStock : (g.isLow ? OS.lowStock : OS.available),
+                        style: const TextStyle(
+                            fontSize: 8.5, fontWeight: FontWeight.w900, color: kWhite),
+                      ),
+                    ),
                   ),
                 ],
               ),
             ),
-            Icon(Icons.chevron_left_rounded, size: 18, color: appMuted(c)),
-          ],
-        ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 7, 8, 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                InkWell(
+                  onTap: () => _openDetails(g),
+                  child: Text(
+                    g.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontSize: 12, fontWeight: FontWeight.w900, color: appText(c)),
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  fmtMoney(g.salePrice),
+                  maxLines: 1,
+                  style: TextStyle(
+                      fontSize: 13, fontWeight: FontWeight.w900, color: appEmerald(c)),
+                ),
+                const SizedBox(height: 3),
+                Row(
+                  children: <Widget>[
+                    Icon(Icons.calendar_month_rounded, size: 11, color: appMuted(c)),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: Text(
+                        g.createdAt.isEmpty
+                            ? '—'
+                            : (g.createdAt.length >= 10
+                                ? g.createdAt.substring(0, 10)
+                                : g.createdAt),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textDirection: TextDirection.ltr,
+                        style: TextStyle(fontSize: 9.5, color: appMuted(c)),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 7),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: OwnerSoftButton(
+                        label: OS.delete,
+                        icon: Icons.delete_outline_rounded,
+                        color: appBad(c),
+                        onTap: () => _delete(g),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: OwnerSoftButton(
+                        label: OS.edit,
+                        icon: Icons.edit_outlined,
+                        color: appGood(c),
+                        onTap: () => _openForm(item: g),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }

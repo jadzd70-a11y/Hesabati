@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/formatters.dart';
 import '../../core/theme.dart';
 import '../design/adaptive.dart';
+import '../design/tokens.dart';
 
 /// عناصر مشتركة بين صفحتي المالك — نفس الهوية البصرية (زمردي/ذهبي/عاجي).
 Widget ownerLabel(BuildContext c, String text) => Padding(
@@ -225,6 +226,418 @@ class OwnerChip extends StatelessWidget {
             fontSize: 11.5,
             fontWeight: FontWeight.w800,
             color: active ? kGoldLight : appText(c),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ═══════════════════════ عناصر التصميم المعتمد (R55) ═══════════════════════
+// إعادة بناء مطابقة للمرجع البصري: ترويسة خضراء داكنة، شريط إحصاءات واحد
+// مقسوم، زر إضافة عريض، شريحة لوحة مغربية، شريط ملخّص سفلي.
+
+/// ترويسة صفحتي المالك: قائمة يسار، أيقونة ذهبية + عنوان أبيض، فعل يمين.
+class OwnerPageHeader extends StatelessWidget {
+  final String title;
+  final IconData icon;
+  final VoidCallback? onMenu;
+  final Widget? action;
+  final String menuTooltip;
+
+  const OwnerPageHeader({
+    super.key,
+    required this.title,
+    required this.icon,
+    this.onMenu,
+    this.action,
+    this.menuTooltip = 'القائمة',
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final top = MediaQuery.of(context).padding.top;
+    return Container(
+      padding: EdgeInsets.fromLTRB(4, top + 4, 4, 12),
+      decoration: BoxDecoration(
+        gradient: HC.header,
+        borderRadius: const BorderRadius.vertical(bottom: Radius.circular(HC.rHeader)),
+        border: Border(bottom: BorderSide(color: appGoldHairline(context), width: 1)),
+        boxShadow: const <BoxShadow>[
+          BoxShadow(color: Color(0x29022A21), blurRadius: 18, offset: Offset(0, 8)),
+        ],
+      ),
+      child: Row(
+        children: <Widget>[
+          IconButton(
+            onPressed: onMenu,
+            tooltip: menuTooltip,
+            icon: const Icon(Icons.menu_rounded, color: kGoldLight, size: 24),
+          ),
+          Expanded(
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: <Widget>[
+                Icon(icon, color: kGoldLight, size: 27),
+                const SizedBox(width: 10),
+                Flexible(
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: kWhite,
+                      fontSize: 17,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 0.2,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          SizedBox(width: 48, child: action ?? const SizedBox.shrink()),
+        ],
+      ),
+    );
+  }
+}
+
+/// عنصر واحد في شريط الإحصاءات.
+class OwnerStatItem {
+  final IconData icon;
+  final String value;
+  final String label;
+  final Color color;
+  const OwnerStatItem({
+    required this.icon,
+    required this.value,
+    required this.label,
+    required this.color,
+  });
+}
+
+/// شريط إحصاءات واحد مقسوم بخطوط رأسية (كما في المرجع البصري).
+class OwnerStatsStrip extends StatelessWidget {
+  final List<OwnerStatItem> items;
+  const OwnerStatsStrip({super.key, required this.items});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context;
+    return Container(
+      decoration: BoxDecoration(
+        color: appSurface(c),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: appBorder(c)),
+        boxShadow: appShadowList(c),
+      ),
+      child: IntrinsicHeight(
+        child: Row(
+          children: <Widget>[
+            for (var i = 0; i < items.length; i++) ...<Widget>[
+              if (i > 0) VerticalDivider(width: 1, thickness: 1, color: appBorder(c)),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 3),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Icon(items[i].icon, size: 19, color: items[i].color),
+                      const SizedBox(height: 5),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          items[i].value,
+                          maxLines: 1,
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w900,
+                            color: appText(c),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        items[i].label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 9,
+                          fontWeight: FontWeight.w700,
+                          color: appMuted(c),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// زر الإضافة العريض (أخضر داكن، دائرة بيضاء وعلامة +).
+class OwnerPrimaryAction extends StatelessWidget {
+  final String label;
+  final IconData icon;
+  final VoidCallback? onTap;
+  const OwnerPrimaryAction({
+    super.key,
+    required this.label,
+    this.icon = Icons.add_rounded,
+    this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: kEmerald,
+      borderRadius: BorderRadius.circular(16),
+      elevation: 0,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 13),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: <Widget>[
+              Container(
+                width: 26,
+                height: 26,
+                decoration: const BoxDecoration(color: kWhite, shape: BoxShape.circle),
+                child: Icon(icon, size: 18, color: kEmerald),
+              ),
+              const SizedBox(width: 10),
+              Text(
+                label,
+                style: const TextStyle(
+                  color: kWhite,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// شريط الملخّص السفلي (إجمالي العمليات / إجمالي السلع).
+class OwnerSummaryBar extends StatelessWidget {
+  final String text;
+  final IconData icon;
+  const OwnerSummaryBar({super.key, required this.text, this.icon = Icons.info_rounded});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+      decoration: BoxDecoration(
+        color: appGood(context).withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: appGood(context).withValues(alpha: 0.30)),
+      ),
+      child: Row(
+        children: <Widget>[
+          Icon(icon, size: 16, color: appGood(context)),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              text,
+              maxLines: 2,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w900,
+                color: appGood(context),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// لوحة ترقيم مغربية مرسومة (شريط أحمر + أرقام + الحرف) — لا صورة.
+class MoroccanPlateBadge extends StatelessWidget {
+  final String plate;
+  const MoroccanPlateBadge({super.key, required this.plate});
+
+  /// يفصل رقم اللوحة إلى: الرقم الأساسي + (رمز الجهة أو الحرف).
+  /// مثال مغربي: «12345 | 6» ⇒ (12345, 6) · «98765-1» ⇒ (98765, 1).
+  static (String digits, String suffix) split(String raw) {
+    final runs = RegExp(r'\d+').allMatches(raw).map((m) => m.group(0)!).toList();
+    if (runs.isEmpty) return (raw.trim(), '');
+    final digits = runs.first;
+    if (runs.length > 1) return (digits, runs[1]);
+    final letterMatch = RegExp(r'[A-Za-z\u0600-\u06FF]+').firstMatch(raw);
+    final letter = letterMatch == null ? '' : letterMatch.group(0)!;
+    return (digits, letter.length > 2 ? letter.substring(0, 2) : letter);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final (digits, letter) = split(plate);
+    return Container(
+      height: 46,
+      width: 98,
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: nightOf(context) ? const Color(0xFF18231E) : const Color(0xFFF4F6F7),
+        borderRadius: BorderRadius.circular(7),
+        border: Border.all(color: kEmerald.withValues(alpha: 0.55), width: 1.2),
+      ),
+      child: Row(
+        children: <Widget>[
+          Container(
+            width: 13,
+            color: const Color(0xFFC1272D),
+            child: const Center(
+              child: Icon(Icons.star_rounded, size: 9, color: kWhite),
+            ),
+          ),
+          Expanded(
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 3),
+                child: Text(
+                  digits,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textDirection: TextDirection.ltr,
+                  style: TextStyle(
+                    fontSize: digits.length > 5 ? 13 : 15,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 0.4,
+                    color: appText(context),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          if (letter.isNotEmpty) ...<Widget>[
+            Container(width: 1, height: 24, color: appBorder(context)),
+            SizedBox(
+              width: 20,
+              child: Center(
+                child: Text(
+                  letter,
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w900,
+                    color: appText(context),
+                  ),
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(width: 3),
+        ],
+      ),
+    );
+  }
+}
+
+/// زر صغير ناعم (تعديل/حذف) داخل بطاقات الشبكة.
+class OwnerSoftButton extends StatelessWidget {
+  final String label;
+  final IconData icon;
+  final Color color;
+  final VoidCallback? onTap;
+  const OwnerSoftButton({
+    super.key,
+    required this.label,
+    required this.icon,
+    required this.color,
+    this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: color.withValues(alpha: 0.14),
+      borderRadius: BorderRadius.circular(10),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: <Widget>[
+              Icon(icon, size: 14, color: color),
+              const SizedBox(width: 4),
+              Text(
+                label,
+                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: color),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// مربّع فلترة بتاريخ (من/إلى) كما في المرجع.
+class OwnerDateRangeBox extends StatelessWidget {
+  final String label;
+  final String value;
+  final VoidCallback onTap;
+  const OwnerDateRangeBox({
+    super.key,
+    required this.label,
+    required this.value,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context;
+    return Material(
+      color: appSurface(c),
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: appBorder(c)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 9, fontWeight: FontWeight.w700, color: appMuted(c))),
+              const SizedBox(height: 3),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      value,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textDirection: TextDirection.ltr,
+                      style: TextStyle(
+                          fontSize: 11.5, fontWeight: FontWeight.w900, color: appText(c)),
+                    ),
+                  ),
+                  Icon(Icons.calendar_month_rounded, size: 15, color: appGold(c)),
+                ],
+              ),
+            ],
           ),
         ),
       ),
