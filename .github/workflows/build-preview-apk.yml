@@ -106,7 +106,7 @@ jobs:
           EOF
           echo "Preview keystore generated (ephemeral, isolated from official signing)."
 
-      - name: Write EMPTY cloud config (offline preview: no production Supabase)
+      - name: Write EMPTY cloud config (offline preview, no production Supabase)
         run: |
           set -euo pipefail
           printf '{"SUPABASE_URL":"","SUPABASE_ANON_KEY":""}' > supabase_env.json
