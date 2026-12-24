@@ -179,7 +179,9 @@ class GoodsSale {
       return GoodsSale(
         moveUuid: move.uuid,
         goodsUuid: move.goodsUuid,
-        date: move.createdAt.length >= 10 ? move.createdAt.substring(0, 10) : move.createdAt,
+        date: (map['date'] as String?)?.isNotEmpty == true
+            ? map['date'] as String
+            : (move.createdAt.length >= 10 ? move.createdAt.substring(0, 10) : move.createdAt),
         qty: -(move.delta),
         amount: (map['amount'] as num?)?.toDouble() ?? 0,
         cost: (map['cost'] as num?)?.toDouble() ?? 0,
@@ -884,20 +886,23 @@ class GoodsRepository {
   Future<List<GoodsSale>> sales({String? from, String? to}) async {
     _requireOwner();
     final db = await service.database;
-    final where = <String>['owner_uid = ?', "reason LIKE ?"];
-    final args = <Object?>[ownerUid, '${GoodsSale.reasonPrefix}%'];
-    if (from != null && to != null) {
-      where.add('substr(created_at, 1, 10) BETWEEN ? AND ?');
-      args..add(from)..add(to);
-    }
     final rows = await db.query(
       'goods_stock_moves',
-      where: where.join(' AND '),
-      whereArgs: args,
+      where: 'owner_uid = ? AND reason LIKE ?',
+      whereArgs: <Object?>[ownerUid, '${GoodsSale.reasonPrefix}%'],
       orderBy: 'created_at DESC',
       limit: 2000,
     );
-    return rows.map(GoodsStockMove.fromRow).map(GoodsSale.parse).whereType<GoodsSale>().toList();
+    final all = rows
+        .map(GoodsStockMove.fromRow)
+        .map(GoodsSale.parse)
+        .whereType<GoodsSale>()
+        .toList();
+    // تاريخ البيع محفوظ في الحركة نفسها (قد يكون مُدوَّراً ليوم سابق)، لا تاريخ الكتابة.
+    if (from == null || to == null) return all;
+    return all
+        .where((s) => s.date.compareTo(from) >= 0 && s.date.compareTo(to) <= 0)
+        .toList();
   }
 
   Future<void> updateQty(String goodsUuid, double newQty, {String? reason}) async {
