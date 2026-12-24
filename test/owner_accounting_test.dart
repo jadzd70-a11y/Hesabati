@@ -8,14 +8,15 @@ import 'package:hesabati/data/plates_repository.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
-/// R55 — ربط الصفحتين بالحسابات **مرة واحدة فقط**:
+/// R55 — صفحة السلع **للمشتريات والمخزون فقط**، والربط المحاسبي بلا احتساب
+/// مزدوج:
 ///
-/// * المقبوض من الترقيم = دخل كاش (ويظهر في لاكيس اليوم أصلاً).
+/// * لا تسجيل بيع في صفحة السلع، ولا خصم كمية بسبب بيع.
+/// * المقبوض من الترقيم = دخل كاش (يُحسب مرة واحدة ضمن لاكيس المحل).
 /// * المتبقي = ذمم، لا دخل.
-/// * بيع السلع = مبيعات − تكلفة تاريخية ⇒ ربح؛ المحصّل فقط دخل كاش.
-/// * توريد المخزون = أصل، وقيمة المخزون لا تُحسب مصروفاً ثانياً.
-/// * لا يُكتب أي شيء في جداول المحل المالية القديمة ⇒ لا احتساب مزدوج
-///   ولا تغيير في أرصدة المستخدمين القدامى.
+/// * مشتريات المخزون = كمية × ثمن الشراء التاريخي، وتُقارَن بمشتريات المحل
+///   المسجّلة للفترة للمطابقة فقط.
+/// * لا تُكتب أي صفوف في جداول المحل/البيت/البنك ⇒ لا تغيير للأرصدة القديمة.
 void main() {
   sqfliteFfiInit();
   databaseFactory = databaseFactoryFfi;
@@ -35,7 +36,6 @@ void main() {
 
   test('الترقيم: المقبوض دخل، والمتبقي ذمم', () async {
     final plates = PlatesRepository(service, ownerUid: 'owner-uid');
-    // 2000 مكتملة + 1500 مدفوع منها 800 ثم 200 إضافية.
     await plates.createJob(const PlateJobDraft(
       date: '2027-02-01',
       customerName: 'أحمد',
@@ -65,43 +65,74 @@ void main() {
     expect(snapshot.totalReceivables, 500);
   });
 
-  test('السلع: بيع يخصم المخزون ويحسب الربح مرة واحدة', () async {
+  test('السلع: توريد يزيد المخزون ويسجّل ثمن الشراء والتاريخ (بلا بيع)', () async {
     final goods = GoodsRepository(service, ownerUid: 'owner-uid');
     final uuid = await goods.createItem(const GoodsDraft(
       name: 'هاتف',
       category: 'إلكترونيات',
       purchasePrice: 4000,
       salePrice: 5000,
-      qty: 3,
+      qty: 2,
+      purchaseDate: '2027-02-05',
     ));
 
-    await goods.recordSale(
+    await goods.addStock(
       goodsUuid: uuid,
-      qty: 2,
-      date: '2027-02-10',
-      unitPrice: 5000,
-      received: 7000,
+      qty: 3,
+      date: '2027-02-20',
+      unitCost: 4200,
+      note: 'مورد جديد',
     );
 
     final item = await goods.get(uuid);
-    expect(item!.qty, 1, reason: 'البيع يخصم من المخزون تلقائياً');
+    expect(item!.qty, 5, reason: 'التوريد يزيد المخزون فقط');
+    expect(item.purchasePrice, 4200, reason: 'آخر ثمن شراء يصبح المرجع');
 
-    final sales = await goods.sales(from: '2027-02-01', to: '2027-02-28');
-    expect(sales.length, 1);
-    expect(sales.first.amount, 10000);
-    expect(sales.first.cost, 8000);
-    expect(sales.first.profit, 2000);
-    expect(sales.first.unpaid, 3000);
+    final purchases = await goods.purchases(from: '2027-02-01', to: '2027-02-28');
+    expect(purchases.length, 2);
+    final total = purchases.fold<double>(0, (s, p) => s + p.amount);
+    expect(total, 2 * 4000 + 3 * 4200); // 20 600
+
+    // لا حركة بيع ولا خصم كمية.
+    expect(purchases.every((p) => p.qty > 0), isTrue);
 
     final snapshot = await OwnerAccounting(service, ownerUid: 'owner-uid')
         .snapshot(from: '2027-02-01', to: '2027-02-28');
-    expect(snapshot.goodsSales, 10000);
-    expect(snapshot.goodsSalesReceived, 7000);
-    expect(snapshot.goodsCogs, 8000);
-    expect(snapshot.goodsProfit, 2000);
-    expect(snapshot.goodsReceivable, 3000);
-    expect(snapshot.stockValue, 4000, reason: 'بقي واحد بتكلفة 4000');
-    expect(snapshot.cashFromOwnerSections, 7000);
+    expect(snapshot.goodsPurchases, 20600);
+    expect(snapshot.purchasesCount, 2);
+    expect(snapshot.stockValue, 5 * 4200);
+    expect(snapshot.products, 1);
+    expect(snapshot.stockQty, 5);
+    // لا مشتريات محل مسجّلة ⇒ كل مشتريات المخزون تظهر كفرق للمطابقة.
+    expect(snapshot.shopPurchasesRecorded, 0);
+    expect(snapshot.purchasesNotInShop, 20600);
+  });
+
+  test('المطابقة: مشتريات المحل المسجّلة تُخصم من الفرق ولا تُحتسب مرتين', () async {
+    final goods = GoodsRepository(service, ownerUid: 'owner-uid');
+    await goods.createItem(const GoodsDraft(
+      name: 'غسالة',
+      category: 'منزلية',
+      purchasePrice: 3000,
+      salePrice: 3600,
+      qty: 2,
+      purchaseDate: '2027-03-10',
+    ));
+
+    // مشتريات المحل المسجّلة يدوياً في نفس الفترة (الجرد اليومي).
+    final db = await service.database;
+    await db.insert('shop_goods', <String, Object?>{
+      'date': '2027-03-10',
+      'amount': 6000,
+      'note': 'شراء غسالتين',
+      'created_at': DateTime.now().toIso8601String(),
+    });
+
+    final snapshot = await OwnerAccounting(service, ownerUid: 'owner-uid')
+        .snapshot(from: '2027-03-01', to: '2027-03-31');
+    expect(snapshot.goodsPurchases, 6000);
+    expect(snapshot.shopPurchasesRecorded, 6000);
+    expect(snapshot.purchasesNotInShop, 0, reason: 'لا فرق ⇒ لا احتساب مزدوج');
   });
 
   test('لا احتساب مزدوج: الصفحتان لا تكتبان في جداول المحل المالية', () async {
@@ -109,7 +140,7 @@ void main() {
     final goods = GoodsRepository(service, ownerUid: 'owner-uid');
 
     await plates.createJob(const PlateJobDraft(
-      date: '2027-03-01',
+      date: '2027-04-01',
       customerName: 'يوسف',
       cin: 'EF3',
       plateNo: '33333 | 3',
@@ -118,13 +149,14 @@ void main() {
       paid: 1200,
     ));
     final item = await goods.createItem(const GoodsDraft(
-      name: 'غسالة',
+      name: 'مكنسة',
       category: 'منزلية',
-      purchasePrice: 3000,
-      salePrice: 3600,
-      qty: 2,
+      purchasePrice: 900,
+      salePrice: 1100,
+      qty: 3,
+      purchaseDate: '2027-04-02',
     ));
-    await goods.recordSale(goodsUuid: item, qty: 1, date: '2027-03-02', received: 3600);
+    await goods.addStock(goodsUuid: item, qty: 2, date: '2027-04-05', unitCost: 950);
 
     final db = await service.database;
     for (final table in <String>[
@@ -140,22 +172,21 @@ void main() {
           reason: 'الجدول $table يجب أن يبقى كما هو (لا كتابة تلقائية)');
     }
 
-    // وفي الوقت نفسه أرقام المالك محسوبة بدقة.
     final snapshot = await OwnerAccounting(service, ownerUid: 'owner-uid')
-        .snapshot(from: '2027-03-01', to: '2027-03-31');
+        .snapshot(from: '2027-04-01', to: '2027-04-30');
     expect(snapshot.plateCollected, 1200);
-    expect(snapshot.goodsSalesReceived, 3600);
-    expect(snapshot.cashFromOwnerSections, 4800);
+    expect(snapshot.goodsPurchases, 3 * 900 + 2 * 950);
+    expect(snapshot.stockQty, 5);
   });
 
   test('غير المالك: لا أرقام ولا وصول', () async {
     final snapshot = await OwnerAccounting(service, ownerUid: null)
         .snapshot(from: '2027-01-01', to: '2027-12-31');
     expect(snapshot.plateCollected, 0);
-    expect(snapshot.goodsSales, 0);
+    expect(snapshot.goodsPurchases, 0);
     expect(
-      () => GoodsRepository(service, ownerUid: null).recordSale(
-          goodsUuid: 'x', qty: 1, date: '2027-01-01'),
+      () => GoodsRepository(service, ownerUid: null)
+          .addStock(goodsUuid: 'x', qty: 1, date: '2027-01-01'),
       throwsA(isA<Exception>()),
     );
   });

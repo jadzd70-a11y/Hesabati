@@ -530,6 +530,7 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
   late final TextEditingController _sale;
   late final TextEditingController _qty;
   late final TextEditingController _low;
+  late final TextEditingController _purchaseDate;
   late final TextEditingController _desc;
   late final TextEditingController _notes;
   final List<GoodsImageInput> _newImages = <GoodsImageInput>[];
@@ -546,6 +547,7 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
     _sale = TextEditingController(text: it == null ? '' : it.salePrice.toStringAsFixed(2));
     _qty = TextEditingController(text: it == null ? '' : fmtNumber(it.qty));
     _low = TextEditingController(text: it == null ? '1' : fmtNumber(it.lowStock));
+    _purchaseDate = TextEditingController(text: isoDate(DateTime.now()));
     _desc = TextEditingController(text: it?.description ?? '');
     _notes = TextEditingController(text: it?.notes ?? '');
   }
@@ -558,6 +560,7 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
     _sale.dispose();
     _qty.dispose();
     _low.dispose();
+    _purchaseDate.dispose();
     _desc.dispose();
     _notes.dispose();
     super.dispose();
@@ -605,6 +608,7 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
         lowStock: parseAmount(_low.text) ?? 0,
         description: _desc.text,
         notes: _notes.text,
+        purchaseDate: widget.item == null ? _purchaseDate.text.trim() : '',
       );
       final String uuid;
       if (widget.item == null) {
@@ -669,7 +673,10 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
                     inputFormatters: <TextInputFormatter>[westernDigitsInputFormatter],
                     textDirection: TextDirection.ltr,
                     decoration:
-                        InputDecoration(labelText: OS.salePrice, suffixText: 'DH', isDense: true),
+                        InputDecoration(
+                            labelText: '${OS.salePrice} (مرجعي)',
+                            suffixText: 'DH',
+                            isDense: true),
                     validator: (v) => (parseAmount(v ?? '') ?? -1) < 0 ? OS.requiredField : null,
                   ),
                 ),
@@ -700,6 +707,24 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
                 ),
               ],
             ),
+            if (widget.item == null) ...<Widget>[
+              const SizedBox(height: 10),
+              TextFormField(
+                controller: _purchaseDate,
+                textDirection: TextDirection.ltr,
+                decoration: InputDecoration(
+                    labelText: ot('تاريخ الشراء', "Date d'achat"), isDense: true),
+                onTap: () async {
+                  final picked = await showDatePicker(
+                    context: context,
+                    initialDate: DateTime.now(),
+                    firstDate: DateTime(2000),
+                    lastDate: DateTime(2100),
+                  );
+                  if (picked != null) _purchaseDate.text = isoDate(picked);
+                },
+              ),
+            ],
             const SizedBox(height: 10),
             TextFormField(
               controller: _desc,

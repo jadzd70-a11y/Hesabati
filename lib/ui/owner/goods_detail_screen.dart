@@ -123,16 +123,18 @@ class _GoodsDetailScreenState extends State<GoodsDetailScreen> {
     await _load();
   }
 
-  /// تسجيل بيع مع المبلغ المحصّل — يخصم من المخزون ويحفظ التكلفة والربح.
-  Future<void> _recordSale() async {
+  /// تجديد المخزون عند شراء كمية جديدة: كمية + ثمن الشراء + تاريخ + ملاحظة.
+  ///
+  /// لا يوجد تسجيل بيع في صفحة السلع، ولا خصم تلقائي بسبب بيع.
+  Future<void> _addStock() async {
     final qtyCtrl = TextEditingController(text: '1');
-    final priceCtrl = TextEditingController(text: fmtNumber(_item.salePrice));
-    final receivedCtrl = TextEditingController(text: '');
+    final costCtrl = TextEditingController(text: fmtNumber(_item.purchasePrice));
+    final dateCtrl = TextEditingController(text: isoDate(DateTime.now()));
     final noteCtrl = TextEditingController();
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(ot('تسجيل بيع', 'Enregistrer une vente'),
+        title: Text(ot('تجديد المخزون', 'Réapprovisionner'),
             style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
         content: SingleChildScrollView(
           child: Column(
@@ -144,26 +146,32 @@ class _GoodsDetailScreenState extends State<GoodsDetailScreen> {
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 inputFormatters: <TextInputFormatter>[westernDigitsInputFormatter],
                 textDirection: TextDirection.ltr,
-                decoration: InputDecoration(labelText: ot('الكمية المباعة', 'Quantité vendue')),
+                decoration: InputDecoration(labelText: ot('الكمية المشتراة', 'Quantité achetée')),
               ),
               const SizedBox(height: 8),
               TextField(
-                controller: priceCtrl,
+                controller: costCtrl,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 inputFormatters: <TextInputFormatter>[westernDigitsInputFormatter],
                 textDirection: TextDirection.ltr,
                 decoration: InputDecoration(
-                    labelText: ot('سعر البيع للوحدة', 'Prix de vente unitaire'), suffixText: 'DH'),
-              ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: receivedCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                inputFormatters: <TextInputFormatter>[westernDigitsInputFormatter],
-                textDirection: TextDirection.ltr,
-                decoration: InputDecoration(
-                    labelText: ot('المقبوض الآن (فارغ = كامل المبلغ)', 'Encaissé (vide = total)'),
+                    labelText: ot('ثمن الشراء للوحدة', "Prix d'achat unitaire"),
                     suffixText: 'DH'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: dateCtrl,
+                textDirection: TextDirection.ltr,
+                decoration: InputDecoration(labelText: ot('تاريخ الشراء', "Date d'achat")),
+                onTap: () async {
+                  final picked = await showDatePicker(
+                    context: ctx,
+                    initialDate: DateTime.now(),
+                    firstDate: DateTime(2000),
+                    lastDate: DateTime(2100),
+                  );
+                  if (picked != null) dateCtrl.text = isoDate(picked);
+                },
               ),
               const SizedBox(height: 8),
               TextField(
@@ -175,23 +183,23 @@ class _GoodsDetailScreenState extends State<GoodsDetailScreen> {
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(ot('إلغاء', 'Annuler'))),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(ot('تسجيل', 'Enregistrer'))),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(ot('إضافة للمخزون', 'Ajouter'))),
         ],
       ),
     );
     if (ok != true) return;
     final qty = parseAmount(qtyCtrl.text) ?? 0;
-    final price = parseAmount(priceCtrl.text) ?? 0;
-    final receivedRaw = receivedCtrl.text.trim();
-    final received = receivedRaw.isEmpty ? null : parseAmount(receivedRaw);
-    if (qty <= 0 || price < 0) return;
+    final cost = parseAmount(costCtrl.text);
+    final date = dateCtrl.text.trim();
+    if (qty <= 0 || date.isEmpty) return;
     try {
-      await widget.repo.recordSale(
+      await widget.repo.addStock(
         goodsUuid: _item.uuid,
         qty: qty,
-        date: isoDate(DateTime.now()),
-        unitPrice: price,
-        received: received,
+        date: date,
+        unitCost: cost,
         note: noteCtrl.text.trim().isEmpty ? null : noteCtrl.text.trim(),
       );
       _changed = true;
@@ -410,15 +418,15 @@ class _GoodsDetailScreenState extends State<GoodsDetailScreen> {
                         ],
                         const SizedBox(height: 12),
                         OwnerSoftButton(
-                          label: ot('تسجيل بيع', 'Vendre'),
-                          icon: Icons.point_of_sale_rounded,
+                          label: ot('تجديد المخزون', 'Réapprovisionner'),
+                          icon: Icons.add_box_rounded,
                           color: appGood(c),
-                          onTap: _recordSale,
+                          onTap: _addStock,
                         ),
                         const SizedBox(height: 8),
                         SecondaryButton(
                           label: OS.updateQty,
-                          icon: Icons.add_shopping_cart_rounded,
+                          icon: Icons.tune_rounded,
                           onPressed: _updateQty,
                         ),
                       ],

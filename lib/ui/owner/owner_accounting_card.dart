@@ -90,17 +90,18 @@ class OwnerAccountingCard extends StatelessWidget {
                   const SizedBox(height: 6),
                   Divider(height: 1, color: appBorder(c)),
                   const SizedBox(height: 6),
-                  _row(c, 'مبيعات السلع', s.goodsSales),
-                  _row(c, 'المحصّل من السلع (دخل كاش)', s.goodsSalesReceived, tone: appGood(c)),
-                  _row(c, 'ذمم السلع (ليست دخلاً)', s.goodsReceivable, tone: appBad(c)),
-                  _row(c, 'تكلفة البضاعة المباعة', s.goodsCogs),
-                  _row(c, 'ربح المبيعات', s.goodsProfit,
-                      tone: s.goodsProfit < 0 ? appBad(c) : appGood(c)),
+                  _row(c, 'مشتريات المخزون في الفترة', s.goodsPurchases),
+                  _row(c, 'عدد عمليات الشراء', s.purchasesCount.toDouble(),
+                      money: false),
+                  _row(c, 'مشتريات المحل المسجّلة', s.shopPurchasesRecorded, tone: appMuted(c)),
+                  _row(c, 'فرق لم يُسجَّل بعد في المحل', s.purchasesNotInShop,
+                      tone: s.purchasesNotInShop > 0 ? appGold(c) : appGood(c)),
                   const SizedBox(height: 6),
                   Divider(height: 1, color: appBorder(c)),
                   const SizedBox(height: 6),
-                  _row(c, 'توريد المخزون (أصل لا مصروف)', s.goodsPurchases),
                   _row(c, 'قيمة المخزون الحالية (تكلفة)', s.stockValue),
+                  _row(c, 'عدد السلع', s.products.toDouble(),
+                      money: false, tone: appMuted(c)),
                   const SizedBox(height: 10),
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
@@ -110,9 +111,10 @@ class OwnerAccountingCard extends StatelessWidget {
                       border: Border.all(color: appGold(c).withValues(alpha: 0.30)),
                     ),
                     child: Text(
-                      'القاعدة: المقبوض من الترقيم والسلع يدخل الصندوق ويُحسب مرة واحدة '
-                      'ضمن كاش/لاكي المحل؛ المتبقي ذمم على الزبائن لا دخل؛ ومشتريات المخزون '
-                      'تحويل كاش إلى بضاعة فلا تُحسب مصروفاً ثانياً.',
+                      'القاعدة: المقبوض من الترقيم يدخل الصندوق ويُحسب مرة واحدة ضمن '
+                      'لاكيس المحل؛ المتبقي ذمم لا دخل. مشتريات السلع تحويل كاش إلى بضاعة، '
+                      'فلا تُحسب مصروفاً ثانياً ولا يُخصم المخزون بسبب بيع — المبيعات '
+                      'تُسجَّل في المحل فقط.',
                       style: TextStyle(
                           fontSize: 10.5,
                           height: 1.5,
@@ -129,7 +131,8 @@ class OwnerAccountingCard extends StatelessWidget {
     );
   }
 
-  Widget _row(BuildContext c, String label, double value, {Color? tone}) {
+  Widget _row(BuildContext c, String label, double value,
+      {Color? tone, bool money = true}) {
     final color = tone ?? appText(c);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 3),
@@ -145,7 +148,7 @@ class OwnerAccountingCard extends StatelessWidget {
           ),
           const SizedBox(width: 8),
           Text(
-            ownerLtr(fmtMoney(value)),
+            ownerLtr(money ? fmtMoney(value) : fmtNumber(value)),
             maxLines: 1,
             textDirection: TextDirection.ltr,
             style: TextStyle(fontSize: 12, fontWeight: FontWeight.w900, color: color),

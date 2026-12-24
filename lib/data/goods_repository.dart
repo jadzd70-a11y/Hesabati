@@ -140,80 +140,98 @@ class GoodsStockMove {
       );
 }
 
-/// بيع مسجَّل على منتوج: الكمية، سعر البيع الفعلي، والتكلفة لحظة البيع.
+/// عملية شراء/توريد مخزون: الكمية، ثمن الشراء للوحدة، تاريخ الشراء وملاحظة.
 ///
-/// التفاصيل تُحفظ داخل `goods_stock_moves.reason` بصيغة
-/// `بيع|<json>` — لا عمود جديد ولا جدول جديد، فتبقى المزامنة والاسترجاع
-/// كما هي، ويبقى أثر البيع تاريخياً لا يتغيّر بتغيّر سعر الشراء الحالي.
-class GoodsSale {
+/// صفحة السلع لإدارة **المشتريات والمخزون فقط** — لا تسجيل بيع فيها ولا خصم
+/// تلقائي بسبب بيع. المبيعات اليومية تُسجَّل في المحل كما هو معتاد.
+///
+/// التفاصيل تُحفظ داخل `goods_stock_moves.reason` بصيغة `شراء|<json>`:
+/// لا عمود جديد ولا جدول جديد، فتبقى المزامنة والاسترجاع كما هما، ويبقى ثمن
+/// الشراء التاريخي ثابتاً لا يتغيّر بتغيّر السعر الحالي.
+class GoodsPurchase {
   final String moveUuid;
   final String goodsUuid;
   final String date;
   final double qty;
-  final double amount;
-  final double cost;
-  final double received;
+  final double unitCost;
   final String? note;
 
-  const GoodsSale({
+  const GoodsPurchase({
     required this.moveUuid,
     required this.goodsUuid,
     required this.date,
     required this.qty,
-    required this.amount,
-    required this.cost,
-    required this.received,
+    required this.unitCost,
     this.note,
   });
 
-  double get profit => amount - cost;
-  double get unpaid => amount - received > 0.005 ? amount - received : 0;
+  double get amount => _r2(qty * unitCost);
 
-  static const String reasonPrefix = 'بيع|';
+  static const String reasonPrefix = 'شراء|';
 
-  static GoodsSale? parse(GoodsStockMove move) {
+  static GoodsPurchase? parse(GoodsStockMove move) {
     final raw = move.reason ?? '';
     if (!raw.startsWith(reasonPrefix)) return null;
     try {
       final map = jsonDecode(raw.substring(reasonPrefix.length)) as Map<String, dynamic>;
-      return GoodsSale(
+      final qty = (map['qty'] as num?)?.toDouble() ?? move.delta;
+      return GoodsPurchase(
         moveUuid: move.uuid,
         goodsUuid: move.goodsUuid,
         date: (map['date'] as String?)?.isNotEmpty == true
             ? map['date'] as String
             : (move.createdAt.length >= 10 ? move.createdAt.substring(0, 10) : move.createdAt),
-        qty: -(move.delta),
-        amount: (map['amount'] as num?)?.toDouble() ?? 0,
-        cost: (map['cost'] as num?)?.toDouble() ?? 0,
-        received: (map['received'] as num?)?.toDouble() ?? 0,
+        qty: qty,
+        unitCost: (map['unit'] as num?)?.toDouble() ?? 0,
         note: map['note'] as String?,
       );
     } catch (_) {
       return null;
     }
   }
+
+  static String encode({
+    required double qty,
+    required double unitCost,
+    required String date,
+    String? note,
+  }) =>
+      reasonPrefix +
+      jsonEncode(<String, Object?>{
+        'qty': _r2(qty),
+        'unit': _r2(unitCost),
+        'date': date,
+        'note': note,
+      });
 }
 
-/// نصّ مقروء لحركة مخزون: يخفي الحمولة التقنية للبيع ويُظهر وصفاً عربياً.
+/// نصّ مقروء لحركة مخزون: يخفي الحمولة التقنية ويُظهر وصفاً عربياً.
 String goodsMoveLabel(GoodsStockMove move) {
   final raw = move.reason ?? '';
-  if (raw.startsWith(GoodsSale.reasonPrefix)) {
-    final sale = GoodsSale.parse(move);
-    final q = sale == null ? '' : ' (${sale.qty.toStringAsFixed(sale.qty == sale.qty.roundToDouble() ? 0 : 2)})';
-    return 'بيع$q';
+  final purchase = GoodsPurchase.parse(move);
+  if (purchase != null) {
+    final q = purchase.qty == purchase.qty.roundToDouble()
+        ? purchase.qty.toInt().toString()
+        : purchase.qty.toStringAsFixed(2);
+    return 'شراء/توريد ($q)';
   }
-  return raw.isEmpty ? (move.delta >= 0 ? 'توريد' : 'صرف') : raw;
+  return raw.isEmpty ? (move.delta >= 0 ? 'توريد' : 'تعديل كمية') : raw;
 }
 
 class GoodsDraft {
   final String name;
   final String category;
   final double purchasePrice;
+
+  /// ثمن البيع **مرجعي فقط** — لا يُسجَّل بيع من صفحة السلع.
   final double salePrice;
   final double qty;
   final double lowStock;
   final String? description;
   final String? notes;
+
+  /// تاريخ شراء الكمية الافتتاحية (YYYY-MM-DD؛ فارغ = اليوم).
+  final String purchaseDate;
 
   const GoodsDraft({
     required this.name,
@@ -224,8 +242,12 @@ class GoodsDraft {
     this.lowStock = 1,
     this.description,
     this.notes,
+    this.purchaseDate = '',
   });
 }
+
+/// أول عشرة أحرف من تاريخ ISO (بلا وقت).
+String isoDay(String iso) => iso.length >= 10 ? iso.substring(0, 10) : iso;
 
 /// صورة مُدخلة (بايتات خام من المعرض) قبل الحفظ.
 class GoodsImageInput {
@@ -497,8 +519,18 @@ class GoodsRepository {
             where: 'uuid = ? AND owner_uid = ?', whereArgs: <Object?>[uuid, ownerUid]);
       }
       if (draft.qty > 0) {
-        await _insertMove(txn, goodsUuid: uuid, delta: draft.qty, qtyAfter: draft.qty,
-            reason: 'رصيد افتتاحي', now: now);
+        await _insertMove(
+          txn,
+          goodsUuid: uuid,
+          delta: draft.qty,
+          qtyAfter: draft.qty,
+          reason: GoodsPurchase.encode(
+            qty: draft.qty,
+            unitCost: draft.purchasePrice,
+            date: draft.purchaseDate.isEmpty ? isoDay(now) : draft.purchaseDate,
+          ),
+          now: now,
+        );
       }
       await service.audit(txn, 'goods_items', 'create', draft.name);
       final saved = await _itemById(txn, uuid);
@@ -797,22 +829,19 @@ class GoodsRepository {
   }
 
   /// تحديث الكمية (بيع/توريد) — يكتب حركة مخزون وعملية مزامنة.
-  /// تسجيل بيع: خصم تلقائي من المخزون + حفظ المبلغ والتكلفة والمدفوع.
+  /// تجديد المخزون عند شراء كمية جديدة: يزيد الكمية ويسجّل ثمن الشراء والتاريخ.
   ///
-  /// * القيمة المحصّلة (`received`) قد تكون أقل من قيمة البيع ⇒ الباقي ذمم.
-  /// * التكلفة تُلتقط من سعر الشراء الحالي لحظة البيع (COGS تاريخي ثابت).
-  /// * الحركة والمنتوج يُحدَّثان داخل معاملة واحدة مع سجل المزامنة.
-  Future<String> recordSale({
+  /// لا خصم تلقائي هنا — الصفحة للمشتريات فقط، والمبيعات تُسجَّل في المحل.
+  Future<String> addStock({
     required String goodsUuid,
     required double qty,
     required String date,
-    double? unitPrice,
-    double? received,
+    double? unitCost,
     String? note,
   }) async {
     _requireOwner();
     if (!qty.isFinite || qty <= 0) {
-      throw const HesabatiException('الكمية المباعة يجب أن تكون أكبر من صفر');
+      throw const HesabatiException('الكمية المشتراة يجب أن تكون أكبر من صفر');
     }
     final db = await service.database;
     final now = DateTime.now().toIso8601String();
@@ -820,46 +849,25 @@ class GoodsRepository {
     await db.transaction((txn) async {
       final item = await _itemById(txn, goodsUuid);
       if (item == null) throw const HesabatiException('المنتوج غير موجود');
-      final stock = ((item['qty'] as num?) ?? 0).toDouble();
-      if (_r2(qty) > stock + 0.0001) {
-        final available = stock == stock.roundToDouble()
-            ? stock.toInt().toString()
-            : stock.toStringAsFixed(2);
-        throw HesabatiException('الكمية المتوفرة $available فقط');
+      final current = ((item['qty'] as num?) ?? 0).toDouble();
+      final cost = (unitCost ?? ((item['purchase_price'] as num?) ?? 0).toDouble()).toDouble();
+      if (!cost.isFinite || cost < 0) {
+        throw const HesabatiException('ثمن الشراء غير صالح');
       }
-      final price = (unitPrice ?? ((item['sale_price'] as num?) ?? 0).toDouble()).toDouble();
-      final unitCost = ((item['purchase_price'] as num?) ?? 0).toDouble();
-      if (!price.isFinite || price < 0) {
-        throw const HesabatiException('سعر البيع غير صالح');
-      }
-      final amount = _r2(qty * price);
-      final cost = _r2(qty * unitCost);
-      final paid = _r2(received ?? amount);
-      if (paid < 0) throw const HesabatiException('المقبوض لا يمكن أن يكون سالباً');
-      if (paid > amount + 0.005) {
-        throw const HesabatiException('المقبوض أكبر من قيمة البيع');
-      }
-      final payload = jsonEncode(<String, Object?>{
-        'amount': amount,
-        'cost': cost,
-        'received': paid,
-        'price': _r2(price),
-        'note': note,
-        'date': date,
-      });
-      final after = _r2(stock - qty);
+      final after = _r2(current + qty);
       moveUuid = await _insertMove(
         txn,
         goodsUuid: goodsUuid,
-        delta: -_r2(qty),
+        delta: _r2(qty),
         qtyAfter: after,
-        reason: '${GoodsSale.reasonPrefix}$payload',
+        reason: GoodsPurchase.encode(qty: qty, unitCost: cost, date: date, note: note),
         now: now,
       );
       await txn.update(
         'goods_items',
         <String, Object?>{
           'qty': after,
+          'purchase_price': _r2(cost),
           'status': after > 0 ? 'available' : 'out',
           'updated_at': now,
         },
@@ -867,7 +875,7 @@ class GoodsRepository {
         whereArgs: <Object?>[goodsUuid, ownerUid],
       );
       final itemAfter = await _itemById(txn, goodsUuid);
-      await service.audit(txn, 'goods_items', 'sale', goodsUuid);
+      await service.audit(txn, 'goods_items', 'restock', goodsUuid);
       if (itemAfter != null) {
         await _rec.record(
           txn,
@@ -882,26 +890,25 @@ class GoodsRepository {
     return moveUuid;
   }
 
-  /// كل المبيعات المسجّلة (اختياريّاً ضمن فترة) — للتقارير وحساب الربح.
-  Future<List<GoodsSale>> sales({String? from, String? to}) async {
+  /// مشتريات المخزون في فترة (بتاريخ الشراء المحفوظ في الحركة).
+  Future<List<GoodsPurchase>> purchases({String? from, String? to}) async {
     _requireOwner();
     final db = await service.database;
     final rows = await db.query(
       'goods_stock_moves',
       where: 'owner_uid = ? AND reason LIKE ?',
-      whereArgs: <Object?>[ownerUid, '${GoodsSale.reasonPrefix}%'],
+      whereArgs: <Object?>[ownerUid, '${GoodsPurchase.reasonPrefix}%'],
       orderBy: 'created_at DESC',
       limit: 2000,
     );
     final all = rows
         .map(GoodsStockMove.fromRow)
-        .map(GoodsSale.parse)
-        .whereType<GoodsSale>()
+        .map(GoodsPurchase.parse)
+        .whereType<GoodsPurchase>()
         .toList();
-    // تاريخ البيع محفوظ في الحركة نفسها (قد يكون مُدوَّراً ليوم سابق)، لا تاريخ الكتابة.
     if (from == null || to == null) return all;
     return all
-        .where((s) => s.date.compareTo(from) >= 0 && s.date.compareTo(to) <= 0)
+        .where((p) => p.date.compareTo(from) >= 0 && p.date.compareTo(to) <= 0)
         .toList();
   }
 

@@ -1,26 +1,22 @@
-/// ربط صفحتي المالك (الترقيم والسلع) بالمحاسبة — **بلا احتساب مزدوج**.
+/// ربط صفحتي المالك بالمحاسبة — **قراءة وتجميع فقط، بلا احتساب مزدوج**
+/// وبلا أي كتابة تلقائية في جداول المحل/البيت/البنك.
 ///
-/// المبدأ المالي المعتمد في التطبيق: «الكاش اليوم» و«لاكيس اليوم» هما مصدر
-/// الدخل في دفتر المحل (`ProfitCalculator.netProfit`). أي مبلغ مقبوض من
-/// الترقيم أو من بيع سلعة يدخل الصندوق فعلياً، فيظهر في لاكيس اليوم عند
-/// تسجيله — ولذلك **لا يُضاف مرة ثانية** إلى الربح هنا. هذه الطبقة تقرأ
-/// وتُجمِّع فقط (قراءة محضة، لا كتابة، لا تعديل في أي جدول مالي قديم):
+/// القاعدة المالية القائمة: ربح المحل يُحسب من الكاش (`لاكيس اليوم` + الكاش
+/// اليوم + العامل + المصاريف + السلع − لاكيس أمس). ولذلك:
 ///
-///  * `plateCollected`   — ما قُبض فعلاً من دفعات الترقيم (دخل كاش).
-///  * `plateOutstanding` — المتبقي على الزبائن (ذمم/مستحقات، ليست دخلاً).
-///  * `plateContractValue` — مجموع أثمان العمليات (قيمة الأعمال، لا الدخل).
-///  * `goodsSales`       — قيمة المبيعات المسجّلة، و`goodsSalesReceived`
-///                         المحصّل منها فقط، و`goodsReceivable` الباقي.
-///  * `goodsCogs`        — تكلفة البضاعة المباعة (تاريخية، وقت البيع).
-///  * `goodsProfit`      — ربح المبيعات = المبيعات − التكلفة.
-///  * `goodsPurchases`   — تكلفة توريد المخزون في الفترة (تدفق مخزون لا مصروف).
-///  * `stockValue`       — قيمة المخزون الحالية بالتكلفة (أصل، وليس مصروفاً).
+///  * **المقبوض من الترقيم** يدخل الصندوق فعلياً ويُحسب مرة واحدة ضمن لاكيس
+///    اليوم؛ لا نضيفه إلى الربح هنا.
+///  * **ذمم الترقيم** (المتبقي على الزبائن) أصول/مستحقات وليست دخلاً.
+///  * **مشتريات السلع** تحويل كاش إلى بضاعة: تُعرض كمشتريات مخزون، وتُقارَن
+///    بمشتريات المحل المسجّلة (`shop_goods`) للفترة كي لا تُحسب مرتين ولا
+///    يُفقد أي مبلغ. صفحة السلع لا تكتب في `shop_goods` ولا في `shop_days`.
+///  * **قيمة المخزون** أصل بالتكلفة، وليست مصروفاً.
+///  * **لا تسجيل بيع** في صفحة السلع: المبيعات تُسجَّل في المحل كما هو معتاد.
 library;
 
 import 'app_database.dart';
 import 'goods_repository.dart';
 
-/// صورة موحّدة لأرقام الصفحتين ضمن فترة — تُعرض في التقارير وتُختبر.
 class OwnerAccountingSnapshot {
   final String from;
   final String to;
@@ -29,10 +25,14 @@ class OwnerAccountingSnapshot {
   final double plateCollected;
   final double plateOutstanding;
 
-  final double goodsSales;
-  final double goodsSalesReceived;
-  final double goodsCogs;
+  /// مشتريات المخزون في الفترة (كمية × ثمن الشراء التاريخي).
   final double goodsPurchases;
+
+  /// إجمالي مشتريات المحل المسجّلة في نفس الفترة (`shop_goods`).
+  final double shopPurchasesRecorded;
+
+  /// عدد عمليات الشراء في الفترة.
+  final int purchasesCount;
 
   final double stockValue;
   final int products;
@@ -44,26 +44,22 @@ class OwnerAccountingSnapshot {
     required this.plateContractValue,
     required this.plateCollected,
     required this.plateOutstanding,
-    required this.goodsSales,
-    required this.goodsSalesReceived,
-    required this.goodsCogs,
     required this.goodsPurchases,
+    required this.shopPurchasesRecorded,
+    required this.purchasesCount,
     required this.stockValue,
     required this.products,
     required this.stockQty,
   });
 
-  /// ربح المبيعات المحقّق في الفترة (ليس داخلاً في ربح المحل مرتين).
-  double get goodsProfit => _r2(goodsSales - goodsCogs);
+  /// ذمم الترقيم فقط (لا ذمم سلع: الصفحة لا تسجّل بيعاً).
+  double get totalReceivables => plateOutstanding;
 
-  /// ذمم المبيعات غير المحصّلة.
-  double get goodsReceivable => _r2(goodsSales - goodsSalesReceived);
-
-  /// إجمالي ما دخل الصندوق من الصفحتين في الفترة (للعلم والمطابقة فقط).
-  double get cashFromOwnerSections => _r2(plateCollected + goodsSalesReceived);
-
-  /// إجمالي الذمم (ترقيم + سلع) — أصول لا دخل.
-  double get totalReceivables => _r2(plateOutstanding + goodsReceivable);
+  /// فرق المطابقة: مشتريات مخزون لم تُسجَّل بعد في مشتريات المحل.
+  double get purchasesNotInShop {
+    final diff = goodsPurchases - shopPurchasesRecorded;
+    return diff > 0.005 ? _r2(diff) : 0;
+  }
 
   static const OwnerAccountingSnapshot empty = OwnerAccountingSnapshot(
     from: '',
@@ -71,10 +67,9 @@ class OwnerAccountingSnapshot {
     plateContractValue: 0,
     plateCollected: 0,
     plateOutstanding: 0,
-    goodsSales: 0,
-    goodsSalesReceived: 0,
-    goodsCogs: 0,
     goodsPurchases: 0,
+    shopPurchasesRecorded: 0,
+    purchasesCount: 0,
     stockValue: 0,
     products: 0,
     stockQty: 0,
@@ -110,7 +105,6 @@ class OwnerAccounting {
     );
     final plateCollected = _num(collectedRows);
 
-    // الذمم = المتبقي الحالي على كل العمليات غير المكتملة (لا يخصّ فترة بعينها).
     final outstandingRows = await db.rawQuery(
       'SELECT COALESCE(SUM(remaining), 0) AS s FROM plate_jobs '
       "WHERE owner_uid = ? AND status <> 'paid'",
@@ -118,26 +112,20 @@ class OwnerAccounting {
     );
     final plateOutstanding = _num(outstandingRows);
 
-    // ── السلع ─────────────────────────────────────────────────────
+    // ── السلع: مشتريات وتوريد فقط ──────────────────────────────────
     final goods = GoodsRepository(service, ownerUid: ownerUid);
-    final sales = await goods.sales(from: from, to: to);
-    double goodsSales = 0;
-    double goodsReceived = 0;
-    double goodsCogs = 0;
-    for (final s in sales) {
-      goodsSales += s.amount;
-      goodsReceived += s.received;
-      goodsCogs += s.cost;
+    final purchases = await goods.purchases(from: from, to: to);
+    double goodsPurchases = 0;
+    for (final p in purchases) {
+      goodsPurchases += p.amount;
     }
 
-    // توريد المخزون: حركات موجبة على المنتجات القائمة (بسعر الشراء الحالي).
-    final purchaseRows = await db.rawQuery(
-      'SELECT COALESCE(SUM(m.delta * i.purchase_price), 0) AS s '
-      'FROM goods_stock_moves m JOIN goods_items i ON i.uuid = m.goods_uuid '
-      'WHERE m.owner_uid = ? AND m.delta > 0 AND substr(m.created_at, 1, 10) BETWEEN ? AND ?',
-      <Object?>[ownerUid, from, to],
+    // مشتريات المحل المسجّلة في نفس الفترة — للمطابقة فقط (لا تُضاف ولا تُطرح).
+    final shopRows = await db.rawQuery(
+      'SELECT COALESCE(SUM(amount), 0) AS s FROM shop_goods WHERE date BETWEEN ? AND ?',
+      <Object?>[from, to],
     );
-    final goodsPurchases = _num(purchaseRows);
+    final shopPurchasesRecorded = _num(shopRows);
 
     final stockRows = await db.rawQuery(
       'SELECT COUNT(*) AS c, COALESCE(SUM(qty), 0) AS q, '
@@ -152,10 +140,9 @@ class OwnerAccounting {
       plateContractValue: _r2(plateContractValue),
       plateCollected: _r2(plateCollected),
       plateOutstanding: _r2(plateOutstanding),
-      goodsSales: _r2(goodsSales),
-      goodsSalesReceived: _r2(goodsReceived),
-      goodsCogs: _r2(goodsCogs),
       goodsPurchases: _r2(goodsPurchases),
+      shopPurchasesRecorded: _r2(shopPurchasesRecorded),
+      purchasesCount: purchases.length,
       stockValue: _r2(((row['v'] as num?) ?? 0).toDouble()),
       products: ((row['c'] as num?) ?? 0).toInt(),
       stockQty: _r2(((row['q'] as num?) ?? 0).toDouble()),

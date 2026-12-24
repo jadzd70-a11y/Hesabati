@@ -67,7 +67,7 @@ class OS {
   static String get products => ot('عدد المنتجات', 'Produits');
   static String get totalQty => ot('إجمالي الكمية', 'Quantité totale');
   static String get stockValue => ot('قيمة المخزون', 'Valeur du stock');
-  static String get salesValue => ot('قيمة البيع', 'Valeur de vente');
+  static String get salesValue => ot('قيمة البيع (مرجعي)', 'Valeur de vente (réf.)');
 
   // فترات
   static String get periodAll => ot('الكل', 'Tout');
