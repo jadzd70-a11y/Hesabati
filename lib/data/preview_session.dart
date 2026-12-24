@@ -6,9 +6,9 @@
 ///  * لا يمسّ أي حساب رسمي ولا أي خدمة سحابية.
 library;
 
+import '../core/preview.dart';
 import 'app_database.dart';
 import 'auth_repository.dart';
-import 'preview.dart';
 
 class PreviewLocalSession {
   final HesabatiAccount account;
