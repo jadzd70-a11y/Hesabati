@@ -10,6 +10,7 @@ import '../../data/ledger_repository.dart';
 import '../../data/reports_repository.dart';
 import '../../data/shop_repository.dart';
 import '../widgets.dart';
+import '../owner/owner_accounting_card.dart';
 
 /// صفحة التقارير المالية الشاملة — تجمع المحل والبيت والبنك والمدخرات في مكان واحد
 /// مع الرسم البياني المقارن وسجل العمليات الكامل الموحّد بالأرقام اللاتينية (0123456789)
@@ -19,12 +20,16 @@ class ReportsScreen extends StatefulWidget {
   final VoidCallback? onOpenSettings;
   final VoidCallback? onDataChanged;
 
+  /// هوية المالك الموثّقة — عند وجودها تُعرض بطاقة ربط الترقيم والسلع.
+  final String? ownerUid;
+
   const ReportsScreen({
     super.key,
     required this.service,
     required this.onDashboard,
     this.onOpenSettings,
     this.onDataChanged,
+    this.ownerUid,
   });
 
   @override
@@ -586,6 +591,16 @@ class ReportsScreenState extends State<ReportsScreen> {
 
       // رابعاً: سجل العمليات الكامل القابل للفلترة والمراجعة والتعديل
       _buildFullOperationsLogCard(context, b.operations),
+      // ربط صفحتي المالك بالحسابات (للمالك فقط) — بلا احتساب مزدوج.
+      if (widget.ownerUid != null && widget.ownerUid!.isNotEmpty) ...<Widget>[
+        const SizedBox(height: 14),
+        OwnerAccountingCard(
+          service: widget.service,
+          ownerUid: widget.ownerUid!,
+          from: _activeRange.from,
+          to: _activeRange.to,
+        ),
+      ],
     ];
   }
 

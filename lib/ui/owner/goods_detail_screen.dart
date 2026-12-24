@@ -123,6 +123,85 @@ class _GoodsDetailScreenState extends State<GoodsDetailScreen> {
     await _load();
   }
 
+  /// تسجيل بيع مع المبلغ المحصّل — يخصم من المخزون ويحفظ التكلفة والربح.
+  Future<void> _recordSale() async {
+    final qtyCtrl = TextEditingController(text: '1');
+    final priceCtrl = TextEditingController(text: fmtNumber(_item.salePrice));
+    final receivedCtrl = TextEditingController(text: '');
+    final noteCtrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(ot('تسجيل بيع', 'Enregistrer une vente'),
+            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              TextField(
+                controller: qtyCtrl,
+                autofocus: true,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                inputFormatters: <TextInputFormatter>[westernDigitsInputFormatter],
+                textDirection: TextDirection.ltr,
+                decoration: InputDecoration(labelText: ot('الكمية المباعة', 'Quantité vendue')),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: priceCtrl,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                inputFormatters: <TextInputFormatter>[westernDigitsInputFormatter],
+                textDirection: TextDirection.ltr,
+                decoration: InputDecoration(
+                    labelText: ot('سعر البيع للوحدة', 'Prix de vente unitaire'), suffixText: 'DH'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: receivedCtrl,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                inputFormatters: <TextInputFormatter>[westernDigitsInputFormatter],
+                textDirection: TextDirection.ltr,
+                decoration: InputDecoration(
+                    labelText: ot('المقبوض الآن (فارغ = كامل المبلغ)', 'Encaissé (vide = total)'),
+                    suffixText: 'DH'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: noteCtrl,
+                decoration: InputDecoration(labelText: ot('ملاحظة', 'Remarque')),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(ot('إلغاء', 'Annuler'))),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(ot('تسجيل', 'Enregistrer'))),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    final qty = parseAmount(qtyCtrl.text);
+    final price = parseAmount(priceCtrl.text);
+    final receivedRaw = receivedCtrl.text.trim();
+    final received = receivedRaw.isEmpty ? null : parseAmount(receivedRaw);
+    if (qty <= 0 || price < 0) return;
+    try {
+      await widget.repo.recordSale(
+        goodsUuid: _item.uuid,
+        qty: qty,
+        date: isoDate(DateTime.now()),
+        unitPrice: price,
+        received: received,
+        note: noteCtrl.text.trim().isEmpty ? null : noteCtrl.text.trim(),
+      );
+      _changed = true;
+      await _load();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    }
+  }
+
   Future<void> _edit() async {
     final saved = await showModalBottomSheet<bool>(
       context: context,
@@ -330,6 +409,13 @@ class _GoodsDetailScreenState extends State<GoodsDetailScreen> {
                           _kv(c, OS.notes, _item.notes!),
                         ],
                         const SizedBox(height: 12),
+                        OwnerSoftButton(
+                          label: ot('تسجيل بيع', 'Vendre'),
+                          icon: Icons.point_of_sale_rounded,
+                          color: appGood(c),
+                          onTap: _recordSale,
+                        ),
+                        const SizedBox(height: 8),
                         SecondaryButton(
                           label: OS.updateQty,
                           icon: Icons.add_shopping_cart_rounded,
@@ -371,7 +457,7 @@ class _GoodsDetailScreenState extends State<GoodsDetailScreen> {
                                     const SizedBox(width: 8),
                                     Expanded(
                                       child: Text(
-                                        '${m.reason ?? ''} · ${OS.qty}: ${fmtNumber(m.qtyAfter)}',
+                                        '${goodsMoveLabel(m)} · ${OS.qty}: ${fmtNumber(m.qtyAfter)}',
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: TextStyle(fontSize: 10.5, color: appMuted(c)),

@@ -314,6 +314,7 @@ class _MainShellState extends State<MainShell> {
             onDashboard: _goDashboard,
             onOpenSettings: _openSettings,
             onDataChanged: _reloadAllTabs,
+            ownerUid: ownerUid,
           ),
           if (isOwner)
             OwnerPlatesScreen(

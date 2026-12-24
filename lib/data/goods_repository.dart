@@ -140,6 +140,69 @@ class GoodsStockMove {
       );
 }
 
+/// بيع مسجَّل على منتوج: الكمية، سعر البيع الفعلي، والتكلفة لحظة البيع.
+///
+/// التفاصيل تُحفظ داخل `goods_stock_moves.reason` بصيغة
+/// `بيع|<json>` — لا عمود جديد ولا جدول جديد، فتبقى المزامنة والاسترجاع
+/// كما هي، ويبقى أثر البيع تاريخياً لا يتغيّر بتغيّر سعر الشراء الحالي.
+class GoodsSale {
+  final String moveUuid;
+  final String goodsUuid;
+  final String date;
+  final double qty;
+  final double amount;
+  final double cost;
+  final double received;
+  final String? note;
+
+  const GoodsSale({
+    required this.moveUuid,
+    required this.goodsUuid,
+    required this.date,
+    required this.qty,
+    required this.amount,
+    required this.cost,
+    required this.received,
+    this.note,
+  });
+
+  double get profit => amount - cost;
+  double get unpaid => amount - received > 0.005 ? amount - received : 0;
+
+  static const String reasonPrefix = 'بيع|';
+
+  static GoodsSale? parse(GoodsStockMove move) {
+    final raw = move.reason ?? '';
+    if (!raw.startsWith(reasonPrefix)) return null;
+    try {
+      final map = jsonDecode(raw.substring(reasonPrefix.length)) as Map<String, dynamic>;
+      return GoodsSale(
+        moveUuid: move.uuid,
+        goodsUuid: move.goodsUuid,
+        date: move.createdAt.length >= 10 ? move.createdAt.substring(0, 10) : move.createdAt,
+        qty: -(move.delta),
+        amount: (map['amount'] as num?)?.toDouble() ?? 0,
+        cost: (map['cost'] as num?)?.toDouble() ?? 0,
+        received: (map['received'] as num?)?.toDouble() ?? 0,
+        note: map['note'] as String?,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+/// نصّ مقروء لحركة مخزون: يخفي الحمولة التقنية للبيع ويُظهر وصفاً عربياً.
+String goodsMoveLabel(GoodsStockMove move) {
+  final raw = move.reason ?? '';
+  if (raw.startsWith(GoodsSale.reasonPrefix)) {
+    final sale = GoodsSale.parse(move);
+    final q = sale == null ? '' : ' (${sale.qty.toStringAsFixed(sale.qty == sale.qty.roundToDouble() ? 0 : 2)})';
+    return 'بيع$q';
+  }
+  return raw.isEmpty ? (move.delta >= 0 ? 'توريد' : 'صرف') : raw;
+}
+
 class GoodsDraft {
   final String name;
   final String category;
@@ -732,6 +795,111 @@ class GoodsRepository {
   }
 
   /// تحديث الكمية (بيع/توريد) — يكتب حركة مخزون وعملية مزامنة.
+  /// تسجيل بيع: خصم تلقائي من المخزون + حفظ المبلغ والتكلفة والمدفوع.
+  ///
+  /// * القيمة المحصّلة (`received`) قد تكون أقل من قيمة البيع ⇒ الباقي ذمم.
+  /// * التكلفة تُلتقط من سعر الشراء الحالي لحظة البيع (COGS تاريخي ثابت).
+  /// * الحركة والمنتوج يُحدَّثان داخل معاملة واحدة مع سجل المزامنة.
+  Future<String> recordSale({
+    required String goodsUuid,
+    required double qty,
+    required String date,
+    double? unitPrice,
+    double? received,
+    String? note,
+  }) async {
+    _requireOwner();
+    if (!qty.isFinite || qty <= 0) {
+      throw const HesabatiException('الكمية المباعة يجب أن تكون أكبر من صفر');
+    }
+    final db = await service.database;
+    final now = DateTime.now().toIso8601String();
+    late String moveUuid;
+    await db.transaction((txn) async {
+      final item = await _itemById(txn, goodsUuid);
+      if (item == null) throw const HesabatiException('المنتوج غير موجود');
+      final stock = ((item['qty'] as num?) ?? 0).toDouble();
+      if (_r2(qty) > stock + 0.0001) {
+        final available = stock == stock.roundToDouble()
+            ? stock.toInt().toString()
+            : stock.toStringAsFixed(2);
+        throw HesabatiException('الكمية المتوفرة $available فقط');
+      }
+      final price = (unitPrice ?? ((item['sale_price'] as num?) ?? 0).toDouble()).toDouble();
+      final unitCost = ((item['purchase_price'] as num?) ?? 0).toDouble();
+      if (!price.isFinite || price < 0) {
+        throw const HesabatiException('سعر البيع غير صالح');
+      }
+      final amount = _r2(qty * price);
+      final cost = _r2(qty * unitCost);
+      final paid = _r2(received ?? amount);
+      if (paid < 0) throw const HesabatiException('المقبوض لا يمكن أن يكون سالباً');
+      if (paid > amount + 0.005) {
+        throw const HesabatiException('المقبوض أكبر من قيمة البيع');
+      }
+      final payload = jsonEncode(<String, Object?>{
+        'amount': amount,
+        'cost': cost,
+        'received': paid,
+        'price': _r2(price),
+        'note': note,
+        'date': date,
+      });
+      final after = _r2(stock - qty);
+      moveUuid = await _insertMove(
+        txn,
+        goodsUuid: goodsUuid,
+        delta: -_r2(qty),
+        qtyAfter: after,
+        reason: '${GoodsSale.reasonPrefix}$payload',
+        now: now,
+      );
+      await txn.update(
+        'goods_items',
+        <String, Object?>{
+          'qty': after,
+          'status': after > 0 ? 'available' : 'out',
+          'updated_at': now,
+        },
+        where: 'uuid = ? AND owner_uid = ?',
+        whereArgs: <Object?>[goodsUuid, ownerUid],
+      );
+      final itemAfter = await _itemById(txn, goodsUuid);
+      await service.audit(txn, 'goods_items', 'sale', goodsUuid);
+      if (itemAfter != null) {
+        await _rec.record(
+          txn,
+          entity: entityItems,
+          entityKey: goodsUuid,
+          type: OpType.update,
+          before: item,
+          after: itemAfter,
+        );
+      }
+    });
+    return moveUuid;
+  }
+
+  /// كل المبيعات المسجّلة (اختياريّاً ضمن فترة) — للتقارير وحساب الربح.
+  Future<List<GoodsSale>> sales({String? from, String? to}) async {
+    _requireOwner();
+    final db = await service.database;
+    final where = <String>['owner_uid = ?', "reason LIKE ?"];
+    final args = <Object?>[ownerUid, '${GoodsSale.reasonPrefix}%'];
+    if (from != null && to != null) {
+      where.add('substr(created_at, 1, 10) BETWEEN ? AND ?');
+      args..add(from)..add(to);
+    }
+    final rows = await db.query(
+      'goods_stock_moves',
+      where: where.join(' AND '),
+      whereArgs: args,
+      orderBy: 'created_at DESC',
+      limit: 2000,
+    );
+    return rows.map(GoodsStockMove.fromRow).map(GoodsSale.parse).whereType<GoodsSale>().toList();
+  }
+
   Future<void> updateQty(String goodsUuid, double newQty, {String? reason}) async {
     _requireOwner();
     if (!newQty.isFinite || newQty < 0) {
@@ -780,7 +948,7 @@ class GoodsRepository {
     return rows.isEmpty ? null : rows.first;
   }
 
-  Future<void> _insertMove(
+  Future<String> _insertMove(
     DatabaseExecutor txn, {
     required String goodsUuid,
     required double delta,
@@ -806,5 +974,6 @@ class GoodsRepository {
       type: OpType.insert,
       after: row,
     );
+    return uuid;
   }
 }
