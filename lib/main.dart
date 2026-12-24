@@ -6,10 +6,12 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'core/error_boundary.dart';
 import 'core/formatters.dart';
 import 'core/i18n.dart';
+import 'core/preview.dart';
 import 'core/theme.dart';
 import 'data/app_database.dart';
 import 'data/db_key_store.dart';
 import 'data/auth_repository.dart';
+import 'data/preview_session.dart';
 import 'sync/account_service.dart';
 import 'sync/cloud_sync_service.dart';
 import 'sync/http_transport.dart';
@@ -21,6 +23,7 @@ import 'ui/auth/login_screen.dart';
 import 'ui/settings/financial_reset_dialog.dart';
 import 'ui/auth/recovery_link_screen.dart';
 import 'ui/main_shell.dart';
+import 'ui/preview/preview_entry_screen.dart';
 import 'ui/widgets.dart';
 
 void main() {
@@ -37,6 +40,8 @@ void main() {
 /// مباشرة، وكي يُعرض خطأ مفهوم إن فشل الإقلاع نفسه.
 Future<void> bootHesabati() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // نسخة المعاينة: لا شبكة إطلاقاً (لا يمكن لمس الإنتاج ولو بالخطأ).
+  if (kPreviewBuild) installPreviewNetworkGuard();
   await ErrorBoundary.install();
   try {
     final dir = await DatabaseService.appDatabasesDirectory();
@@ -184,8 +189,24 @@ class _AuthGateState extends State<_AuthGate> {
   @override
   void initState() {
     super.initState();
-    _restore();
-    _startLinkWatcher();
+    if (kPreviewBuild) {
+      // المعاينة: لا استرجاع جلسة ولا مستمع روابط (لا شبكة ولا OAuth).
+      _checking = false;
+    } else {
+      _restore();
+      _startLinkWatcher();
+    }
+  }
+
+  /// فتح جلسة المعاينة المحلية: حساب محلي + قاعدة محلية، بلا أي شبكة.
+  Future<void> _enterPreview() async {
+    final session = await openPreviewLocalSession(widget.auth);
+    if (!mounted) return;
+    setState(() {
+      _account = session.account;
+      _service = session.service;
+      _checking = false;
+    });
   }
 
   @override
@@ -358,6 +379,10 @@ class _AuthGateState extends State<_AuthGate> {
         onAuthenticated: _onAuthenticated,
         onCancel: () => setState(() => _recoverySession = null),
       );
+    }
+    if (_account == null && kPreviewBuild) {
+      // المعاينة لا تعرض شاشة الدخول السحابية إطلاقاً.
+      return PreviewEntryScreen(onEnter: _enterPreview);
     }
     if (_account == null) {
       final login = LoginScreen(

@@ -739,7 +739,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       _divider(),
                       _sectionTile(context, Icons.palette_rounded, S.langThemeItem, _openLangAndThemeSheet),
                       // نسخة المعاينة لا تفحص تحديثات OTA الرسمية إطلاقاً.
-                      if (!kPreviewBuild) ...<Widget>[
+                      if (!previewActive) ...<Widget>[
                         _divider(),
                         _sectionTile(context, Icons.system_update_rounded, S.checkForUpdatesItem,
                             _busy ? null : () => AppUpdateCoordinator.checkFromSettings(

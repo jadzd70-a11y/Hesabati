@@ -122,7 +122,7 @@ class _MainShellState extends State<MainShell> {
       });
     }
     // نسخة المعاينة لا تتحقق من تحديثات OTA إطلاقاً (لا تُشعر بتحديث رسمي).
-    final shouldAutoCheck = !kPreviewBuild &&
+    final shouldAutoCheck = !previewActive &&
         (widget.autoCheckUpdatesOnStartup ??
             (Platform.isAndroid || widget.updateService != null));
     if (shouldAutoCheck) {
@@ -285,7 +285,7 @@ class _MainShellState extends State<MainShell> {
     // في المعاينة (بلا خادم) نمنح حساب المعاينة المحلي هوية مالك محليّة
     // حتى يمكن تجربة الصفحتين؛ البناء الرسمي لا يتأثر (kPreviewBuild = false).
     final ownerUid =
-        widget.cloud?.ownerUid ?? (kPreviewBuild ? previewOwnerUid(widget.account.id.toString()) : null);
+        widget.cloud?.ownerUid ?? (previewActive ? previewOwnerUid(widget.account.id.toString()) : null);
     final isOwner = ownerUid != null;
     return Scaffold(
       backgroundColor: nightOf(context) ? kNightBg : kIvory,
@@ -361,7 +361,7 @@ class _MainShellState extends State<MainShell> {
         return CustomScrollView(
           slivers: [
             SliverToBoxAdapter(child: _buildHeader()),
-            if (kPreviewBuild)
+            if (previewActive)
               SliverToBoxAdapter(
                 child: Container(
                   margin: const EdgeInsets.fromLTRB(14, 10, 14, 0),

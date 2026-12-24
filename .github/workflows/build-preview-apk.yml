@@ -79,6 +79,7 @@ jobs:
           flutter test \
             test/owner_screens_design_test.dart \
             test/owner_accounting_test.dart \
+            test/preview_mode_test.dart \
             test/owner_access_test.dart \
             test/owner_plates_test.dart \
             test/owner_goods_test.dart \
