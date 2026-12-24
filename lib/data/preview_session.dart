@@ -34,7 +34,9 @@ Future<PreviewLocalSession> openPreviewLocalSession(AuthRepository auth) async {
     );
     final created = result.account;
     if (created == null) {
-      throw HesabatiException('تعذّر إنشاء حساب المعاينة المحلي: ${result.error}');
+      throw HesabatiException(
+        'تعذّر إنشاء حساب المعاينة المحلي: ${result.errorCode?.name}',
+      );
     }
     account = created;
   }

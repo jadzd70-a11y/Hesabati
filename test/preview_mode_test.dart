@@ -15,7 +15,6 @@ import 'package:hesabati/ui/owner/plates_screen.dart';
 import 'package:hesabati/ui/preview/preview_entry_screen.dart';
 import 'package:hesabati/ui/reports/reports_screen.dart';
 import 'package:hesabati/ui/widgets.dart';
-import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 /// R55 — وضع المعاينة المحلي:
