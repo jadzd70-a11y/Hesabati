@@ -89,15 +89,20 @@ jobs:
       - name: Generate isolated preview keystore (never the official key)
         run: |
           set -euo pipefail
-          PW="$(head -c 32 /dev/urandom | tr -dc 'A-Za-z0-9' | head -c 24)"
+          PW="$(openssl rand -hex 12)"
+          if [ ${#PW} -lt 12 ]; then echo "::error::failed to generate preview password"; exit 1; fi
           echo "PREVIEW_PW=${PW}" >> "${GITHUB_ENV}"
-          keytool -genkeypair -v \
-            -keystore android/preview.jks \
-            -storetype JKS \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -alias preview \
-            -storepass "${PW}" -keypass "${PW}" \
-            -dname "CN=Hesabati Preview,O=Hesabati,L=Fes,C=MA" >/dev/null 2>&1
+          if ! keytool -genkeypair -v \
+              -keystore android/preview.jks \
+              -storetype JKS \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -alias preview \
+              -storepass "${PW}" -keypass "${PW}" \
+              -dname "CN=Hesabati Preview,O=Hesabati,L=Fes,C=MA" 2>&1 | tail -5; then
+            echo "::error::keytool failed to generate the preview keystore"
+            exit 1
+          fi
+          test -s android/preview.jks || { echo "::error::preview.jks missing"; exit 1; }
           cat > android/key.properties <<EOF
           storePassword=${PW}
           keyPassword=${PW}
