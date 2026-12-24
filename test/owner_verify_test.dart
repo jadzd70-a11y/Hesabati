@@ -124,13 +124,15 @@ void main() {
 
     test('جلسة حساب آخر على نفس الجهاز لا ترى شيئاً', () async {
       server.ownerIdentityUserId = 'owner-uid';
+      // الجلسة الحالية على الخادم تخصّ حساباً آخر (لا صف له في owner_identities).
+      server.userId = 'someone-else';
       final db = await device('f');
       final database = await db.database;
       await OwnerAccess.bind(database, 'owner-uid');
 
-      // الهوية الآن حساب مختلف: الدالة تُرجع false، والجدول لا يُرجع صفّه.
+      // الدالة تُرجع false، والجدول يعيد صف المالك الحقيقي ≠ هوية الجلسة.
       final status = await OwnerService(rest: rest, service: db)
-          .verify(userId: 'other-uid', accessToken: 'tok');
+          .verify(userId: 'someone-else', accessToken: 'tok');
 
       expect(status.isOwner, isFalse);
       expect(await OwnerAccess.boundOwner(database), isNull);
