@@ -1,0 +1,18 @@
+{
+  "appName": "Hesabati",
+  "packageId": "ma.hesabati.app",
+  "versionName": "1.2.5",
+  "versionCode": 25,
+  "minSupportedVersionCode": 1,
+  "releaseDate": "2026-12-24",
+  "apkUrl": "https://github.com/jadzd70-a11y/Hesabati/releases/download/v1.2.5%2B25/hesabati-v1.2.5+25-arm64-release.apk",
+  "apkSizeBytes": 36128990,
+  "sha256": "0C93AF954839FFA5C9D4DC9B6A8ED45C70FF0DFA3586225D6998CD0AD3D1750C",
+  "signingCertSha256": "B91D461A5187F748EBABC4BC76F625B3817C8907D22BA4A8A4ED77AD4A9A5A04",
+  "changelogAr": [
+    "تحسينات في الأداء والأمان ودعم التحديث المباشر من داخل التطبيق"
+  ],
+  "changelogFr": [
+    "Améliorations de sécurité et prise en charge des mises à jour directes"
+  ]
+}
