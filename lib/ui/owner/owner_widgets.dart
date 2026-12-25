@@ -580,7 +580,31 @@ class MoroccanPlateBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final plate = vehicle == PlateVehicle.motorcycle ? _moto() : _car();
+    Widget plate = vehicle == PlateVehicle.motorcycle ? _moto() : _car();
+    final logo = _logoBytes;
+    if (plateLogo && logo != null) {
+      plate = Stack(
+        clipBehavior: Clip.none,
+        children: <Widget>[
+          plate,
+          PositionedDirectional(
+            top: compact ? 3 : 4,
+            start: compact ? 3 : 4,
+            child: Container(
+              width: compact ? 15 : 19,
+              height: compact ? 15 : 19,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: kWhite,
+                border: Border.all(color: _ink, width: 1),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: Image.memory(logo, fit: BoxFit.cover, gaplessPlayback: true),
+            ),
+          ),
+        ],
+      );
+    }
     if (cage == PlateCage.none) return plate;
     return _withCage(context, plate);
   }
@@ -640,7 +664,6 @@ class MoroccanPlateBadge extends StatelessWidget {
   }
 
   Widget _maBox({required double width, required double height}) {
-    final logo = _logoBytes;
     return Container(
       width: width,
       height: height,
@@ -648,29 +671,18 @@ class MoroccanPlateBadge extends StatelessWidget {
         border: BorderDirectional(end: BorderSide(color: _ink, width: 1.6)),
       ),
       alignment: Alignment.center,
-      child: plateLogo && logo != null
-          ? Padding(
-              padding: const EdgeInsets.all(2),
-              child: Image.memory(
-                logo,
-                width: width,
-                height: height,
-                fit: BoxFit.contain,
-                gaplessPlayback: true,
-              ),
-            )
-          : FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(
-                'MA',
-                style: TextStyle(
-                  fontSize: compact ? 11 : 14,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: 0.4,
-                  color: _ink,
-                ),
-              ),
-            ),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Text(
+          'MA',
+          style: TextStyle(
+            fontSize: compact ? 11 : 14,
+            fontWeight: FontWeight.w900,
+            letterSpacing: 0.4,
+            color: _ink,
+          ),
+        ),
+      ),
     );
   }
 
