@@ -8,6 +8,7 @@ import '../../core/theme.dart';
 import '../../data/app_database.dart';
 import '../../data/goods_repository.dart';
 import '../design/adaptive.dart';
+import '../widgets.dart';
 import 'goods_detail_screen.dart';
 import 'goods_forms.dart';
 import 'owner_strings.dart';
@@ -47,7 +48,6 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
   GoodsStats _stats = GoodsStats.empty;
   num _salesValue = 0;
   bool _loading = true;
-  bool _searchOpen = false;
   _StockFilter _filter = _StockFilter.all;
   String? _error;
   int _seq = 0;

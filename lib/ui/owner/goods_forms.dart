@@ -7,7 +7,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/formatters.dart';
-import '../../core/theme.dart';
 import '../../data/goods_repository.dart';
 import '../../data/owner_access.dart';
 import '../design/adaptive.dart';
@@ -162,7 +161,7 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
 
   Future<void> _pickImages() async {
     try {
-      final result = await FilePicker.pickFiles(type: FileType.image, allowMultiple: true);
+      final result = await FilePicker.pickFiles(type: FileType.image);
       if (result.isEmpty) return;
       final picked = <GoodsImageInput>[];
       for (final f in result) {
@@ -410,7 +409,7 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
                       ),
                       Positioned(
                         top: 2,
-                        end: 2,
+                        right: 2,
                         child: GestureDetector(
                           onTap: () => setState(() => _newImages.removeAt(i)),
                           child: Container(
@@ -616,7 +615,7 @@ class _GoodsCategoriesSheetState extends State<GoodsCategoriesSheet> {
           builder: (_) => CategoryPickerSheet(
             tree: _tree,
             title: ot('نقل السلع إلى صنف', 'Déplacer les articles vers'),
-            excludeUuids: ids,
+            excludeUuids: ids.toSet(),
           ),
         );
         if (moveTo == null) return;
