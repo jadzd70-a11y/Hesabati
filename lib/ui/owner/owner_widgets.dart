@@ -563,14 +563,20 @@ class MoroccanPlateBadge extends StatelessWidget {
         children: <Widget>[
           const Icon(Icons.star_rounded, size: 8, color: kWhite),
           if (pfx.isNotEmpty)
-            Text(
-              pfx,
-              textDirection: TextDirection.ltr,
-              style: const TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w900,
-                height: 1.05,
-                color: kWhite,
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 2),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  pfx,
+                  textDirection: TextDirection.ltr,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w900,
+                    height: 1.05,
+                    color: kWhite,
+                  ),
+                ),
               ),
             ),
         ],
@@ -590,17 +596,22 @@ class MoroccanPlateBadge extends StatelessWidget {
         textDirection: TextDirection.ltr,
         children: <Widget>[
           Expanded(
-            child: Center(
-              child: Text(
-                d,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textDirection: TextDirection.ltr,
-                style: TextStyle(
-                  fontSize: (d.length > 5 ? 13 : 15) * (compact ? 0.92 : 1),
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: 0.6,
-                  color: appText(context),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 3),
+              child: Center(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    d,
+                    maxLines: 1,
+                    textDirection: TextDirection.ltr,
+                    style: TextStyle(
+                      fontSize: (d.length > 5 ? 13 : 15) * (compact ? 0.92 : 1),
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 0.6,
+                      color: appText(context),
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -608,17 +619,22 @@ class MoroccanPlateBadge extends StatelessWidget {
           if (l.isNotEmpty) ...<Widget>[
             Container(width: 1, height: h - 16, color: appBorder(context)),
             SizedBox(
-              width: compact ? 20 : 24,
-              child: Center(
-                child: Text(
-                  l,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: compact ? 9.5 : 11,
-                    fontWeight: FontWeight.w900,
-                    color: appText(context),
+              width: compact ? 26 : 32,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 2),
+                child: Center(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      l,
+                      maxLines: 1,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: compact ? 9.5 : 11,
+                        fontWeight: FontWeight.w900,
+                        color: appText(context),
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -648,29 +664,33 @@ class MoroccanPlateBadge extends StatelessWidget {
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: <Widget>[
-                  Text(
-                    d,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textDirection: TextDirection.ltr,
-                    style: TextStyle(
-                      fontSize: (d.length > 5 ? 12 : compact ? 14 : 16),
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: 0.5,
-                      color: appText(context),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      d,
+                      maxLines: 1,
+                      textDirection: TextDirection.ltr,
+                      style: TextStyle(
+                        fontSize: (d.length > 5 ? 12 : compact ? 14 : 16),
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 0.5,
+                        color: appText(context),
+                      ),
                     ),
                   ),
                   const SizedBox(height: 2),
                   Container(height: 1, width: double.infinity, color: appBorder(context)),
                   const SizedBox(height: 2),
-                  Text(
-                    l.isEmpty ? '—' : l,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: compact ? 8 : 9,
-                      fontWeight: FontWeight.w800,
-                      color: appMuted(context),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      l.isEmpty ? '—' : l,
+                      maxLines: 1,
+                      style: TextStyle(
+                        fontSize: compact ? 8 : 9,
+                        fontWeight: FontWeight.w800,
+                        color: appMuted(context),
+                      ),
                     ),
                   ),
                 ],

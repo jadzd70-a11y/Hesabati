@@ -520,6 +520,16 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
                         fontSize: 12, fontWeight: FontWeight.w900, color: appText(c)),
                   ),
                 ),
+                if (g.category.trim().isNotEmpty) ...<Widget>[
+                  const SizedBox(height: 1),
+                  Text(
+                    g.category,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontSize: 8.5, fontWeight: FontWeight.w800, color: appMuted(c)),
+                  ),
+                ],
                 const SizedBox(height: 3),
                 Text(
                   fmtMoney(g.salePrice),
