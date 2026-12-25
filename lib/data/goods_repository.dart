@@ -559,7 +559,6 @@ class GoodsRepository {
     final clean = name.trim();
     if (clean.isEmpty) throw const HesabatiException('اسم التصنيف مطلوب');
     final db = await service.database;
-    final now = DateTime.now().toIso8601String();
     await db.transaction((txn) async {
       final before = await txn.query('goods_categories',
           where: 'uuid = ? AND owner_uid = ?', whereArgs: <Object?>[uuid, ownerUid], limit: 1);

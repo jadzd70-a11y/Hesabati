@@ -382,6 +382,7 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
                 child: OwnerChip(
                   label: ot('إدارة التصنيفات', 'Gérer les catégories'),
                   icon: Icons.account_tree_rounded,
+                  active: false,
                   onTap: _openCategories,
                 ),
               ),
@@ -1042,7 +1043,7 @@ class _GoodsCategoriesSheetState extends State<GoodsCategoriesSheet> {
     }
   }
 
-  Future<void> _promptName({required String title, String initial = ''}) async {
+  Future<String?> _promptName({required String title, String initial = ''}) async {
     final ctrl = TextEditingController(text: initial);
     final name = await showDialog<String>(
       context: context,
@@ -1054,7 +1055,10 @@ class _GoodsCategoriesSheetState extends State<GoodsCategoriesSheet> {
           decoration: InputDecoration(hintText: ot('اسم التصنيف', 'Nom de la catégorie')),
         ),
         actions: <Widget>[
-          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: Text(OS.cancel)),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(ot('إلغاء', 'Annuler')),
+          ),
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
             child: Text(ot('حفظ', 'Enregistrer')),
