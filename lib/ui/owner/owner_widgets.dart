@@ -587,9 +587,9 @@ class MoroccanPlateBadge extends StatelessWidget {
         clipBehavior: Clip.none,
         children: <Widget>[
           plate,
-          PositionedDirectional(
-            top: compact ? 3 : 4,
-            start: compact ? 3 : 4,
+          Positioned(
+            top: compact ? -4 : -5,
+            left: compact ? -4 : -5,
             child: Container(
               width: compact ? 15 : 19,
               height: compact ? 15 : 19,
