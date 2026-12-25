@@ -7,6 +7,8 @@
 ///   داخل نفس المعاملة، فيصل إلى السحابة ولا يضيع بعد إعادة التثبيت.
 library;
 
+import 'dart:convert';
+
 import 'package:sqflite/sqflite.dart';
 
 import '../core/ids.dart';
@@ -49,7 +51,8 @@ enum PlateVehicle {
 enum PlateCage {
   none, // بدون كاج
   carNormal, // كاج عادي للسيارة
-  motorcycleNormal; // كاج عادي للدراجة النارية
+  motorcycleNormal, // كاج عادي للدراجة النارية
+  logo; // كاج بلوغو (يستعمل اللوغو المختار)
 
   static PlateCage parse(Object? raw) {
     for (final c in PlateCage.values) {
@@ -58,10 +61,25 @@ enum PlateCage {
     return PlateCage.none;
   }
 
-  /// الكاجات المقترحة لنوع مركبة معيّن (مع إبقاء أي قيمة أخرى محفوظة).
-  static List<PlateCage> forVehicle(PlateVehicle vehicle) => vehicle == PlateVehicle.car
-      ? const <PlateCage>[PlateCage.none, PlateCage.carNormal]
-      : const <PlateCage>[PlateCage.none, PlateCage.motorcycleNormal];
+  /// الكاجات المعروضة لنوع مركبة معيّن. القائمة قابلة للتوسيع مستقبلاً.
+  static List<PlateCage> forVehicle(PlateVehicle vehicle) => <PlateCage>[
+        PlateCage.none,
+        vehicle == PlateVehicle.car ? PlateCage.carNormal : PlateCage.motorcycleNormal,
+        PlateCage.logo,
+      ];
+}
+
+/// نوع اللوحة: عادية أو بلوغو (تحمل صورة/لوغو).
+enum PlateKind {
+  normal,
+  logo;
+
+  static PlateKind parse(Object? raw) {
+    for (final k in PlateKind.values) {
+      if (k.name == raw) return k;
+    }
+    return PlateKind.normal;
+  }
 }
 
 /// حالة الأداء — مشتقّة من المقارنة بين المدفوع والإجمالي.
@@ -113,6 +131,19 @@ class PlateJob {
   /// هل تتضمّن العملية خدمة التركيب؟
   final bool installation;
 
+  /// نوع اللوحة (عادية/بلوغو) + الحروف اللاتينية المرافقة للحروف العربية.
+  final PlateKind plateKind;
+  final String plateLatin;
+
+  /// اللوغو المستعمل (لوحة/كاج) — فارغ = بلا لوغو.
+  final String logoUuid;
+
+  /// تكلفة المواد المستهلكة من المخزون (لقطة وقت الحفظ).
+  final double materialsCost;
+
+  /// هل سُمح صراحةً باستهلاك أكبر من المتوفر؟
+  final bool allowNegative;
+
   const PlateJob({
     required this.uuid,
     required this.date,
@@ -133,6 +164,11 @@ class PlateJob {
     this.platePrefecture = '',
     this.cage = PlateCage.none,
     this.installation = false,
+    this.plateKind = PlateKind.normal,
+    this.plateLatin = '',
+    this.logoUuid = '',
+    this.materialsCost = 0,
+    this.allowNegative = false,
   });
 
   /// الأرقام المعروضة: الحقل الصريح، وإلا أول مجموعة أرقام من رقم اللوحة.
@@ -174,6 +210,11 @@ class PlateJob {
       platePrefecture: row['plate_prefecture'] as String? ?? '',
       cage: PlateCage.parse(row['cage']),
       installation: ((row['installation'] as num?) ?? 0) != 0,
+      plateKind: PlateKind.parse(row['plate_kind']),
+      plateLatin: row['plate_latin'] as String? ?? '',
+      logoUuid: row['logo_uuid'] as String? ?? '',
+      materialsCost: ((row['materials_cost'] as num?) ?? 0).toDouble(),
+      allowNegative: ((row['allow_negative'] as num?) ?? 0) != 0,
     );
   }
 }
@@ -226,6 +267,16 @@ class PlateJobDraft {
   final PlateCage cage;
   final bool installation;
 
+  final PlateKind plateKind;
+  final String plateLatin;
+  final String logoUuid;
+
+  /// مواد مستهلكة من مخزون السلع (تُخصم عند الحفظ بفارق آمن).
+  final List<PlateMaterialDraft> materials;
+
+  /// السماح الصريح باستهلاك أكبر من المتوفر (مخزون سالب).
+  final bool allowNegative;
+
   const PlateJobDraft({
     required this.date,
     required this.customerName,
@@ -241,6 +292,11 @@ class PlateJobDraft {
     this.platePrefecture = '',
     this.cage = PlateCage.none,
     this.installation = false,
+    this.plateKind = PlateKind.normal,
+    this.plateLatin = '',
+    this.logoUuid = '',
+    this.materials = const <PlateMaterialDraft>[],
+    this.allowNegative = false,
   });
 
   /// رقم اللوحة الموحّد المعروض والمحفوظ: «الأرقام | العمالة» أو الحروف بينهما.
@@ -252,6 +308,92 @@ class PlateJobDraft {
     if (platePrefecture.trim().isNotEmpty) parts.add(platePrefecture.trim());
     return parts.join(' | ');
   }
+}
+
+/// مادة مستهلكة في عملية ترقيم (من مخزون السلع).
+class PlateMaterial {
+  final String uuid;
+  final String jobUuid;
+  final String goodsUuid;
+  final String name;
+  final double qty;
+  final double unitCost;
+  final String createdAt;
+
+  const PlateMaterial({
+    required this.uuid,
+    required this.jobUuid,
+    required this.goodsUuid,
+    required this.name,
+    required this.qty,
+    required this.unitCost,
+    required this.createdAt,
+  });
+
+  double get cost => _r2(qty * unitCost);
+
+  factory PlateMaterial.fromRow(Map<String, Object?> row) => PlateMaterial(
+        uuid: row['uuid'] as String? ?? '',
+        jobUuid: row['job_uuid'] as String? ?? '',
+        goodsUuid: row['goods_uuid'] as String? ?? '',
+        name: row['name'] as String? ?? '',
+        qty: ((row['qty'] as num?) ?? 0).toDouble(),
+        unitCost: ((row['unit_cost'] as num?) ?? 0).toDouble(),
+        createdAt: row['created_at'] as String? ?? '',
+      );
+}
+
+/// مدخل مادة في النموذج (منتج من المخزون + كمية).
+class PlateMaterialDraft {
+  final String goodsUuid;
+  final double qty;
+  const PlateMaterialDraft({required this.goodsUuid, required this.qty});
+}
+
+/// لوغو محفوظ (صورة) يُستعمل في اللوحة أو الكاج.
+class PlateLogo {
+  final String uuid;
+  final String name;
+  final String dataB64;
+  final String mime;
+  final bool isDefaultCar;
+  final bool isDefaultMoto;
+  final String createdAt;
+
+  const PlateLogo({
+    required this.uuid,
+    required this.name,
+    required this.dataB64,
+    this.mime = 'image/png',
+    this.isDefaultCar = false,
+    this.isDefaultMoto = false,
+    required this.createdAt,
+  });
+
+  factory PlateLogo.fromRow(Map<String, Object?> row) => PlateLogo(
+        uuid: row['uuid'] as String? ?? '',
+        name: row['name'] as String? ?? '',
+        dataB64: row['data_b64'] as String? ?? '',
+        mime: row['mime'] as String? ?? 'image/png',
+        isDefaultCar: ((row['is_default_car'] as num?) ?? 0) != 0,
+        isDefaultMoto: ((row['is_default_moto'] as num?) ?? 0) != 0,
+        createdAt: row['created_at'] as String? ?? '',
+      );
+}
+
+/// اقتراح سعر من تكلفة المواد + هامش.
+class PlatePriceQuote {
+  final double materialsCost;
+  final double labor;
+  final double marginPercent;
+  const PlatePriceQuote({
+    required this.materialsCost,
+    required this.labor,
+    required this.marginPercent,
+  });
+
+  double get subtotal => _r2(materialsCost + labor);
+  double get suggested => _r2(subtotal * (1 + marginPercent / 100));
 }
 
 class PlateStats {
@@ -288,6 +430,10 @@ class PlatesRepository {
 
   static const String entityJobs = 'plate_jobs';
   static const String entityPayments = 'plate_payments';
+  static const String entityMaterials = 'plate_materials';
+  static const String entityLogos = 'plate_logos';
+  static const String entityGoodsItems = 'goods_items';
+  static const String entityGoodsMoves = 'goods_stock_moves';
 
   void _requireOwner() {
     if (ownerUid == null || ownerUid!.isEmpty) {
@@ -441,6 +587,10 @@ class PlatesRepository {
       'plate_prefecture': d.platePrefecture.trim(),
       'cage': d.cage.name,
       'installation': d.installation ? 1 : 0,
+      'plate_kind': d.plateKind.name,
+      'plate_latin': d.plateLatin.trim(),
+      'logo_uuid': d.logoUuid.trim(),
+      'allow_negative': d.allowNegative ? 1 : 0,
       'quality': d.quality.name,
       'total': total,
       'paid': p,
@@ -474,14 +624,32 @@ class PlatesRepository {
           now: now,
         );
       }
-      await service.audit(txn, 'plate_jobs', 'create', draft.plateNo);
-      await _rec.record(
+      // مواد من المخزون: خصم بفارق آمن (لا خصم مزدوج) داخل نفس المعاملة.
+      final cost = await _applyMaterials(
         txn,
-        entity: entityJobs,
-        entityKey: uuid,
-        type: OpType.insert,
-        after: _jobRow(uuid: uuid, d: draft, paid: draft.paid, now: now),
+        jobUuid: uuid,
+        next: draft.materials,
+        allowNegative: draft.allowNegative,
+        jobLabel: draft.composedPlateNo,
+        now: now,
       );
+      await txn.update(
+        'plate_jobs',
+        <String, Object?>{'materials_cost': cost},
+        where: 'uuid = ? AND owner_uid = ?',
+        whereArgs: <Object?>[uuid, ownerUid],
+      );
+      await service.audit(txn, 'plate_jobs', 'create', draft.composedPlateNo);
+      final saved = await _jobById(txn, uuid);
+      if (saved != null) {
+        await _rec.record(
+          txn,
+          entity: entityJobs,
+          entityKey: uuid,
+          type: OpType.insert,
+          after: saved,
+        );
+      }
     });
     return uuid;
   }
@@ -512,9 +680,18 @@ class PlatesRepository {
         now: now,
         createdAt: before['created_at'] as String?,
       );
+      final cost = await _applyMaterials(
+        txn,
+        jobUuid: uuid,
+        next: draft.materials,
+        allowNegative: draft.allowNegative,
+        jobLabel: draft.composedPlateNo,
+        now: now,
+      );
+      row['materials_cost'] = cost;
       await txn.update('plate_jobs', row,
           where: 'uuid = ? AND owner_uid = ?', whereArgs: <Object?>[uuid, ownerUid]);
-      await service.audit(txn, 'plate_jobs', 'update', draft.plateNo);
+      await service.audit(txn, 'plate_jobs', 'update', draft.composedPlateNo);
       await _rec.record(
         txn,
         entity: entityJobs,
@@ -538,6 +715,15 @@ class PlatesRepository {
         limit: 1,
       );
       if (existing.isEmpty) return;
+      // إرجاع المواد إلى المخزون قبل الحذف (لا يبقى أي خصم معلّق).
+      await _applyMaterials(
+        txn,
+        jobUuid: uuid,
+        next: const <PlateMaterialDraft>[],
+        allowNegative: true,
+        jobLabel: existing.first['plate_no'] as String? ?? '',
+        now: DateTime.now().toIso8601String(),
+      );
       final pays = await txn.query(
         'plate_payments',
         where: 'job_uuid = ? AND owner_uid = ?',
@@ -650,6 +836,333 @@ class PlatesRepository {
           after: after,
         );
       }
+    });
+  }
+
+  // ---------------- مواد من المخزون ----------------
+
+  /// مواد عملية الترقيم (لقطة الاسم والتكلفة وقت الاستهلاك).
+  Future<List<PlateMaterial>> materials(String jobUuid) async {
+    _requireOwner();
+    final db = await service.database;
+    final rows = await db.query(
+      'plate_materials',
+      where: 'job_uuid = ? AND owner_uid = ?',
+      whereArgs: <Object?>[jobUuid, ownerUid],
+      orderBy: 'created_at ASC',
+    );
+    return rows.map(PlateMaterial.fromRow).toList(growable: false);
+  }
+
+  /// تطبيق فروق المواد: خصم الفارق فقط، وإرجاع ما أُزيل، بحيث لا يتكرر الخصم
+  /// عند التعديل أو إعادة المزامنة. يعيد تكلفة المواد الإجمالية.
+  Future<double> _applyMaterials(
+    DatabaseExecutor txn, {
+    required String jobUuid,
+    required List<PlateMaterialDraft> next,
+    required bool allowNegative,
+    required String jobLabel,
+    required String now,
+  }) async {
+    final existing = await txn.query(
+      'plate_materials',
+      where: 'job_uuid = ? AND owner_uid = ?',
+      whereArgs: <Object?>[jobUuid, ownerUid],
+    );
+    final old = <String, Map<String, Object?>>{
+      for (final row in existing) (row['goods_uuid'] as String? ?? ''): row,
+    };
+    final nextQty = <String, double>{};
+    for (final m in next) {
+      if (!m.qty.isFinite || m.qty <= 0) continue;
+      final key = m.goodsUuid.trim();
+      if (key.isEmpty) continue;
+      nextQty[key] = (nextQty[key] ?? 0) + m.qty;
+    }
+
+    // إرجاع الزائد أو إزالة المادة بالكامل.
+    for (final entry in old.entries) {
+      final oldQty = ((entry.value['qty'] as num?) ?? 0).toDouble();
+      final newQty = nextQty[entry.key] ?? 0;
+      if (newQty >= oldQty - 0.0001) continue;
+      await _adjustGoods(
+        txn,
+        goodsUuid: entry.key,
+        delta: _r2(oldQty - newQty),
+        allowNegative: true,
+        reason: 'إرجاع مواد ترقيم: $jobLabel',
+        now: now,
+      );
+    }
+
+    // خصم الفارق الإضافي فقط.
+    for (final entry in nextQty.entries) {
+      final oldQty = ((old[entry.key]?['qty'] as num?) ?? 0).toDouble();
+      final add = _r2(entry.value - oldQty);
+      if (add <= 0.0001) continue;
+      await _adjustGoods(
+        txn,
+        goodsUuid: entry.key,
+        delta: -add,
+        allowNegative: allowNegative,
+        reason: 'استهلاك ترقيم: $jobLabel',
+        now: now,
+      );
+    }
+
+    var cost = 0.0;
+    for (final entry in nextQty.entries) {
+      final item = await _goodsRow(txn, entry.key);
+      if (item == null) throw const HesabatiException('المادة المختارة غير موجودة في المخزون');
+      final name = item['name'] as String? ?? '';
+      final unit = ((item['purchase_price'] as num?) ?? 0).toDouble();
+      cost += entry.value * unit;
+      final row = old[entry.key];
+      if (row == null) {
+        await txn.insert('plate_materials', <String, Object?>{
+          'uuid': uuidV4(),
+          'owner_uid': ownerUid,
+          'job_uuid': jobUuid,
+          'goods_uuid': entry.key,
+          'name': name,
+          'qty': _r2(entry.value),
+          'unit_cost': unit,
+          'created_at': now,
+        });
+      } else {
+        await txn.update(
+          'plate_materials',
+          <String, Object?>{'name': name, 'qty': _r2(entry.value), 'unit_cost': unit},
+          where: 'uuid = ? AND owner_uid = ?',
+          whereArgs: <Object?>[row['uuid'], ownerUid],
+        );
+      }
+    }
+
+    for (final entry in old.entries) {
+      if (nextQty.containsKey(entry.key)) continue;
+      await txn.delete(
+        'plate_materials',
+        where: 'uuid = ? AND owner_uid = ?',
+        whereArgs: <Object?>[entry.value['uuid'], ownerUid],
+      );
+    }
+
+    return _r2(cost);
+  }
+
+  Future<Map<String, Object?>?> _goodsRow(DatabaseExecutor txn, String uuid) async {
+    final rows = await txn.query(
+      'goods_items',
+      where: 'uuid = ? AND owner_uid = ?',
+      whereArgs: <Object?>[uuid, ownerUid],
+      limit: 1,
+    );
+    return rows.isEmpty ? null : rows.first;
+  }
+
+  /// تعديل كمية سلعة من المخزون مع حركة مخزون مسجّلة (خصم أو إرجاع).
+  Future<void> _adjustGoods(
+    DatabaseExecutor txn, {
+    required String goodsUuid,
+    required double delta,
+    required bool allowNegative,
+    required String reason,
+    required String now,
+  }) async {
+    final item = await _goodsRow(txn, goodsUuid);
+    if (item == null) throw const HesabatiException('المادة غير موجودة في المخزون');
+    final qty = ((item['qty'] as num?) ?? 0).toDouble();
+    final after = _r2(qty + delta);
+    final name = item['name'] as String? ?? '';
+    if (after < -0.0001 && !allowNegative) {
+      throw HesabatiException(
+        'الكمية المتوفرة من «$name» لا تكفي (المتوفر ${qty.toStringAsFixed(2)}).',
+      );
+    }
+    final clampAfter = after < 0 ? 0.0 : after;
+    await txn.update(
+      'goods_items',
+      <String, Object?>{
+        'qty': clampAfter,
+        'status': clampAfter > 0 ? 'available' : 'out',
+        'updated_at': now,
+      },
+      where: 'uuid = ? AND owner_uid = ?',
+      whereArgs: <Object?>[goodsUuid, ownerUid],
+    );
+    final moveUuid = uuidV4();
+    final move = <String, Object?>{
+      'uuid': moveUuid,
+      'owner_uid': ownerUid,
+      'goods_uuid': goodsUuid,
+      'delta': delta,
+      'qty_after': clampAfter,
+      'reason': reason,
+      'created_at': now,
+    };
+    await txn.insert('goods_stock_moves', move);
+    // القيمة المطلقة للكمية ⇒ إعادة التطبيق من السحابة لا تُخصم مرتين.
+    final saved = await _goodsRow(txn, goodsUuid);
+    await _rec.record(
+      txn,
+      entity: entityGoodsMoves,
+      entityKey: moveUuid,
+      type: OpType.insert,
+      after: move,
+    );
+    if (saved != null) {
+      await _rec.record(
+        txn,
+        entity: entityGoodsItems,
+        entityKey: goodsUuid,
+        type: OpType.update,
+        before: item,
+        after: saved,
+      );
+    }
+  }
+
+  /// اقتراح سعر من تكلفة المواد + اليد العاملة + الهامش.
+  static PlatePriceQuote quote({
+    required double materialsCost,
+    double labor = 0,
+    double marginPercent = 30,
+  }) =>
+      PlatePriceQuote(materialsCost: materialsCost, labor: labor, marginPercent: marginPercent);
+
+  // ---------------- لوغوهات اللوحة والكاج ----------------
+
+  Future<List<PlateLogo>> logos() async {
+    _requireOwner();
+    final db = await service.database;
+    final rows = await db.query(
+      'plate_logos',
+      where: 'owner_uid = ?',
+      whereArgs: <Object?>[ownerUid],
+      orderBy: 'created_at ASC',
+    );
+    return rows.map(PlateLogo.fromRow).toList(growable: false);
+  }
+
+  Future<PlateLogo?> logo(String uuid) async {
+    _requireOwner();
+    if (uuid.trim().isEmpty) return null;
+    final db = await service.database;
+    final rows = await db.query(
+      'plate_logos',
+      where: 'uuid = ? AND owner_uid = ?',
+      whereArgs: <Object?>[uuid, ownerUid],
+      limit: 1,
+    );
+    return rows.isEmpty ? null : PlateLogo.fromRow(rows.first);
+  }
+
+  /// اللوغو الافتراضي لنوع مركبة (إن وُجد).
+  Future<PlateLogo?> defaultLogo(PlateVehicle vehicle) async {
+    _requireOwner();
+    final db = await service.database;
+    final column = vehicle == PlateVehicle.car ? 'is_default_car' : 'is_default_moto';
+    final rows = await db.query(
+      'plate_logos',
+      where: 'owner_uid = ? AND $column = 1',
+      whereArgs: <Object?>[ownerUid],
+      limit: 1,
+    );
+    return rows.isEmpty ? null : PlateLogo.fromRow(rows.first);
+  }
+
+  Future<String> addLogo({
+    required String name,
+    required List<int> bytes,
+    String mime = 'image/png',
+    bool makeDefault = false,
+    PlateVehicle vehicle = PlateVehicle.car,
+  }) async {
+    _requireOwner();
+    final clean = name.trim();
+    if (clean.isEmpty) throw const HesabatiException('اسم اللوغو مطلوب');
+    if (bytes.isEmpty) throw const HesabatiException('صورة اللوغو فارغة');
+    if (bytes.length > 2 * 1024 * 1024) {
+      throw const HesabatiException('حجم اللوغو كبير (الحد 2 ميغابايت)');
+    }
+    final db = await service.database;
+    final uuid = uuidV4();
+    final now = DateTime.now().toIso8601String();
+    await db.transaction((txn) async {
+      if (makeDefault) {
+        await txn.update(
+          'plate_logos',
+          vehicle == PlateVehicle.car
+              ? <String, Object?>{'is_default_car': 0}
+              : <String, Object?>{'is_default_moto': 0},
+          where: 'owner_uid = ?',
+          whereArgs: <Object?>[ownerUid],
+        );
+      }
+      final row = <String, Object?>{
+        'uuid': uuid,
+        'owner_uid': ownerUid,
+        'name': clean,
+        'data_b64': base64Encode(bytes),
+        'mime': mime,
+        'is_default_car': makeDefault && vehicle == PlateVehicle.car ? 1 : 0,
+        'is_default_moto': makeDefault && vehicle == PlateVehicle.motorcycle ? 1 : 0,
+        'created_at': now,
+      };
+      await txn.insert('plate_logos', row);
+      await _rec.record(txn, entity: entityLogos, entityKey: uuid, type: OpType.insert, after: row);
+      await service.audit(txn, 'plate_logos', 'create', clean);
+    });
+    return uuid;
+  }
+
+  Future<void> renameLogo(String uuid, String name) async {
+    _requireOwner();
+    final clean = name.trim();
+    if (clean.isEmpty) throw const HesabatiException('اسم اللوغو مطلوب');
+    final db = await service.database;
+    await db.transaction((txn) async {
+      final before = await txn.query('plate_logos',
+          where: 'uuid = ? AND owner_uid = ?', whereArgs: <Object?>[uuid, ownerUid], limit: 1);
+      if (before.isEmpty) throw const HesabatiException('اللوغو غير موجود');
+      await txn.update('plate_logos', <String, Object?>{'name': clean},
+          where: 'uuid = ? AND owner_uid = ?', whereArgs: <Object?>[uuid, ownerUid]);
+      await _rec.record(txn, entity: entityLogos, entityKey: uuid, type: OpType.update,
+          before: before.first, after: <String, Object?>{...before.first, 'name': clean});
+    });
+  }
+
+  Future<void> deleteLogo(String uuid) async {
+    _requireOwner();
+    final db = await service.database;
+    await db.transaction((txn) async {
+      final before = await txn.query('plate_logos',
+          where: 'uuid = ? AND owner_uid = ?', whereArgs: <Object?>[uuid, ownerUid], limit: 1);
+      if (before.isEmpty) return;
+      await txn.delete('plate_logos',
+          where: 'uuid = ? AND owner_uid = ?', whereArgs: <Object?>[uuid, ownerUid]);
+      await _rec.record(txn, entity: entityLogos, entityKey: uuid, type: OpType.delete,
+          before: before.first);
+    });
+  }
+
+  /// تعيين لوغو افتراضي (أو إلغاؤه) لنوع مركبة.
+  Future<void> setDefaultLogo(
+    String uuid,
+    PlateVehicle vehicle, {
+    bool value = true,
+  }) async {
+    _requireOwner();
+    final db = await service.database;
+    final column = vehicle == PlateVehicle.car ? 'is_default_car' : 'is_default_moto';
+    await db.transaction((txn) async {
+      if (value) {
+        await txn.update('plate_logos', <String, Object?>{column: 0},
+            where: 'owner_uid = ?', whereArgs: <Object?>[ownerUid]);
+      }
+      await txn.update('plate_logos', <String, Object?>{column: value ? 1 : 0},
+          where: 'uuid = ? AND owner_uid = ?', whereArgs: <Object?>[uuid, ownerUid]);
     });
   }
 

@@ -104,45 +104,54 @@ void main() {
     await tester.pump();
   }
 
-  testWidgets('لوحة الترقيم: العناصر الأساسية للتصميم المعتمد ظاهرة', (tester) async {
+  testWidgets('لوحة الترقيم: المحرّر المرجعي + معاينة اللوحة + سجل العمليات', (tester) async {
     await tester.runAsync(seedPlates);
     await pumpScreen(tester, OwnerPlatesScreen(service: service, ownerUid: 'owner-uid'));
 
     expect(find.byType(OwnerPageHeader), findsOneWidget);
-    expect(find.text('لوحة ترقيم السيارات'), findsOneWidget);
-    expect(find.byType(OwnerStatsStrip), findsOneWidget);
-    expect(find.text('عدد العمليات'), findsOneWidget);
-    expect(find.text('المجموع الكلي'), findsOneWidget);
-    expect(find.text('المقبوض'), findsOneWidget);
-    expect(find.text('المتبقي'), findsOneWidget);
-    expect(find.byType(OwnerPrimaryAction), findsOneWidget);
-    expect(find.text('إضافة عملية جديدة'), findsOneWidget);
-    expect(find.byType(MoroccanPlateBadge), findsNWidgets(2));
-    expect(find.text('12345'), findsOneWidget);
-    expect(find.text('98765'), findsOneWidget);
+    expect(find.text('لوحة الترقيم'), findsOneWidget);
+    // أيقونة الإعدادات ظاهرة في الترويسة.
+    expect(find.byIcon(Icons.settings_rounded), findsOneWidget);
+    // تبويبا المركبة وشكل معاينة اللوحة.
+    expect(find.text('لوحة سيارة'), findsOneWidget);
+    expect(find.text('لوحة دراجة نارية'), findsOneWidget);
+    expect(find.text('معاينة اللوحة'), findsOneWidget);
+    expect(find.byType(MoroccanPlateBadge), findsWidgets);
+    expect(find.text('نوع اللوحة'), findsOneWidget);
+    expect(find.text('الكاج'), findsOneWidget);
+    expect(find.text('كاج بلوغو'), findsWidgets);
+    expect(find.text('خدمة التركيب'), findsOneWidget);
+    expect(find.textContaining('مواد مستعملة من المخزون'), findsWidgets);
+    expect(find.text('حساب السعر'), findsOneWidget);
+    // سجل العمليات يظهر البطاقات.
+    expect(find.text('العمليات المسجّلة'), findsOneWidget);
     expect(find.text('أحمد الزهراوي'), findsOneWidget);
-    expect(find.text('BJ123456'), findsOneWidget);
-    expect(find.textContaining('صباغة فرنسية'), findsWidgets);
-    expect(find.textContaining('إجمالي العمليات: 2'), findsOneWidget);
+    expect(find.text('فاطمة المنصوري'), findsOneWidget);
 
     await closeScreen(tester);
   });
 
-  testWidgets('السلع: شبكة بعمودين + أزرار تعديل/حذف + ملخّص', (tester) async {
+  testWidgets('السلع: أصناف ببطاقات + إحصائيات + أزرار تعديل/حذف', (tester) async {
     await tester.runAsync(seedGoods);
     await pumpScreen(tester, OwnerGoodsScreen(service: service, ownerUid: 'owner-uid'));
 
     expect(find.byType(OwnerPageHeader), findsOneWidget);
+    expect(find.text('السلع'), findsWidgets);
+    // أيقونة الإعدادات + زر إدارة الأصناف.
+    expect(find.byIcon(Icons.settings_rounded), findsOneWidget);
+    expect(find.textContaining('إدارة الأصناف'), findsWidgets);
+    // أصناف افتراضية ظاهرة كبطاقات.
+    expect(find.textContaining('المفاتيح ولوازمها'), findsWidgets);
+    expect(find.textContaining('الأقفال والحدادة'), findsWidgets);
+    // السلع تظهر مع أزرار تعديل/حذف.
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    });
+    await tester.pump(const Duration(milliseconds: 80));
     expect(find.text('هاتف سامسونغ A55'), findsOneWidget);
     expect(find.text('غسالة أوتوماتيكية'), findsOneWidget);
-    expect(find.textContaining('5 500'), findsOneWidget);
-    expect(find.text('متوفر'), findsWidgets);
-    expect(find.text('مخزون منخفض'), findsWidgets);
     expect(find.byType(OwnerSoftButton), findsNWidgets(4));
-    expect(find.byType(OwnerChip), findsWidgets);
-    expect(find.byType(OwnerStatsStrip), findsOneWidget);
-    expect(find.textContaining('17 600'), findsWidgets);
-    expect(find.textContaining('إجمالي السلع: 2'), findsOneWidget);
+    expect(find.textContaining('إحصائيات المخزون'), findsWidgets);
 
     await closeScreen(tester);
   });

@@ -295,4 +295,93 @@ void main() {
     await expectLater(repo.createCategory('أخرى'), throwsA(isA<HesabatiException>()));
     await expectLater(repo.createCategory('  '), throwsA(isA<HesabatiException>()));
   });
+
+  test('14) v5: أصناف بأي عمق + نقل السلع بينها + البحث والتصفية', () async {
+    await repo.ensureDefaultCategories();
+    final tree = await repo.categoryTree();
+    final root = tree.firstWhere((n) => n.name == 'الأقفال والحدادة');
+    final sub = await repo.createCategory('أسطوانات', parentUuid: root.uuid);
+    final subSub = await repo.createCategory('أسطوانة أوروبية', parentUuid: sub);
+
+    final itemId = await repo.createItem(GoodsDraft(
+      name: 'أسطوانة',
+      category: 'أسطوانة أوروبية',
+      categoryUuid: subSub,
+      purchasePrice: 40,
+      salePrice: 60,
+      qty: 5,
+    ));
+
+    // الفلترة بالجذر تُرجع ما في الفروع العميقة.
+    expect((await repo.list(categoryUuid: root.uuid)).map((g) => g.uuid), contains(itemId));
+    expect((await repo.list(categoryUuid: sub.uuid)).map((g) => g.uuid), contains(itemId));
+    expect((await repo.list(query: 'أسطوانة')).map((g) => g.uuid), contains(itemId));
+
+    // نقل السلع من فرع إلى صنف آخر.
+    final other = tree.firstWhere((n) => n.name == 'أخرى');
+    final moved = await repo.moveItems(sub, other.uuid);
+    expect(moved, 1);
+    final after = (await repo.get(itemId))!;
+    expect(after.categoryUuid, other.uuid);
+    expect(after.category, 'أخرى');
+    expect(after.qty, 5);
+  });
+
+  test('15) v5: حذف صنف يحتوي على سلع — نقلها إلى صنف مختار (لا حذف للسلع)', () async {
+    await repo.ensureDefaultCategories();
+    final tree = await repo.categoryTree();
+    final target = tree.firstWhere((n) => n.name == 'المواد الاستهلاكية');
+    final root = await repo.createCategory('صنف مؤقت');
+    final sub = await repo.createCategory('فرع مؤقت', parentUuid: root);
+    final itemId = await repo.createItem(GoodsDraft(
+      name: 'سلعة مؤقتة',
+      category: 'فرع مؤقت',
+      categoryUuid: sub,
+      purchasePrice: 10,
+      salePrice: 15,
+      qty: 7,
+    ));
+
+    await repo.deleteCategory(root, moveItemsTo: target.uuid);
+
+    final saved = (await repo.get(itemId))!;
+    expect(saved.categoryUuid, target.uuid);
+    expect(saved.qty, 7);
+    expect((await repo.listCategories()).any((g) => g.uuid == root || g.uuid == sub), isFalse);
+  });
+
+  test('16) v5: صورة الصنف تُحفظ وتُزال، والعدّ لكل صنف صحيح', () async {
+    await repo.ensureDefaultCategories();
+    final tree = await repo.categoryTree();
+    final root = tree.firstWhere((n) => n.name == 'المفاتيح ولوازمها');
+
+    await repo.setCategoryImage(root.uuid, List<int>.generate(40, (i) => i));
+    var fresh = (await repo.listCategories()).firstWhere((g) => g.uuid == root.uuid);
+    expect(fresh.imageB64, isNotEmpty);
+
+    await repo.setCategoryImage(root.uuid, null);
+    fresh = (await repo.listCategories()).firstWhere((g) => g.uuid == root.uuid);
+    expect(fresh.imageB64, isEmpty);
+
+    await repo.createItem(GoodsDraft(
+      name: 'مفتاح',
+      category: root.name,
+      categoryUuid: root.uuid,
+      purchasePrice: 5,
+      salePrice: 8,
+      qty: 2,
+    ));
+    final counts = await repo.itemCounts();
+    expect(counts[root.uuid], 1);
+  });
+
+  test('17) v5: منع النقل إلى صنف داخل نفس الصنف المحذوف', () async {
+    final root = await repo.createCategory('جذر');
+    final sub = await repo.createCategory('فرع', parentUuid: root);
+    await expectLater(
+      repo.deleteCategory(root, moveItemsTo: sub),
+      throwsA(isA<HesabatiException>()),
+    );
+    expect((await repo.listCategories()).length, 2);
+  });
 }

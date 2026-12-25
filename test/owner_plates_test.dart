@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hesabati/data/app_database.dart';
+import 'package:hesabati/data/goods_repository.dart';
 import 'package:hesabati/data/plates_repository.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -337,5 +338,212 @@ void main() {
     expect(job.platePrefecture, 'فاس');
     expect(job.cage, PlateCage.motorcycleNormal);
     expect(job.installation, isTrue);
+  });
+
+  test('13) v5: مواد من المخزون — خصم تلقائي + تكلفة + حركة مخزون', () async {
+    final goods = GoodsRepository(service, ownerUid: ownerUid);
+    final plateItem = await goods.createItem(const GoodsDraft(
+      name: 'لوحة معدنية',
+      category: 'مواد',
+      purchasePrice: 50,
+      salePrice: 70,
+      qty: 10,
+    ));
+    final cageItem = await goods.createItem(const GoodsDraft(
+      name: 'كاج عادي',
+      category: 'مواد',
+      purchasePrice: 30,
+      salePrice: 45,
+      qty: 5,
+    ));
+
+    final id = await repo.createJob(PlateJobDraft(
+      date: '2026-12-23',
+      customerName: 'أحمد',
+      cin: 'AB1',
+      plateNo: '',
+      quality: PlateQuality.frenchLayer,
+      total: 900,
+      paid: 0,
+      vehicle: PlateVehicle.car,
+      plateDigits: '12345',
+      platePrefecture: '6',
+      materials: <PlateMaterialDraft>[
+        PlateMaterialDraft(goodsUuid: plateItem, qty: 2),
+        PlateMaterialDraft(goodsUuid: cageItem, qty: 1),
+      ],
+    ));
+
+    final job = (await repo.get(id))!;
+    expect(job.materialsCost, 130); // 2×50 + 1×30
+    expect((await goods.get(plateItem))!.qty, 8);
+    expect((await goods.get(cageItem))!.qty, 4);
+
+    final mats = await repo.materials(id);
+    expect(mats, hasLength(2));
+    expect(mats.map((m) => m.jobUuid).toSet(), <String>{id});
+
+    final moves = await goods.moves(plateItem);
+    expect(moves, hasLength(1));
+    expect(moves.single.delta, -2);
+    expect(moves.single.reason ?? '', contains('استهلاك ترقيم'));
+  });
+
+  test('14) v5: لا خصم مزدوج عند تعديل العملية أو إعادة الحفظ بنفس المواد', () async {
+    final goods = GoodsRepository(service, ownerUid: ownerUid);
+    final item = await goods.createItem(const GoodsDraft(
+      name: 'لوحة معدنية',
+      category: '',
+      purchasePrice: 40,
+      salePrice: 60,
+      qty: 10,
+    ));
+
+    List<PlateMaterialDraft> mats(double qty) =>
+        <PlateMaterialDraft>[PlateMaterialDraft(goodsUuid: item, qty: qty)];
+
+    final id = await repo.createJob(PlateJobDraft(
+      date: '2026-12-23',
+      customerName: 'سعاد',
+      cin: '',
+      plateNo: '',
+      quality: PlateQuality.germanPaint,
+      total: 500,
+      paid: 0,
+      plateDigits: '55555',
+      materials: mats(3),
+    ));
+    expect((await goods.get(item))!.qty, 7);
+
+    // نفس المواد مرّة أخرى: الفارق صفر ⇒ لا خصم جديد ولا حركة جديدة.
+    await repo.updateJob(id, PlateJobDraft(
+      date: '2026-12-23',
+      customerName: 'سعاد',
+      cin: '',
+      plateNo: '',
+      quality: PlateQuality.germanPaint,
+      total: 500,
+      paid: 0,
+      plateDigits: '55555',
+      materials: mats(3),
+    ));
+    expect((await goods.get(item))!.qty, 7);
+    expect(await goods.moves(item), hasLength(1));
+
+    // تخفيض الكمية إلى 1: يُرجَع الفارق فقط.
+    await repo.updateJob(id, PlateJobDraft(
+      date: '2026-12-23',
+      customerName: 'سعاد',
+      cin: '',
+      plateNo: '',
+      quality: PlateQuality.germanPaint,
+      total: 500,
+      paid: 0,
+      plateDigits: '55555',
+      materials: mats(1),
+    ));
+    expect((await goods.get(item))!.qty, 9);
+    expect((await repo.get(id))!.materialsCost, 40);
+  });
+
+  test('15) v5: منع استهلاك أكثر من المتوفر إلا بالسماح الصريح', () async {
+    final goods = GoodsRepository(service, ownerUid: ownerUid);
+    final item = await goods.createItem(const GoodsDraft(
+      name: 'كاج بلوغو',
+      category: '',
+      purchasePrice: 80,
+      salePrice: 120,
+      qty: 1,
+    ));
+
+    await expectLater(
+      repo.createJob(PlateJobDraft(
+        date: '2026-12-23',
+        customerName: 'رفض',
+        cin: '',
+        plateNo: '',
+        quality: PlateQuality.frenchLayer,
+        total: 300,
+        paid: 0,
+        plateDigits: '77777',
+        materials: <PlateMaterialDraft>[PlateMaterialDraft(goodsUuid: item, qty: 2)],
+      )),
+      throwsA(isA<HesabatiException>()),
+    );
+    expect((await goods.get(item))!.qty, 1);
+    expect(await repo.list(), isEmpty); // لم تُحفظ عملية ولا خصم.
+
+    final id = await repo.createJob(PlateJobDraft(
+      date: '2026-12-23',
+      customerName: 'سماح',
+      cin: '',
+      plateNo: '',
+      quality: PlateQuality.frenchLayer,
+      total: 300,
+      paid: 0,
+      plateDigits: '77777',
+      allowNegative: true,
+      materials: <PlateMaterialDraft>[PlateMaterialDraft(goodsUuid: item, qty: 2)],
+    ));
+    expect((await goods.get(item))!.qty, 0);
+    expect((await repo.get(id))!.materialsCost, 160);
+  });
+
+  test('16) v5: حذف العملية يعيد المواد إلى المخزون', () async {
+    final goods = GoodsRepository(service, ownerUid: ownerUid);
+    final item = await goods.createItem(const GoodsDraft(
+      name: 'لوحة',
+      category: '',
+      purchasePrice: 25,
+      salePrice: 40,
+      qty: 4,
+    ));
+    final id = await repo.createJob(PlateJobDraft(
+      date: '2026-12-23',
+      customerName: 'حذف',
+      cin: '',
+      plateNo: '',
+      quality: PlateQuality.frenchPaint,
+      total: 200,
+      paid: 0,
+      plateDigits: '11111',
+      materials: <PlateMaterialDraft>[PlateMaterialDraft(goodsUuid: item, qty: 3)],
+    ));
+    expect((await goods.get(item))!.qty, 1);
+
+    await repo.deleteJob(id);
+    expect((await goods.get(item))!.qty, 4);
+    expect(await repo.materials(id), isEmpty);
+    expect(await repo.list(), isEmpty);
+  });
+
+  test('17) v5: لوغوهات — إضافة، افتراضي للسيارة/الدراجة، تعديل، حذف', () async {
+    final carLogo = await repo.addLogo(
+      name: 'لوغو الشركة',
+      bytes: List<int>.generate(64, (i) => i),
+      makeDefault: true,
+      vehicle: PlateVehicle.car,
+    );
+    final motoLogo = await repo.addLogo(
+      name: 'لوغو الدراجة',
+      bytes: List<int>.generate(32, (i) => i + 1),
+    );
+    expect(await repo.logos(), hasLength(2));
+    expect((await repo.defaultLogo(PlateVehicle.car))!.uuid, carLogo);
+    expect(await repo.defaultLogo(PlateVehicle.motorcycle), isNull);
+
+    await repo.setDefaultLogo(motoLogo, PlateVehicle.motorcycle);
+    expect((await repo.defaultLogo(PlateVehicle.motorcycle))!.uuid, motoLogo);
+    // تعيين افتراضي جديد للسيارة يلغي القديم.
+    await repo.setDefaultLogo(motoLogo, PlateVehicle.car);
+    expect((await repo.defaultLogo(PlateVehicle.car))!.uuid, motoLogo);
+    expect((await repo.defaultLogo(PlateVehicle.motorcycle))!.uuid, motoLogo);
+
+    await repo.renameLogo(motoLogo, 'لوغو جديد');
+    expect((await repo.logo(motoLogo))!.name, 'لوغو جديد');
+
+    await repo.deleteLogo(motoLogo);
+    expect(await repo.logo(motoLogo), isNull);
+    expect(await repo.logos(), hasLength(1));
   });
 }

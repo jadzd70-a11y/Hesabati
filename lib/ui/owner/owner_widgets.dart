@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 
 import '../../core/formatters.dart';
@@ -497,86 +500,133 @@ class OwnerSummaryBar extends StatelessWidget {
 /// المعاينة تتغيّر تلقائياً حسب [vehicle]، وتقبل الأجزاء الصريحة
 /// (أرقام/حروف/عمالة) أو تستخرجها من نص اللوحة.
 class MoroccanPlateBadge extends StatelessWidget {
-  final String plate;
+  /// نوع المركبة يحدّد الشكل (أفقي للسيارة، سطران للدراجة).
   final PlateVehicle vehicle;
-  final String? digits;
-  final String? letters;
-  final String? prefecture;
+
+  /// أجزاء اللوحة كما في التصميم المغربي: الأرقام، الحروف العربية،
+  /// مقابلها بالحروف اللاتينية، ثم العمالة.
+  final String digits;
+  final String letters;
+  final String latin;
+  final String prefecture;
+
+  /// الكاج المختار (يُرسم إطاراً حول اللوحة، ولوغو صغير إن كان «كاج بلوغو»).
+  final PlateCage cage;
+
+  /// نوع اللوحة: بلوغو ⇒ تظهر صورة اللوغو مكان خانة «MA».
+  final bool plateLogo;
+
+  /// صورة اللوغو (base64) إن وُجدت.
+  final String? logoB64;
   final bool compact;
+
+  /// نص اللوحة القديم (احتياط): يُستخرج منه الأرقام/الحروف/العمالة إن لم
+  /// تُمرَّر الأجزاء صراحةً.
+  final String plateNo;
 
   const MoroccanPlateBadge({
     super.key,
-    required this.plate,
     this.vehicle = PlateVehicle.car,
-    this.digits,
-    this.letters,
-    this.prefecture,
+    this.digits = '',
+    this.letters = '',
+    this.latin = '',
+    this.prefecture = '',
+    this.cage = PlateCage.none,
+    this.plateLogo = false,
+    this.logoB64,
     this.compact = false,
+    this.plateNo = '',
   });
 
-  /// يفصل نص اللوحة إلى (أرقام، حروف، عمالة).
-  static (String digits, String letters, String suffix) split(String raw) {
-    final runs = RegExp(r'\d+').allMatches(raw).map((m) => m.group(0)!).toList();
-    final lettersMatch = RegExp(r'[A-Za-z\u0600-\u06FF]+').allMatches(raw)
+  static const Color _ink = Color(0xFF111315);
+  static const Color _plate = Color(0xFFF4F4F2);
+  static const Color _red = Color(0xFFC1272D);
+
+  Uint8List? get _logoBytes {
+    final raw = logoB64;
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      return Uint8List.fromList(base64Decode(raw));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  List<String> get _runs =>
+      RegExp(r'\d+').allMatches(plateNo).map((m) => m.group(0)!).toList();
+
+  String get _d {
+    if (digits.trim().isNotEmpty) return digits.trim();
+    final runs = _runs;
+    return runs.isEmpty ? '00000' : runs.first;
+  }
+
+  String get _l {
+    if (letters.trim().isNotEmpty) return letters.trim();
+    final match = RegExp(r'[A-Za-z\u0600-\u06FF]+').allMatches(plateNo)
         .map((m) => m.group(0)!.trim())
         .where((t) => t.isNotEmpty)
         .toList();
-    final letters = lettersMatch.isEmpty ? '' : lettersMatch.join(' ');
-    if (runs.isEmpty) return (raw.trim(), letters, '');
-    return (runs.first, letters, runs.length > 1 ? runs.last : '');
+    return match.isEmpty ? '' : match.join(' ');
+  }
+
+  String get _la => latin.trim();
+
+  String get _p {
+    if (prefecture.trim().isNotEmpty) return prefecture.trim();
+    final runs = _runs;
+    if (runs.length > 1) return runs.last;
+    return '00';
   }
 
   @override
   Widget build(BuildContext context) {
-    final (d0, l0, p0) = split(plate);
-    final d = (digits ?? '').trim().isEmpty ? d0 : digits!.trim();
-    final l = (letters ?? '').trim().isEmpty ? l0 : letters!.trim();
-    final pfx = (prefecture ?? '').trim().isEmpty ? p0 : prefecture!.trim();
-    return vehicle == PlateVehicle.motorcycle
-        ? _moto(context, d, l, pfx)
-        : _car(context, d, l, pfx);
+    final plate = vehicle == PlateVehicle.motorcycle ? _moto() : _car();
+    if (cage == PlateCage.none) return plate;
+    return _withCage(context, plate);
   }
 
-  Color get _red => const Color(0xFFC1272D);
-
-  Widget _shell(BuildContext context, {required double w, required double h, required Widget child}) {
+  /// إطار الكاج + لوغو صغير في الزاوية عند «كاج بلوغو».
+  Widget _withCage(BuildContext context, Widget plate) {
+    final logo = _logoBytes;
+    final isLogo = cage == PlateCage.logo;
     return Container(
-      height: h,
-      width: w,
-      clipBehavior: Clip.antiAlias,
+      padding: EdgeInsets.all(compact ? 2.5 : 3.5),
       decoration: BoxDecoration(
-        color: nightOf(context) ? const Color(0xFF18231E) : const Color(0xFFF7F8F9),
-        borderRadius: BorderRadius.circular(7),
-        border: Border.all(color: kEmerald.withValues(alpha: 0.55), width: 1.2),
+        borderRadius: BorderRadius.circular(compact ? 9 : 11),
+        border: Border.all(
+          color: isLogo ? kGold : kEmerald,
+          width: compact ? 2 : 2.6,
+        ),
+        boxShadow: <BoxShadow>[
+          BoxShadow(
+            color: const Color(0xFF000000).withValues(alpha: 0.16),
+            blurRadius: 4,
+            offset: const Offset(0, 2),
+          ),
+        ],
       ),
-      child: child,
-    );
-  }
-
-  /// الشريط الأحمر: العمالة رأسياً + نجمة.
-  Widget _redBand({required double width, required String pfx}) {
-    return Container(
-      width: width,
-      color: _red,
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
+      child: Stack(
+        clipBehavior: Clip.none,
         children: <Widget>[
-          const Icon(Icons.star_rounded, size: 8, color: kWhite),
-          if (pfx.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 2),
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text(
-                  pfx,
-                  textDirection: TextDirection.ltr,
-                  style: const TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w900,
-                    height: 1.05,
-                    color: kWhite,
-                  ),
+          plate,
+          if (isLogo)
+            PositionedDirectional(
+              top: compact ? -7 : -9,
+              start: compact ? -6 : -8,
+              child: Container(
+                width: compact ? 16 : 20,
+                height: compact ? 16 : 20,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: kWhite,
+                  border: Border.all(color: kGold, width: 1.4),
                 ),
+                clipBehavior: Clip.antiAlias,
+                child: logo == null
+                    ? const Icon(Icons.workspace_premium_rounded,
+                        size: 12, color: Color(0xFFB8860B))
+                    : Image.memory(logo, fit: BoxFit.cover, gaplessPlayback: true),
               ),
             ),
         ],
@@ -584,120 +634,226 @@ class MoroccanPlateBadge extends StatelessWidget {
     );
   }
 
-  /// لوحة سيارة: شريط أفقي.
-  Widget _car(BuildContext context, String d, String l, String pfx) {
-    final h = compact ? 38.0 : 46.0;
-    final w = compact ? 92.0 : 108.0;
-    return _shell(
-      context,
-      w: w,
-      h: h,
+  Widget _maBox({required double width, required double height}) {
+    final logo = _logoBytes;
+    return Container(
+      width: width,
+      height: height,
+      decoration: const BoxDecoration(
+        border: BorderDirectional(end: BorderSide(color: _ink, width: 1.6)),
+      ),
+      alignment: Alignment.center,
+      child: plateLogo && logo != null
+          ? Padding(
+              padding: const EdgeInsets.all(2),
+              child: Image.memory(logo, fit: BoxFit.contain, gaplessPlayback: true),
+            )
+          : FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                'MA',
+                style: TextStyle(
+                  fontSize: compact ? 11 : 14,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 0.4,
+                  color: _ink,
+                ),
+              ),
+            ),
+    );
+  }
+
+  Widget _cell({required Widget child}) => Center(child: child);
+
+  /// لوحة سيارة: [MA] | أرقام | الحروف (عربي فوق لاتيني) | العمالة.
+  Widget _car() {
+    final h = compact ? 46.0 : 62.0;
+    return Container(
+      height: h,
+      width: compact ? 132 : 172,
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: _plate,
+        borderRadius: BorderRadius.circular(compact ? 5 : 7),
+        border: Border.all(color: _ink, width: compact ? 1.4 : 1.8),
+      ),
       child: Row(
         textDirection: TextDirection.ltr,
         children: <Widget>[
+          _maBox(width: compact ? 26 : 34, height: h),
           Expanded(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 3),
-              child: Center(
+            flex: 5,
+            child: _cell(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 3),
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
                   child: Text(
-                    d,
-                    maxLines: 1,
+                    _d,
                     textDirection: TextDirection.ltr,
                     style: TextStyle(
-                      fontSize: (d.length > 5 ? 13 : 15) * (compact ? 0.92 : 1),
+                      fontSize: compact ? 21 : 30,
                       fontWeight: FontWeight.w900,
-                      letterSpacing: 0.6,
-                      color: appText(context),
+                      height: 1,
+                      letterSpacing: 1,
+                      color: _ink,
                     ),
                   ),
                 ),
               ),
             ),
           ),
-          if (l.isNotEmpty) ...<Widget>[
-            Container(width: 1, height: h - 16, color: appBorder(context)),
-            SizedBox(
-              width: compact ? 26 : 32,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 2),
-                child: Center(
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
-                      l,
-                      maxLines: 1,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: compact ? 9.5 : 11,
-                        fontWeight: FontWeight.w900,
-                        color: appText(context),
+          Container(width: 1.4, height: h, color: _ink),
+          SizedBox(
+            width: compact ? 30 : 38,
+            child: Column(
+              children: <Widget>[
+                Expanded(
+                  child: Center(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        _l.isEmpty ? '—' : _l,
+                        maxLines: 1,
+                        style: TextStyle(
+                          fontSize: compact ? 12 : 15,
+                          fontWeight: FontWeight.w900,
+                          color: _ink,
+                        ),
                       ),
                     ),
                   ),
                 ),
+                Container(height: 1.2, color: _ink),
+                Expanded(
+                  child: Center(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        _la.isEmpty ? '—' : _la.toUpperCase(),
+                        maxLines: 1,
+                        textDirection: TextDirection.ltr,
+                        style: TextStyle(
+                          fontSize: compact ? 9 : 11,
+                          fontWeight: FontWeight.w800,
+                          color: _ink,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Container(width: 1.4, height: h, color: _ink),
+          Expanded(
+            flex: 3,
+            child: _cell(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  _p,
+                  textDirection: TextDirection.ltr,
+                  style: TextStyle(
+                    fontSize: compact ? 18 : 24,
+                    fontWeight: FontWeight.w900,
+                    height: 1,
+                    color: _ink,
+                  ),
+                ),
               ),
             ),
-          ],
-          Container(width: 1, height: h - 16, color: appBorder(context)),
-          _redBand(width: compact ? 18 : 22, pfx: pfx),
+          ),
         ],
       ),
     );
   }
 
-  /// لوحة دراجة نارية: أقرب للمربع، الأرقام أعلى والحروف أسفل.
-  Widget _moto(BuildContext context, String d, String l, String pfx) {
-    final h = compact ? 48.0 : 58.0;
-    final w = compact ? 74.0 : 86.0;
-    return _shell(
-      context,
-      w: w,
-      h: h,
+  /// لوحة دراجة نارية: MA على الجانب، ثم سطران (أرقام / حروف + عمالة).
+  Widget _moto() {
+    final h = compact ? 58.0 : 74.0;
+    return Container(
+      height: h,
+      width: compact ? 116 : 150,
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: _plate,
+        borderRadius: BorderRadius.circular(compact ? 5 : 7),
+        border: Border.all(color: _ink, width: compact ? 1.4 : 1.8),
+      ),
       child: Row(
         textDirection: TextDirection.ltr,
         children: <Widget>[
+          _maBox(width: compact ? 22 : 28, height: h),
           Expanded(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: <Widget>[
-                  FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
-                      d,
-                      maxLines: 1,
-                      textDirection: TextDirection.ltr,
-                      style: TextStyle(
-                        fontSize: (d.length > 5 ? 12 : compact ? 14 : 16),
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: 0.5,
-                        color: appText(context),
+            child: Column(
+              children: <Widget>[
+                Expanded(
+                  child: Center(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          _d,
+                          textDirection: TextDirection.ltr,
+                          style: TextStyle(
+                            fontSize: compact ? 20 : 27,
+                            fontWeight: FontWeight.w900,
+                            height: 1,
+                            letterSpacing: 0.8,
+                            color: _ink,
+                          ),
+                        ),
                       ),
                     ),
                   ),
-                  const SizedBox(height: 2),
-                  Container(height: 1, width: double.infinity, color: appBorder(context)),
-                  const SizedBox(height: 2),
-                  FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
-                      l.isEmpty ? '—' : l,
-                      maxLines: 1,
-                      style: TextStyle(
-                        fontSize: compact ? 8 : 9,
-                        fontWeight: FontWeight.w800,
-                        color: appMuted(context),
+                ),
+                Container(height: 1.4, color: _ink),
+                Expanded(
+                  child: Row(
+                    textDirection: TextDirection.ltr,
+                    children: <Widget>[
+                      Expanded(
+                        child: Center(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              _la.isEmpty ? (_l.isEmpty ? '—' : _l) : '${_l.isEmpty ? '' : '$_l '}${_la.toUpperCase()}',
+                              maxLines: 1,
+                              style: TextStyle(
+                                fontSize: compact ? 9 : 11,
+                                fontWeight: FontWeight.w900,
+                                color: _ink,
+                              ),
+                            ),
+                          ),
+                        ),
                       ),
-                    ),
+                      Container(width: 1.2, height: double.infinity, color: _ink),
+                      Expanded(
+                        child: Center(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              _p,
+                              textDirection: TextDirection.ltr,
+                              style: TextStyle(
+                                fontSize: compact ? 16 : 20,
+                                fontWeight: FontWeight.w900,
+                                height: 1,
+                                color: _ink,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
-          _redBand(width: compact ? 16 : 19, pfx: pfx),
         ],
       ),
     );

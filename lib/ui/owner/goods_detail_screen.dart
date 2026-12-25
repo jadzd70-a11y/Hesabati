@@ -10,7 +10,7 @@ import '../../core/theme.dart';
 import '../../data/goods_repository.dart';
 import '../design/adaptive.dart';
 import '../widgets.dart';
-import 'goods_screen.dart' show GoodsFormSheet;
+import 'goods_forms.dart';
 import 'owner_strings.dart';
 import 'owner_widgets.dart';
 

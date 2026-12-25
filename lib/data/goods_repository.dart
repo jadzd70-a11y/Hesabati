@@ -301,11 +301,15 @@ class GoodsCategory {
   final String name;
   final int sortOrder;
 
+  /// صورة الصنف (base64) — تُعرض في بطاقة الصنف.
+  final String imageB64;
+
   const GoodsCategory({
     required this.uuid,
     required this.name,
     this.parentUuid = '',
     this.sortOrder = 0,
+    this.imageB64 = '',
   });
 
   bool get isRoot => parentUuid.isEmpty;
@@ -315,6 +319,7 @@ class GoodsCategory {
         parentUuid: row['parent_uuid'] as String? ?? '',
         name: row['name'] as String? ?? '',
         sortOrder: ((row['sort_order'] as num?) ?? 0).toInt(),
+        imageB64: row['image_b64'] as String? ?? '',
       );
 }
 
@@ -330,14 +335,26 @@ const List<String> kDefaultGoodsCategories = <String>[
   'أخرى',
 ];
 
-/// شجرة تصنيفات جاهزة للعرض: تصنيف رئيسي + أبناؤه.
+/// شجرة تصنيفات جاهزة للعرض (بأي عمق): صنف + أبناؤه.
 class GoodsCategoryNode {
   final GoodsCategory category;
-  final List<GoodsCategory> children;
+  final List<GoodsCategoryNode> children;
   const GoodsCategoryNode(this.category, this.children);
 
   String get name => category.name;
   String get uuid => category.uuid;
+  String get imageB64 => category.imageB64;
+  bool get isRoot => category.isRoot;
+
+  /// عدد الفروع (بأي عمق) تحت هذا الصنف.
+  int get subCount => children.fold<int>(children.length, (sum, c) => sum + c.subCount);
+
+  Iterable<GoodsCategoryNode> flatten() sync* {
+    yield this;
+    for (final child in children) {
+      yield* child.flatten();
+    }
+  }
 }
 
 class GoodsRepository {
@@ -387,12 +404,10 @@ class GoodsRepository {
       args.add(category);
     }
     if (categoryUuid != null && categoryUuid.isNotEmpty) {
-      final ids = <String>[categoryUuid];
-      final kids = await db.query('goods_categories',
-          columns: <String>['uuid'],
-          where: 'owner_uid = ? AND parent_uuid = ?',
-          whereArgs: <Object?>[ownerUid, categoryUuid]);
-      ids.addAll(kids.map((r) => r['uuid'] as String? ?? '').where((e) => e.isNotEmpty));
+      final ids = await descendantIds(categoryUuid);
+      _legacyNames = <String, String>{
+        for (final g in await listCategories()) g.uuid: g.name,
+      };
       where.add('(category_uuid IN (${List<String>.filled(ids.length, '?').join(',')}) '
           "OR (category_uuid = '' AND category IN (${List<String>.filled(ids.length, '?').join(',')})))");
       args.addAll(ids);
@@ -479,14 +494,18 @@ class GoodsRepository {
     return list;
   }
 
-  /// شجرة: جذور + أبناء كل جذر.
+  /// شجرة كاملة بأي عمق: جذور + فروعها الفرعية.
   Future<List<GoodsCategoryNode>> categoryTree() async {
     final all = await listCategories();
-    final roots = all.where((g) => g.isRoot).toList(growable: false);
-    return <GoodsCategoryNode>[
-      for (final r in roots)
-        GoodsCategoryNode(r, all.where((g) => g.parentUuid == r.uuid).toList(growable: false)),
-    ];
+    final byParent = <String, List<GoodsCategory>>{};
+    for (final g in all) {
+      (byParent[g.parentUuid] ??= <GoodsCategory>[]).add(g);
+    }
+    List<GoodsCategoryNode> build(String parent) => <GoodsCategoryNode>[
+          for (final g in byParent[parent] ?? const <GoodsCategory>[])
+            GoodsCategoryNode(g, build(g.uuid)),
+        ];
+    return build('');
   }
 
   /// زرع التصنيفات الافتراضية مرّة واحدة لكل مالك (لا تمسّ تصنيفات موجودة).
@@ -574,20 +593,124 @@ class GoodsRepository {
     _legacyNames[uuid] = clean;
   }
 
+  /// كل الأصناف المتحدرة (بأي عمق) من صنف، بما فيه هو.
+  Future<List<String>> descendantIds(String uuid) async {
+    _requireOwner();
+    final db = await service.database;
+    final rows = await db.query(
+      'goods_categories',
+      columns: <String>['uuid', 'parent_uuid'],
+      where: 'owner_uid = ?',
+      whereArgs: <Object?>[ownerUid],
+    );
+    final children = <String, List<String>>{};
+    for (final r in rows) {
+      final parent = (r['parent_uuid'] as String?) ?? '';
+      (children[parent] ??= <String>[]).add(r['uuid'] as String? ?? '');
+    }
+    final out = <String>[uuid];
+    final stack = <String>[uuid];
+    while (stack.isNotEmpty) {
+      final current = stack.removeLast();
+      for (final child in children[current] ?? const <String>[]) {
+        if (out.contains(child)) continue;
+        out.add(child);
+        stack.add(child);
+      }
+    }
+    return out;
+  }
+
+  /// عدد السلع مباشرةً في كل صنف (uuid → عدد).
+  Future<Map<String, int>> itemCounts() async {
+    _requireOwner();
+    final db = await service.database;
+    final rows = await db.rawQuery(
+      'SELECT category_uuid, COUNT(*) AS c FROM goods_items '
+      'WHERE owner_uid = ? AND category_uuid <> \'\' GROUP BY category_uuid',
+      <Object?>[ownerUid],
+    );
+    return <String, int>{
+      for (final r in rows)
+        (r['category_uuid'] as String? ?? ''): ((r['c'] as num?) ?? 0).toInt(),
+    };
+  }
+
+  /// الصورة المختارة لصنف (base64) — فارغة = بلا صورة.
+  Future<void> setCategoryImage(String uuid, List<int>? bytes, {String mime = 'image/jpeg'}) async {
+    _requireOwner();
+    if (bytes != null && bytes.length > maxImageBytes) {
+      throw const HesabatiException('حجم الصورة كبير جداً (الحد 2 ميغابايت)');
+    }
+    final db = await service.database;
+    await db.transaction((txn) async {
+      final before = await txn.query('goods_categories',
+          where: 'uuid = ? AND owner_uid = ?', whereArgs: <Object?>[uuid, ownerUid], limit: 1);
+      if (before.isEmpty) throw const HesabatiException('التصنيف غير موجود');
+      final value = bytes == null || bytes.isEmpty ? '' : base64Encode(bytes);
+      await txn.update('goods_categories', <String, Object?>{'image_b64': value},
+          where: 'uuid = ? AND owner_uid = ?', whereArgs: <Object?>[uuid, ownerUid]);
+      await _rec.record(txn, entity: 'goods_categories', entityKey: uuid, type: OpType.update,
+          before: before.first, after: <String, Object?>{...before.first, 'image_b64': value});
+    });
+  }
+
+  /// نقل كل سلع صنف (وفروعه) إلى صنف آخر (أو إلى «بلا صنف»).
+  Future<int> moveItems(String fromUuid, String toUuid) async {
+    _requireOwner();
+    final ids = await descendantIds(fromUuid);
+    final db = await service.database;
+    Map<String, Object?>? target;
+    if (toUuid.isNotEmpty) {
+      final rows = await db.query('goods_categories',
+          where: 'uuid = ? AND owner_uid = ?', whereArgs: <Object?>[toUuid, ownerUid], limit: 1);
+      if (rows.isNotEmpty) target = rows.first;
+    }
+    final name = (target?['name'] as String?) ?? '';
+    final now = DateTime.now().toIso8601String();
+    final marks = List<String>.filled(ids.length, '?').join(',');
+    final args = <Object?>[toUuid, name, now, ownerUid, ...ids];
+    final res = await db.rawUpdate(
+      'UPDATE goods_items SET category_uuid = ?, category = ?, updated_at = ? '
+      'WHERE owner_uid = ? AND category_uuid IN ($marks)',
+      args,
+    );
+    return res;
+  }
+
   /// حذف تصنيف: تُنقل التصنيفات الفرعية إلى الأب، وتُفرَّغ السلع من التصنيف
   /// (لا تُحذف أي سلعة ولا يُمسّ أي رصيد).
-  Future<void> deleteCategory(String uuid) async {
+  Future<void> deleteCategory(String uuid, {String? moveItemsTo}) async {
     _requireOwner();
+    final ids = await descendantIds(uuid);
+    if (moveItemsTo != null && ids.contains(moveItemsTo)) {
+      throw const HesabatiException('لا يمكن النقل إلى صنف داخل نفس الصنف المحذوف');
+    }
     final db = await service.database;
     await db.transaction((txn) async {
       final before = await txn.query('goods_categories',
           where: 'uuid = ? AND owner_uid = ?', whereArgs: <Object?>[uuid, ownerUid], limit: 1);
       if (before.isEmpty) throw const HesabatiException('التصنيف غير موجود');
       final parent = before.first['parent_uuid'] as String? ?? '';
+      // الفروع المباشرة تصعد إلى الأب (لا تُحذف).
       await txn.update('goods_categories', <String, Object?>{'parent_uuid': parent},
           where: 'owner_uid = ? AND parent_uuid = ?', whereArgs: <Object?>[ownerUid, uuid]);
-      await txn.update('goods_items', <String, Object?>{'category_uuid': '', 'updated_at': DateTime.now().toIso8601String()},
-          where: 'owner_uid = ? AND category_uuid = ?', whereArgs: <Object?>[ownerUid, uuid]);
+      // سلع هذا الصنف وفروعه: تُنقل إلى الصنف المختار أو تبقى بلا صنف.
+      final now = DateTime.now().toIso8601String();
+      final targetUuid = moveItemsTo ?? '';
+      String targetName = '';
+      if (targetUuid.isNotEmpty) {
+        final t = await txn.query('goods_categories',
+            where: 'uuid = ? AND owner_uid = ?', whereArgs: <Object?>[targetUuid, ownerUid], limit: 1);
+        if (t.isEmpty) throw const HesabatiException('الصنف الهدف غير موجود');
+        targetName = t.first['name'] as String? ?? '';
+      }
+      final marks = List<String>.filled(ids.length, '?').join(',');
+      await txn.rawUpdate(
+        'UPDATE goods_items SET category_uuid = ?, category = ?, updated_at = ? '
+        'WHERE owner_uid = ? AND category_uuid IN ($marks)',
+        <Object?>[targetUuid, targetName, now, ownerUid, ...ids],
+      );
       await txn.delete('goods_categories',
           where: 'uuid = ? AND owner_uid = ?', whereArgs: <Object?>[uuid, ownerUid]);
       await _rec.record(txn, entity: 'goods_categories', entityKey: uuid, type: OpType.delete, before: before.first);
