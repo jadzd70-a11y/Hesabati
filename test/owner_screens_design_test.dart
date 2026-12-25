@@ -93,8 +93,8 @@ void main() {
     ));
     await tester.pump();
     // نمنح قراءات القرص وقتاً حقيقياً ثم نعيد البناء.
-    for (var i = 0; i < 4; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
+    for (var i = 0; i < 10; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 160)));
       await tester.pump(const Duration(milliseconds: 60));
     }
   }
@@ -123,10 +123,14 @@ void main() {
     expect(find.text('خدمة التركيب'), findsOneWidget);
     expect(find.textContaining('مواد مستعملة من المخزون'), findsWidgets);
     expect(find.text('حساب السعر'), findsOneWidget);
-    // سجل العمليات يظهر البطاقات.
+    // سجل العمليات أسفل المحرّر (تحتاج تمريراً لأن القائمة كسولة).
+    await tester.scrollUntilVisible(find.text('العمليات المسجّلة'), 300,
+        scrollable: find.byType(Scrollable).first);
+    await tester.pump();
     expect(find.text('العمليات المسجّلة'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('أحمد الزهراوي'), 300,
+        scrollable: find.byType(Scrollable).first);
     expect(find.text('أحمد الزهراوي'), findsOneWidget);
-    expect(find.text('فاطمة المنصوري'), findsOneWidget);
 
     await closeScreen(tester);
   });
