@@ -408,6 +408,38 @@ class _GoodsDetailScreenState extends State<GoodsDetailScreen> {
                             Expanded(child: _kv(c, OS.stockValue, fmtMoney(_item.stockValue))),
                           ],
                         ),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: _kv(
+                                c,
+                                OS.category,
+                                _item.category.trim().isEmpty ? '—' : _item.category,
+                              ),
+                            ),
+                            Expanded(
+                              child: _kv(
+                                c,
+                                ot('المورّد', 'Fournisseur'),
+                                _item.supplier.trim().isEmpty ? '—' : _item.supplier,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(child: _kv(c, OS.qty, fmtNumber(_item.qty))),
+                            Expanded(
+                              child: _kv(
+                                c,
+                                ot('حدّ التنبيه', 'Seuil'),
+                                fmtNumber(_item.lowStock),
+                              ),
+                            ),
+                          ],
+                        ),
                         if ((_item.description ?? '').trim().isNotEmpty) ...[
                           const SizedBox(height: 12),
                           _kv(c, OS.description, _item.description!),

@@ -194,6 +194,7 @@ class SyncEngine {
     'goods_items': 'uuid',
     'goods_images': 'uuid',
     'goods_stock_moves': 'uuid',
+    'goods_categories': 'uuid',
   };
 
   /// جولة كاملة: رفع ثم جلب ثم تطبيق.

@@ -118,40 +118,70 @@ jobs:
               date: '2027-01-10',
               customerName: 'أحمد الزهراوي',
               cin: 'BJ123456',
-              plateNo: '12345 | 6',
+              plateNo: '',
               quality: PlateQuality.frenchPaint,
               total: 2000,
               paid: 2000,
+              vehicle: PlateVehicle.car,
+              plateDigits: '12345',
+              plateLetters: 'أ ب ج',
+              platePrefecture: '6',
+              cage: PlateCage.carNormal,
+              installation: true,
             ));
             await plates.createJob(PlateJobDraft(
               date: '2027-01-09',
               customerName: 'فاطمة المنصوري',
               cin: 'CD654321',
-              plateNo: '98765 | 1',
+              plateNo: '',
               quality: PlateQuality.germanLayer,
               total: 1500,
               paid: 800,
+              vehicle: PlateVehicle.car,
+              plateDigits: '98765',
+              plateLetters: 'د هـ',
+              platePrefecture: '1',
             ));
             await plates.createJob(PlateJobDraft(
               date: '2027-01-08',
               customerName: 'يوسف العلوي',
               cin: 'EF789012',
-              plateNo: '24680 | 7',
+              plateNo: '',
               quality: PlateQuality.germanPaint,
               total: 1800,
               paid: 1800,
+              vehicle: PlateVehicle.motorcycle,
+              plateDigits: '24680',
+              plateLetters: 'و ز',
+              platePrefecture: '7',
+              cage: PlateCage.motorcycleNormal,
             ));
             await plates.createJob(PlateJobDraft(
               date: '2027-01-07',
               customerName: 'مريم السعدي',
               cin: 'GH345678',
-              plateNo: '13579 | 9',
+              plateNo: '',
               quality: PlateQuality.germanPaint,
               total: 1700,
               paid: 700,
+              vehicle: PlateVehicle.motorcycle,
+              plateDigits: '13579',
+              plateLetters: 'ح ط',
+              platePrefecture: '9',
+              installation: true,
             ));
 
             final goods = GoodsRepository(service, ownerUid: ownerUid);
+            await goods.ensureDefaultCategories();
+            final goodsTree = await goods.categoryTree();
+            final catLocks = goodsTree.firstWhere((n) => n.name == 'الأقفال والحدادة').uuid;
+            final catAppliance = goodsTree
+                .firstWhere((n) => n.name == 'قطع غيار الأجهزة المنزلية')
+                .uuid;
+            final catOther = goodsTree.firstWhere((n) => n.name == 'أخرى').uuid;
+            final subCylinder =
+                await goods.createCategory('أسطوانات الأقفال', parentUuid: catLocks);
+            final subRemotes = await goods.createCategory('ريموتات', parentUuid: catLocks);
 
             Future<List<int>> tile(List<Color> colors) async {
               final recorder = ui.PictureRecorder();
@@ -172,9 +202,11 @@ jobs:
             }
 
             await goods.createItem(
-              const GoodsDraft(
+              GoodsDraft(
                 name: 'هاتف سامسونغ A55',
-                category: 'إلكترونيات',
+                category: 'ريموتات',
+                categoryUuid: subRemotes,
+                supplier: 'شركة الأمان',
                 purchasePrice: 4800,
                 salePrice: 5500,
                 qty: 4,
@@ -188,9 +220,11 @@ jobs:
               ],
             );
             await goods.createItem(
-              const GoodsDraft(
+              GoodsDraft(
                 name: 'شاشة 55 بوصة',
-                category: 'إلكترونيات',
+                category: 'قطع غيار الأجهزة المنزلية',
+                categoryUuid: catAppliance,
+                supplier: 'الوفاء للتجهيزات',
                 purchasePrice: 3600,
                 salePrice: 4200,
                 qty: 2,
@@ -204,9 +238,11 @@ jobs:
               ],
             );
             await goods.createItem(
-              const GoodsDraft(
+              GoodsDraft(
                 name: 'غسالة أوتوماتيكية',
-                category: 'منزلية',
+                category: 'أسطوانات الأقفال',
+                categoryUuid: subCylinder,
+                supplier: 'سوق الجملة',
                 purchasePrice: 3200,
                 salePrice: 3800,
                 qty: 1,
@@ -221,9 +257,11 @@ jobs:
               ],
             );
             await goods.createItem(
-              const GoodsDraft(
+              GoodsDraft(
                 name: 'مكنسة كهربائية',
-                category: 'منزلية',
+                category: 'أخرى',
+                categoryUuid: catOther,
+                supplier: 'المتجر المركزي',
                 purchasePrice: 900,
                 salePrice: 1100,
                 qty: 3,

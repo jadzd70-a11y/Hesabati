@@ -212,4 +212,87 @@ void main() {
       throwsA(isA<HesabatiException>()),
     );
   });
+
+  test('10) v4: زرع التصنيفات الافتراضية الثمانية مرّة واحدة فقط', () async {
+    await repo.ensureDefaultCategories();
+    final first = await repo.listCategories();
+    expect(first, hasLength(kDefaultGoodsCategories.length));
+    expect(first.map((g) => g.name).toList(), kDefaultGoodsCategories);
+    expect(first.every((g) => g.isRoot), isTrue);
+
+    // إعادة الزرع لا تُكرّر شيئاً.
+    await repo.ensureDefaultCategories();
+    expect(await repo.listCategories(), hasLength(kDefaultGoodsCategories.length));
+  });
+
+  test('11) v4: تصنيف فرعي + ربط منتوج بالتصنيف والمورّد + الفلترة الشجرية', () async {
+    await repo.ensureDefaultCategories();
+    final tree = await repo.categoryTree();
+    final keys = tree.firstWhere((n) => n.name == 'المفاتيح ولوازمها');
+    final subId = await repo.createCategory('مفاتيح سيارات', parentUuid: keys.uuid);
+
+    final itemId = await repo.createItem(
+      GoodsDraft(
+        name: 'مفتاح ريموت',
+        category: 'مفاتيح سيارات',
+        categoryUuid: subId,
+        supplier: 'شركة الأمان',
+        purchasePrice: 150,
+        salePrice: 220,
+        qty: 3,
+        lowStock: 1,
+      ),
+    );
+    final item = (await repo.get(itemId))!;
+    expect(item.categoryUuid, subId);
+    expect(item.supplier, 'شركة الأمان');
+
+    final treeAfter = await repo.categoryTree();
+    final root = treeAfter.firstWhere((n) => n.uuid == keys.uuid);
+    expect(root.children.map((g) => g.uuid), contains(subId));
+
+    // فلترة بالتصنيف الرئيسي تُرجع منتوجات أبنائه أيضاً.
+    final byRoot = await repo.list(categoryUuid: keys.uuid);
+    expect(byRoot.map((g) => g.uuid), contains(itemId));
+    final bySub = await repo.list(categoryUuid: subId);
+    expect(bySub.map((g) => g.uuid), contains(itemId));
+    final other = await repo.list(categoryUuid: treeAfter.firstWhere((n) => n.name == 'أخرى').uuid);
+    expect(other, isEmpty);
+  });
+
+  test('12) v4: تعديل وحذف تصنيف — لا حذف لأي منتوج ولا تغيير للكمية', () async {
+    await repo.ensureDefaultCategories();
+    final tree = await repo.categoryTree();
+    final rootId = tree.firstWhere((n) => n.name == 'أخرى').uuid;
+    final subId = await repo.createCategory('متنوعة', parentUuid: rootId);
+
+    final itemId = await repo.createItem(
+      GoodsDraft(
+        name: 'منتج',
+        category: 'متنوعة',
+        categoryUuid: subId,
+        purchasePrice: 10,
+        salePrice: 15,
+        qty: 4,
+        lowStock: 1,
+      ),
+    );
+
+    await repo.renameCategory(subId, 'متنوعة 2');
+    expect((await repo.listCategories()).any((g) => g.name == 'متنوعة 2'), isTrue);
+
+    // حذف التصنيف: المنتوج يبقى، كميته لا تتغيّر، ويُفرَّغ فقط من التصنيف.
+    await repo.deleteCategory(subId);
+    final saved = await repo.get(itemId);
+    expect(saved, isNotNull);
+    expect(saved!.qty, 4);
+    expect(saved.categoryUuid, '');
+    expect((await repo.listCategories()).any((g) => g.uuid == subId), isFalse);
+  });
+
+  test('13) v4: تصنيف مكرّر يُرفض واسم فارغ يُرفض', () async {
+    await repo.ensureDefaultCategories();
+    await expectLater(repo.createCategory('أخرى'), throwsA(isA<HesabatiException>()));
+    await expectLater(repo.createCategory('  '), throwsA(isA<HesabatiException>()));
+  });
 }

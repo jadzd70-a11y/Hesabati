@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/formatters.dart';
+import '../../data/plates_repository.dart';
 import '../../core/theme.dart';
 import '../design/adaptive.dart';
 import '../design/tokens.dart';
@@ -212,7 +213,14 @@ class OwnerChip extends StatelessWidget {
   final String label;
   final bool active;
   final VoidCallback onTap;
-  const OwnerChip({super.key, required this.label, required this.active, required this.onTap});
+  final IconData? icon;
+  const OwnerChip({
+    super.key,
+    required this.label,
+    required this.active,
+    required this.onTap,
+    this.icon,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -226,13 +234,22 @@ class OwnerChip extends StatelessWidget {
           borderRadius: BorderRadius.circular(999),
           border: Border.all(color: active ? appGold(c) : appBorder(c)),
         ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 10.5,
-            fontWeight: FontWeight.w800,
-            color: active ? kGoldLight : appText(c),
-          ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            if (icon != null) ...<Widget>[
+              Icon(icon, size: 13, color: active ? kGoldLight : appMuted(c)),
+              const SizedBox(width: 4),
+            ],
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w800,
+                color: active ? kGoldLight : appText(c),
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -472,82 +489,195 @@ class OwnerSummaryBar extends StatelessWidget {
   }
 }
 
-/// لوحة ترقيم مغربية مرسومة (شريط أحمر + أرقام + الحرف) — لا صورة.
+/// لوحة ترقيم مغربية مرسومة (لا صورة): شكل مختلف للسيارة والدراجة.
+///
+/// * سيارة: شريط أفقي — أرقام كبيرة + حروف + شريط أحمر للعمالة مع نجمة.
+/// * دراجة: لوحة أقرب للمربع — الأرقام في الأعلى والحروف أسفل مع نفس الشريط.
+///
+/// المعاينة تتغيّر تلقائياً حسب [vehicle]، وتقبل الأجزاء الصريحة
+/// (أرقام/حروف/عمالة) أو تستخرجها من نص اللوحة.
 class MoroccanPlateBadge extends StatelessWidget {
   final String plate;
-  const MoroccanPlateBadge({super.key, required this.plate});
+  final PlateVehicle vehicle;
+  final String? digits;
+  final String? letters;
+  final String? prefecture;
+  final bool compact;
 
-  /// يفصل رقم اللوحة إلى: الرقم الأساسي + (رمز الجهة أو الحرف).
-  /// مثال مغربي: «12345 | 6» ⇒ (12345, 6) · «98765-1» ⇒ (98765, 1).
-  static (String digits, String suffix) split(String raw) {
+  const MoroccanPlateBadge({
+    super.key,
+    required this.plate,
+    this.vehicle = PlateVehicle.car,
+    this.digits,
+    this.letters,
+    this.prefecture,
+    this.compact = false,
+  });
+
+  /// يفصل نص اللوحة إلى (أرقام، حروف، عمالة).
+  static (String digits, String letters, String suffix) split(String raw) {
     final runs = RegExp(r'\d+').allMatches(raw).map((m) => m.group(0)!).toList();
-    if (runs.isEmpty) return (raw.trim(), '');
-    final digits = runs.first;
-    if (runs.length > 1) return (digits, runs[1]);
-    final letterMatch = RegExp(r'[A-Za-z\u0600-\u06FF]+').firstMatch(raw);
-    final letter = letterMatch == null ? '' : letterMatch.group(0)!;
-    return (digits, letter.length > 2 ? letter.substring(0, 2) : letter);
+    final lettersMatch = RegExp(r'[A-Za-z\u0600-\u06FF]+').allMatches(raw)
+        .map((m) => m.group(0)!.trim())
+        .where((t) => t.isNotEmpty)
+        .toList();
+    final letters = lettersMatch.isEmpty ? '' : lettersMatch.join(' ');
+    if (runs.isEmpty) return (raw.trim(), letters, '');
+    return (runs.first, letters, runs.length > 1 ? runs.last : '');
   }
 
   @override
   Widget build(BuildContext context) {
-    final (digits, letter) = split(plate);
+    final (d0, l0, p0) = split(plate);
+    final d = (digits ?? '').trim().isEmpty ? d0 : digits!.trim();
+    final l = (letters ?? '').trim().isEmpty ? l0 : letters!.trim();
+    final pfx = (prefecture ?? '').trim().isEmpty ? p0 : prefecture!.trim();
+    return vehicle == PlateVehicle.motorcycle
+        ? _moto(context, d, l, pfx)
+        : _car(context, d, l, pfx);
+  }
+
+  Color get _red => const Color(0xFFC1272D);
+
+  Widget _shell(BuildContext context, {required double w, required double h, required Widget child}) {
     return Container(
-      height: 46,
-      width: 98,
+      height: h,
+      width: w,
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        color: nightOf(context) ? const Color(0xFF18231E) : const Color(0xFFF4F6F7),
+        color: nightOf(context) ? const Color(0xFF18231E) : const Color(0xFFF7F8F9),
         borderRadius: BorderRadius.circular(7),
         border: Border.all(color: kEmerald.withValues(alpha: 0.55), width: 1.2),
       ),
+      child: child,
+    );
+  }
+
+  /// الشريط الأحمر: العمالة رأسياً + نجمة.
+  Widget _redBand({required double width, required String pfx}) {
+    return Container(
+      width: width,
+      color: _red,
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: <Widget>[
+          const Icon(Icons.star_rounded, size: 8, color: kWhite),
+          if (pfx.isNotEmpty)
+            Text(
+              pfx,
+              textDirection: TextDirection.ltr,
+              style: const TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w900,
+                height: 1.05,
+                color: kWhite,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// لوحة سيارة: شريط أفقي.
+  Widget _car(BuildContext context, String d, String l, String pfx) {
+    final h = compact ? 38.0 : 46.0;
+    final w = compact ? 92.0 : 108.0;
+    return _shell(
+      context,
+      w: w,
+      h: h,
       child: Row(
-        // اتجاه ثابت: أرقام في البيضاء، الرمز داخل الشريط الأحمر يميناً.
         textDirection: TextDirection.ltr,
         children: <Widget>[
           Expanded(
             child: Center(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 3),
+              child: Text(
+                d,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textDirection: TextDirection.ltr,
+                style: TextStyle(
+                  fontSize: (d.length > 5 ? 13 : 15) * (compact ? 0.92 : 1),
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 0.6,
+                  color: appText(context),
+                ),
+              ),
+            ),
+          ),
+          if (l.isNotEmpty) ...<Widget>[
+            Container(width: 1, height: h - 16, color: appBorder(context)),
+            SizedBox(
+              width: compact ? 20 : 24,
+              child: Center(
                 child: Text(
-                  digits,
+                  l,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  textDirection: TextDirection.ltr,
+                  textAlign: TextAlign.center,
                   style: TextStyle(
-                    fontSize: digits.length > 5 ? 13 : 15,
+                    fontSize: compact ? 9.5 : 11,
                     fontWeight: FontWeight.w900,
-                    letterSpacing: 0.4,
                     color: appText(context),
                   ),
                 ),
               ),
             ),
-          ),
-          Container(width: 1, height: 26, color: appBorder(context)),
-          Container(
-            width: 24,
-            color: const Color(0xFFC1272D),
-            child: Center(
+          ],
+          Container(width: 1, height: h - 16, color: appBorder(context)),
+          _redBand(width: compact ? 18 : 22, pfx: pfx),
+        ],
+      ),
+    );
+  }
+
+  /// لوحة دراجة نارية: أقرب للمربع، الأرقام أعلى والحروف أسفل.
+  Widget _moto(BuildContext context, String d, String l, String pfx) {
+    final h = compact ? 48.0 : 58.0;
+    final w = compact ? 74.0 : 86.0;
+    return _shell(
+      context,
+      w: w,
+      h: h,
+      child: Row(
+        textDirection: TextDirection.ltr,
+        children: <Widget>[
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
               child: Column(
-                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
                 children: <Widget>[
-                  const Icon(Icons.star_rounded, size: 8, color: kWhite),
-                  if (letter.isNotEmpty)
-                    Text(
-                      letter,
-                      maxLines: 1,
-                      style: const TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w900,
-                        height: 1.1,
-                        color: kWhite,
-                      ),
+                  Text(
+                    d,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textDirection: TextDirection.ltr,
+                    style: TextStyle(
+                      fontSize: (d.length > 5 ? 12 : compact ? 14 : 16),
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 0.5,
+                      color: appText(context),
                     ),
+                  ),
+                  const SizedBox(height: 2),
+                  Container(height: 1, width: double.infinity, color: appBorder(context)),
+                  const SizedBox(height: 2),
+                  Text(
+                    l.isEmpty ? '—' : l,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: compact ? 8 : 9,
+                      fontWeight: FontWeight.w800,
+                      color: appMuted(context),
+                    ),
+                  ),
                 ],
               ),
             ),
           ),
+          _redBand(width: compact ? 16 : 19, pfx: pfx),
         ],
       ),
     );

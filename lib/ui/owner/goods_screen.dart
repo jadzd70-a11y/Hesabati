@@ -43,11 +43,12 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
 
   List<GoodsItem> _items = const <GoodsItem>[];
   Map<String, String> _mainImages = const <String, String>{};
-  List<String> _categories = const <String>[];
+  List<GoodsCategoryNode> _tree = const <GoodsCategoryNode>[];
+  String? _filterRoot;
+  String? _filterSub;
   GoodsStats _stats = GoodsStats.empty;
   num _salesValue = 0;
   bool _loading = true;
-  String? _filterCategory;
   _StockFilter _filter = _StockFilter.all;
   String? _error;
   int _seq = 0;
@@ -91,15 +92,16 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
     }
     final seq = ++_seq;
     try {
+      await _repo.ensureDefaultCategories();
+      final tree = await _repo.categoryTree();
       final items = await _repo.list(
         query: _search.text,
-        category: _filterCategory,
+        categoryUuid: _filterSub ?? _filterRoot,
         onlyLow: _filter == _StockFilter.low,
         onlyOut: _filter == _StockFilter.out,
       );
       final stats = await _repo.stats();
       final all = await _repo.list();
-      final cats = await _repo.categories();
       final images = <String, String>{};
       for (final item in items) {
         final main = item.mainImageUuid;
@@ -114,7 +116,7 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
         _items = items;
         _stats = stats;
         _salesValue = all.fold<num>(0, (sum, g) => sum + g.salePrice * g.qty);
-        _categories = cats;
+        _tree = tree;
         _mainImages = images;
         _loading = false;
         _error = null;
@@ -133,7 +135,7 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => GoodsFormSheet(repo: _repo, item: item),
+      builder: (_) => GoodsFormSheet(repo: _repo, item: item, tree: _tree),
     );
     if (saved == true) {
       await _load();
@@ -309,50 +311,128 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
   }
 
   Widget _chips(BuildContext c) {
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: Row(
-        children: <Widget>[
-          OwnerChip(
-            label: OS.all,
-            active: _filter == _StockFilter.all && _filterCategory == null,
-            onTap: () {
-              setState(() {
-                _filter = _StockFilter.all;
-                _filterCategory = null;
-              });
-              _load();
-            },
-          ),
-          for (final cat in _categories)
-            Padding(
-              padding: const EdgeInsetsDirectional.only(start: 6),
-              child: OwnerChip(
-                label: cat,
-                active: _filterCategory == cat,
+    GoodsCategoryNode? selected;
+    for (final node in _tree) {
+      if (node.uuid == _filterRoot) selected = node;
+    }
+    final GoodsCategoryNode? selectedRoot = selected;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: <Widget>[
+              OwnerChip(
+                label: OS.all,
+                active: _filterRoot == null && _filter == _StockFilter.all,
                 onTap: () {
                   setState(() {
-                    _filterCategory = _filterCategory == cat ? null : cat;
+                    _filter = _StockFilter.all;
+                    _filterRoot = null;
+                    _filterSub = null;
                   });
                   _load();
                 },
               ),
-            ),
-          for (final f in <_StockFilter>[_StockFilter.low, _StockFilter.out])
-            Padding(
-              padding: const EdgeInsetsDirectional.only(start: 6),
-              child: OwnerChip(
-                label: f == _StockFilter.low ? OS.lowStock : OS.outOfStock,
-                active: _filter == f,
-                onTap: () {
-                  setState(() => _filter = f);
-                  _load();
-                },
+              for (final node in _tree)
+                Padding(
+                  padding: const EdgeInsetsDirectional.only(start: 6),
+                  child: OwnerChip(
+                    label: node.name,
+                    active: _filterRoot == node.uuid,
+                    onTap: () {
+                      setState(() {
+                        if (_filterRoot == node.uuid) {
+                          _filterRoot = null;
+                          _filterSub = null;
+                        } else {
+                          _filterRoot = node.uuid;
+                          _filterSub = null;
+                        }
+                      });
+                      _load();
+                    },
+                  ),
+                ),
+              Padding(
+                padding: const EdgeInsetsDirectional.only(start: 6),
+                child: OwnerChip(
+                  label: OS.lowStock,
+                  active: _filter == _StockFilter.low,
+                  onTap: () {
+                    setState(() => _filter = _filter == _StockFilter.low ? _StockFilter.all : _StockFilter.low);
+                    _load();
+                  },
+                ),
               ),
+              Padding(
+                padding: const EdgeInsetsDirectional.only(start: 6),
+                child: OwnerChip(
+                  label: OS.outOfStock,
+                  active: _filter == _StockFilter.out,
+                  onTap: () {
+                    setState(() => _filter = _filter == _StockFilter.out ? _StockFilter.all : _StockFilter.out);
+                    _load();
+                  },
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsetsDirectional.only(start: 6),
+                child: OwnerChip(
+                  label: ot('إدارة التصنيفات', 'Gérer les catégories'),
+                  icon: Icons.account_tree_rounded,
+                  onTap: _openCategories,
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (selectedRoot != null && selectedRoot.children.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 8),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: <Widget>[
+                Padding(
+                  padding: const EdgeInsetsDirectional.only(end: 6),
+                  child: OwnerChip(
+                    label: ot('الكل', 'Tout'),
+                    active: _filterSub == null,
+                    onTap: () {
+                      setState(() => _filterSub = null);
+                      _load();
+                    },
+                  ),
+                ),
+                for (final sub in selectedRoot.children)
+                  Padding(
+                    padding: const EdgeInsetsDirectional.only(end: 6),
+                    child: OwnerChip(
+                      label: sub.name,
+                      active: _filterSub == sub.uuid,
+                      onTap: () {
+                        setState(() => _filterSub = _filterSub == sub.uuid ? null : sub.uuid);
+                        _load();
+                      },
+                    ),
+                  ),
+              ],
             ),
+          ),
         ],
-      ),
+      ],
     );
+  }
+
+  Future<void> _openCategories() async {
+    final changed = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => GoodsCategoriesSheet(repo: _repo),
+    );
+    if (changed == true) await _load();
   }
 
   Widget _productCard(BuildContext c, GoodsItem g) {
@@ -516,7 +596,8 @@ enum _StockFilter { all, low, out }
 class GoodsFormSheet extends StatefulWidget {
   final GoodsRepository repo;
   final GoodsItem? item;
-  const GoodsFormSheet({super.key, required this.repo, this.item});
+  final List<GoodsCategoryNode> tree;
+  const GoodsFormSheet({super.key, required this.repo, this.item, this.tree = const <GoodsCategoryNode>[]});
 
   @override
   State<GoodsFormSheet> createState() => _GoodsFormSheetState();
@@ -525,7 +606,10 @@ class GoodsFormSheet extends StatefulWidget {
 class _GoodsFormSheetState extends State<GoodsFormSheet> {
   final _form = GlobalKey<FormState>();
   late final TextEditingController _name;
-  late final TextEditingController _category;
+  late final TextEditingController _supplier;
+  late List<GoodsCategoryNode> _tree;
+  String? _rootUuid;
+  String? _subUuid;
   late final TextEditingController _purchase;
   late final TextEditingController _sale;
   late final TextEditingController _qty;
@@ -542,7 +626,8 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
     super.initState();
     final it = widget.item;
     _name = TextEditingController(text: it?.name ?? '');
-    _category = TextEditingController(text: it?.category ?? '');
+    _supplier = TextEditingController(text: it?.supplier ?? '');
+    _tree = widget.tree;
     _purchase = TextEditingController(text: it == null ? '' : it.purchasePrice.toStringAsFixed(2));
     _sale = TextEditingController(text: it == null ? '' : it.salePrice.toStringAsFixed(2));
     _qty = TextEditingController(text: it == null ? '' : fmtNumber(it.qty));
@@ -550,12 +635,58 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
     _purchaseDate = TextEditingController(text: isoDate(DateTime.now()));
     _desc = TextEditingController(text: it?.description ?? '');
     _notes = TextEditingController(text: it?.notes ?? '');
+    _initCategory();
+    if (_tree.isEmpty) _loadTree();
+  }
+
+  /// تحديد التصنيف المختار مسبقاً (تعديل منتوج موجود).
+  void _initCategory() {
+    final it = widget.item;
+    final uuid = it?.categoryUuid ?? '';
+    if (uuid.isEmpty) return;
+    for (final node in _tree) {
+      if (node.uuid == uuid) {
+        _rootUuid = node.uuid;
+        return;
+      }
+      for (final sub in node.children) {
+        if (sub.uuid == uuid) {
+          _rootUuid = node.uuid;
+          _subUuid = sub.uuid;
+          return;
+        }
+      }
+    }
+  }
+
+  Future<void> _loadTree() async {
+    try {
+      await widget.repo.ensureDefaultCategories();
+      final tree = await widget.repo.categoryTree();
+      if (!mounted) return;
+      setState(() {
+        _tree = tree;
+        _initCategory();
+      });
+    } catch (_) {
+      // التصنيفات اختيارية — لا تُعطّل حفظ المنتوج.
+    }
+  }
+
+  String get _categoryName {
+    for (final node in _tree) {
+      for (final sub in node.children) {
+        if (sub.uuid == _subUuid) return sub.name;
+      }
+      if (node.uuid == _rootUuid) return node.name;
+    }
+    return widget.item?.category ?? '';
   }
 
   @override
   void dispose() {
     _name.dispose();
-    _category.dispose();
+    _supplier.dispose();
     _purchase.dispose();
     _sale.dispose();
     _qty.dispose();
@@ -601,7 +732,9 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
     try {
       final draft = GoodsDraft(
         name: _name.text.trim(),
-        category: _category.text.trim(),
+        category: _categoryName,
+        categoryUuid: _subUuid ?? _rootUuid ?? '',
+        supplier: _supplier.text.trim(),
         purchasePrice: parseAmount(_purchase.text) ?? 0,
         salePrice: parseAmount(_sale.text) ?? 0,
         qty: parseAmount(_qty.text) ?? 0,
@@ -647,9 +780,74 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
               validator: (v) => (v == null || v.trim().isEmpty) ? OS.requiredField : null,
             ),
             const SizedBox(height: 10),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  flex: 3,
+                  child: InputDecorator(
+                    decoration: InputDecoration(labelText: ot('التصنيف', 'Catégorie'), isDense: true),
+                    child: DropdownButtonHideUnderline(
+                      child: DropdownButton<String>(
+                        value: _rootUuid,
+                        isExpanded: true,
+                        isDense: true,
+                        hint: Text(ot('اختر', 'Choisir'),
+                            style: TextStyle(fontSize: 12, color: appMuted(c))),
+                        items: <DropdownMenuItem<String>>[
+                          for (final node in _tree)
+                            DropdownMenuItem<String>(
+                              value: node.uuid,
+                              child: Text(node.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                            ),
+                        ],
+                        onChanged: (v) => setState(() {
+                          _rootUuid = v;
+                          _subUuid = null;
+                        }),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  flex: 2,
+                  child: InputDecorator(
+                    decoration: InputDecoration(labelText: ot('فرعي', 'Sous-cat.'), isDense: true),
+                    child: DropdownButtonHideUnderline(
+                      child: DropdownButton<String>(
+                        value: _subUuid,
+                        isExpanded: true,
+                        isDense: true,
+                        hint: Text('—', style: TextStyle(fontSize: 12, color: appMuted(c))),
+                        items: <DropdownMenuItem<String>>[
+                          for (final node in _tree)
+                            if (node.uuid == _rootUuid)
+                              for (final sub in node.children)
+                                DropdownMenuItem<String>(
+                                  value: sub.uuid,
+                                  child: Text(sub.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                                ),
+                        ],
+                        onChanged: _rootUuid == null
+                            ? null
+                            : (v) => setState(() => _subUuid = v),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
             TextFormField(
-              controller: _category,
-              decoration: InputDecoration(labelText: OS.category, isDense: true),
+              controller: _supplier,
+              decoration: InputDecoration(
+                  labelText: ot('المورّد', 'Fournisseur'), isDense: true),
             ),
             const SizedBox(height: 10),
             Row(
@@ -796,6 +994,221 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+// ══════════════════════ إدارة تصنيفات السلع ══════════════════════
+
+/// إدارة شجرة التصنيفات: إضافة رئيسية/فرعية، تعديل الاسم، حذف آمن
+/// (الحذف لا يمسّ أي منتوج: تُفرَّغ السلع من التصنيف فقط).
+class GoodsCategoriesSheet extends StatefulWidget {
+  final GoodsRepository repo;
+  const GoodsCategoriesSheet({super.key, required this.repo});
+
+  @override
+  State<GoodsCategoriesSheet> createState() => _GoodsCategoriesSheetState();
+}
+
+class _GoodsCategoriesSheetState extends State<GoodsCategoriesSheet> {
+  List<GoodsCategoryNode> _tree = const <GoodsCategoryNode>[];
+  bool _loading = true;
+  bool _changed = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      await widget.repo.ensureDefaultCategories();
+      final tree = await widget.repo.categoryTree();
+      if (!mounted) return;
+      setState(() {
+        _tree = tree;
+        _loading = false;
+        _error = null;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = '$e';
+      });
+    }
+  }
+
+  Future<void> _promptName({required String title, String initial = ''}) async {
+    final ctrl = TextEditingController(text: initial);
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w900)),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: InputDecoration(hintText: ot('اسم التصنيف', 'Nom de la catégorie')),
+        ),
+        actions: <Widget>[
+          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: Text(OS.cancel)),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
+            child: Text(ot('حفظ', 'Enregistrer')),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    return (name == null || name.isEmpty) ? null : name;
+  }
+
+  Future<void> _add({String parentUuid = ''}) async {
+    final name = await _promptName(
+      title: parentUuid.isEmpty
+          ? ot('تصنيف رئيسي جديد', 'Nouvelle catégorie')
+          : ot('تصنيف فرعي جديد', 'Nouvelle sous-catégorie'),
+    );
+    if (name == null) return;
+    try {
+      await widget.repo.createCategory(name, parentUuid: parentUuid);
+      _changed = true;
+      await _load();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = '$e');
+    }
+  }
+
+  Future<void> _rename(GoodsCategory g) async {
+    final name = await _promptName(
+      title: ot('تعديل اسم التصنيف', 'Renommer la catégorie'),
+      initial: g.name,
+    );
+    if (name == null || name == g.name) return;
+    try {
+      await widget.repo.renameCategory(g.uuid, name);
+      _changed = true;
+      await _load();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = '$e');
+    }
+  }
+
+  Future<void> _delete(GoodsCategory g) async {
+    final ok = await ownerConfirm(
+      context,
+      '${ot('حذف التصنيف', 'Supprimer la catégorie')}: ${g.name}\n'
+      '${ot('لن تُحذف أي سلعة — تُفرَّغ فقط من التصنيف.', 'Aucun produit ne sera supprimé.')}',
+    );
+    if (!ok) return;
+    try {
+      await widget.repo.deleteCategory(g.uuid);
+      _changed = true;
+      await _load();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = '$e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context;
+    return OwnerSheet(
+      title: ot('تصنيفات السلع', 'Catégories des produits'),
+      trailing: IconButton(
+        tooltip: ot('تصنيف رئيسي', 'Catégorie'),
+        onPressed: () => _add(),
+        icon: Icon(Icons.create_new_folder_rounded, color: appEmerald(c), size: 20),
+      ),
+      onClose: () => Navigator.of(context).pop(_changed),
+      child: _loading
+          ? const Padding(
+              padding: EdgeInsets.symmetric(vertical: 30),
+              child: Center(child: CircularProgressIndicator()),
+            )
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                if (_error != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Text(_error!, style: TextStyle(color: appBad(c), fontSize: 12)),
+                  ),
+                if (_tree.isEmpty)
+                  Text(ot('لا توجد تصنيفات بعد.', 'Aucune catégorie.'),
+                      style: TextStyle(fontSize: 12, color: appMuted(c)))
+                else
+                  for (final node in _tree) ...<Widget>[
+                    _row(c, node.category, indent: 0, canDelete: true),
+                    for (final sub in node.children)
+                      _row(c, sub, indent: 18, canDelete: true),
+                    Padding(
+                      padding: const EdgeInsetsDirectional.only(start: 8, bottom: 8),
+                      child: TextButton.icon(
+                        onPressed: () => _add(parentUuid: node.uuid),
+                        icon: const Icon(Icons.add_rounded, size: 16),
+                        label: Text(
+                          ot('تصنيف فرعي', 'Sous-catégorie'),
+                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                    ),
+                    Divider(height: 1, color: appBorder(c)),
+                    const SizedBox(height: 4),
+                  ],
+                const SizedBox(height: 10),
+                PrimaryButton(
+                  label: ot('تصنيف رئيسي جديد', 'Nouvelle catégorie'),
+                  icon: Icons.library_add_rounded,
+                  onPressed: () => _add(),
+                ),
+              ],
+            ),
+    );
+  }
+
+  Widget _row(BuildContext c, GoodsCategory g, {required double indent, required bool canDelete}) {
+    return Padding(
+      padding: EdgeInsetsDirectional.only(start: indent, top: 2, bottom: 2),
+      child: Row(
+        children: <Widget>[
+          Icon(
+            g.isRoot ? Icons.folder_rounded : Icons.subdirectory_arrow_left_rounded,
+            size: 15,
+            color: g.isRoot ? appGold(c) : appMuted(c),
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              g.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: g.isRoot ? FontWeight.w900 : FontWeight.w700,
+                color: appText(c),
+              ),
+            ),
+          ),
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            tooltip: OS.edit,
+            onPressed: () => _rename(g),
+            icon: Icon(Icons.edit_outlined, size: 16, color: appGood(c)),
+          ),
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            tooltip: OS.delete,
+            onPressed: canDelete ? () => _delete(g) : null,
+            icon: Icon(Icons.delete_outline_rounded, size: 16, color: appBad(c)),
+          ),
+        ],
       ),
     );
   }

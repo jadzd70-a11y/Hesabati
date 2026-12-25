@@ -229,4 +229,113 @@ void main() {
     );
     expect(financial, isEmpty);
   });
+
+  test('10) v4: نوع المركبة وأرقام/حروف/عمالة اللوحة والكاج والتركيب تُحفظ وتعود', () async {
+    final id = await repo.createJob(
+      const PlateJobDraft(
+        date: '2026-12-23',
+        customerName: 'يوسف الإدريسي',
+        cin: 'CD987654',
+        plateNo: '',
+        quality: PlateQuality.germanPaint,
+        total: 1200,
+        paid: 400,
+        vehicle: PlateVehicle.motorcycle,
+        plateDigits: '48213',
+        plateLetters: 'أ ب ج',
+        platePrefecture: '6',
+        cage: PlateCage.motorcycleNormal,
+        installation: true,
+      ),
+    );
+    final job = await repo.get(id);
+    expect(job, isNotNull);
+    expect(job!.vehicle, PlateVehicle.motorcycle);
+    expect(job.plateDigits, '48213');
+    expect(job.plateLetters, 'أ ب ج');
+    expect(job.platePrefecture, '6');
+    expect(job.cage, PlateCage.motorcycleNormal);
+    expect(job.installation, isTrue);
+    expect(job.quality, PlateQuality.germanPaint);
+    // النص الموحّد يُبنى من الأجزاء حين يُترك الحقل النصي فارغاً.
+    expect(job.plateNo.contains('48213'), isTrue);
+    expect(job.plateNo.contains('6'), isTrue);
+    expect(job.digitsText, '48213');
+    expect(job.prefectureText, '6');
+  });
+
+  test('11) v4: نوع/كاج مختلفان لكل عملية، والقيم القديمة تبقى افتراضية (سيارة/بدون كاج)', () async {
+    final car = await repo.createJob(
+      const PlateJobDraft(
+        date: '2026-12-23',
+        customerName: 'سيارة',
+        cin: '',
+        plateNo: '54321-ب-40',
+        quality: PlateQuality.frenchPaint,
+        total: 500,
+        paid: 500,
+        vehicle: PlateVehicle.car,
+        plateDigits: '54321',
+        plateLetters: 'ب',
+        platePrefecture: '40',
+        cage: PlateCage.carNormal,
+      ),
+    );
+    final bike = await repo.createJob(
+      const PlateJobDraft(
+        date: '2026-12-23',
+        customerName: 'دراجة',
+        cin: '',
+        plateNo: '',
+        quality: PlateQuality.germanLayer,
+        total: 300,
+        paid: 0,
+        vehicle: PlateVehicle.motorcycle,
+        plateDigits: '777',
+      ),
+    );
+    final a = await repo.get(car);
+    final b = await repo.get(bike);
+    expect(a!.vehicle, PlateVehicle.car);
+    expect(a.cage, PlateCage.carNormal);
+    expect(a.installation, isFalse);
+    expect(b!.vehicle, PlateVehicle.motorcycle);
+    expect(b.cage, PlateCage.none);
+    expect(b.plateLetters, '');
+    // الكاج المتاح لكل نوع مركبة.
+    expect(PlateCage.forVehicle(PlateVehicle.car), contains(PlateCage.carNormal));
+    expect(PlateCage.forVehicle(PlateVehicle.car), isNot(contains(PlateCage.motorcycleNormal)));
+    expect(PlateCage.forVehicle(PlateVehicle.motorcycle), contains(PlateCage.motorcycleNormal));
+  });
+
+  test('12) v4: تعديل عملية يحفظ الأجزاء الجديدة دون المساس بالمبالغ', () async {
+    final id = await repo.createJob(draft(total: 900, paid: 200));
+    await repo.updateJob(
+      id,
+      const PlateJobDraft(
+        date: '2026-12-24',
+        customerName: 'أحمد العلوي',
+        cin: 'AB123456',
+        plateNo: '',
+        quality: PlateQuality.germanLayer,
+        total: 900,
+        paid: 200,
+        vehicle: PlateVehicle.motorcycle,
+        plateDigits: '13579',
+        plateLetters: 'ج د',
+        platePrefecture: 'فاس',
+        cage: PlateCage.motorcycleNormal,
+        installation: true,
+      ),
+    );
+    final job = (await repo.get(id))!;
+    expect(job.total, 900);
+    expect(job.paid, 200);
+    expect(job.remaining, 700);
+    expect(job.vehicle, PlateVehicle.motorcycle);
+    expect(job.plateDigits, '13579');
+    expect(job.platePrefecture, 'فاس');
+    expect(job.cage, PlateCage.motorcycleNormal);
+    expect(job.installation, isTrue);
+  });
 }

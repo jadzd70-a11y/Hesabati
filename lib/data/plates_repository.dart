@@ -30,6 +30,40 @@ enum PlateQuality {
   }
 }
 
+/// نوع المركبة — يغيّر شكل معاينة اللوحة داخل التطبيق.
+enum PlateVehicle {
+  car, // سيارة
+  motorcycle; // دراجة نارية
+
+  static PlateVehicle parse(Object? raw) {
+    for (final v in PlateVehicle.values) {
+      if (v.name == raw) return v;
+    }
+    return PlateVehicle.car;
+  }
+}
+
+/// الكاج (إطار حماية اللوحة) — القائمة قابلة للتوسيع مستقبلاً.
+///
+/// يُحفظ في القاعدة بالاسم (`name`) فلا يتأثر بإعادة الترتيب.
+enum PlateCage {
+  none, // بدون كاج
+  carNormal, // كاج عادي للسيارة
+  motorcycleNormal; // كاج عادي للدراجة النارية
+
+  static PlateCage parse(Object? raw) {
+    for (final c in PlateCage.values) {
+      if (c.name == raw) return c;
+    }
+    return PlateCage.none;
+  }
+
+  /// الكاجات المقترحة لنوع مركبة معيّن (مع إبقاء أي قيمة أخرى محفوظة).
+  static List<PlateCage> forVehicle(PlateVehicle vehicle) => vehicle == PlateVehicle.car
+      ? const <PlateCage>[PlateCage.none, PlateCage.carNormal]
+      : const <PlateCage>[PlateCage.none, PlateCage.motorcycleNormal];
+}
+
 /// حالة الأداء — مشتقّة من المقارنة بين المدفوع والإجمالي.
 enum PlatePayStatus {
   paid,
@@ -66,6 +100,19 @@ class PlateJob {
   final String createdAt;
   final String updatedAt;
 
+  /// نوع المركبة (سيارة/دراجة) — يحدّد شكل معاينة اللوحة.
+  final PlateVehicle vehicle;
+  /// أرقام اللوحة (مثال: 12345).
+  final String plateDigits;
+  /// الحروف العربية في اللوحة (مثال: أ ب ج).
+  final String plateLetters;
+  /// العمالة/الجهة (مثال: 6 أو فاس).
+  final String platePrefecture;
+  /// الكاج المحفوظ (none = بدون).
+  final PlateCage cage;
+  /// هل تتضمّن العملية خدمة التركيب؟
+  final bool installation;
+
   const PlateJob({
     required this.uuid,
     required this.date,
@@ -80,7 +127,29 @@ class PlateJob {
     this.notes,
     required this.createdAt,
     required this.updatedAt,
+    this.vehicle = PlateVehicle.car,
+    this.plateDigits = '',
+    this.plateLetters = '',
+    this.platePrefecture = '',
+    this.cage = PlateCage.none,
+    this.installation = false,
   });
+
+  /// الأرقام المعروضة: الحقل الصريح، وإلا أول مجموعة أرقام من رقم اللوحة.
+  String get digitsText {
+    if (plateDigits.trim().isNotEmpty) return plateDigits.trim();
+    final m = RegExp(r'\d+').firstMatch(plateNo);
+    return m?.group(0) ?? plateNo;
+  }
+
+  /// العمالة المعروضة: الحقل الصريح، وإلا آخر مجموعة أرقام في رقم اللوحة.
+  String get prefectureText {
+    if (platePrefecture.trim().isNotEmpty) return platePrefecture.trim();
+    final runs = RegExp(r'\d+').allMatches(plateNo).map((m) => m.group(0)!).toList();
+    return runs.length > 1 ? runs.last : '';
+  }
+
+  String get lettersText => plateLetters.trim();
 
   factory PlateJob.fromRow(Map<String, Object?> row) {
     final total = ((row['total'] as num?) ?? 0).toDouble();
@@ -99,6 +168,12 @@ class PlateJob {
       notes: row['notes'] as String?,
       createdAt: row['created_at'] as String? ?? '',
       updatedAt: row['updated_at'] as String? ?? '',
+      vehicle: PlateVehicle.parse(row['vehicle_type']),
+      plateDigits: row['plate_digits'] as String? ?? '',
+      plateLetters: row['plate_letters'] as String? ?? '',
+      platePrefecture: row['plate_prefecture'] as String? ?? '',
+      cage: PlateCage.parse(row['cage']),
+      installation: ((row['installation'] as num?) ?? 0) != 0,
     );
   }
 }
@@ -135,11 +210,21 @@ class PlateJobDraft {
   final String date;
   final String customerName;
   final String cin;
+
+  /// النص المعروض لرقم اللوحة (يُبنى تلقائياً من الأرقام/العمالة إن تُرك فارغاً).
   final String plateNo;
   final PlateQuality quality;
   final double total;
   final double paid;
   final String? notes;
+
+  /// نوع المركبة ومعطيات اللوحة.
+  final PlateVehicle vehicle;
+  final String plateDigits;
+  final String plateLetters;
+  final String platePrefecture;
+  final PlateCage cage;
+  final bool installation;
 
   const PlateJobDraft({
     required this.date,
@@ -150,7 +235,23 @@ class PlateJobDraft {
     required this.total,
     required this.paid,
     this.notes,
+    this.vehicle = PlateVehicle.car,
+    this.plateDigits = '',
+    this.plateLetters = '',
+    this.platePrefecture = '',
+    this.cage = PlateCage.none,
+    this.installation = false,
   });
+
+  /// رقم اللوحة الموحّد المعروض والمحفوظ: «الأرقام | العمالة» أو الحروف بينهما.
+  String get composedPlateNo {
+    final d = plateDigits.trim();
+    if (d.isEmpty) return plateNo.trim();
+    final parts = <String>[d];
+    if (plateLetters.trim().isNotEmpty) parts.add(plateLetters.trim());
+    if (platePrefecture.trim().isNotEmpty) parts.add(platePrefecture.trim());
+    return parts.join(' | ');
+  }
 }
 
 class PlateStats {
@@ -300,8 +401,8 @@ class PlatesRepository {
     if (d.customerName.trim().isEmpty) {
       throw const HesabatiException('اسم الزبون مطلوب');
     }
-    if (d.plateNo.trim().isEmpty) {
-      throw const HesabatiException('رقم لوحة السيارة مطلوب');
+    if (d.plateDigits.trim().isEmpty && d.plateNo.trim().isEmpty) {
+      throw const HesabatiException('أرقام اللوحة مطلوبة');
     }
     if (d.date.trim().isEmpty) {
       throw const HesabatiException('تاريخ العملية مطلوب');
@@ -333,7 +434,13 @@ class PlatesRepository {
       'date': d.date,
       'customer_name': d.customerName.trim(),
       'cin': d.cin.trim(),
-      'plate_no': d.plateNo.trim(),
+      'plate_no': d.composedPlateNo,
+      'vehicle_type': d.vehicle.name,
+      'plate_digits': d.plateDigits.trim(),
+      'plate_letters': d.plateLetters.trim(),
+      'plate_prefecture': d.platePrefecture.trim(),
+      'cage': d.cage.name,
+      'installation': d.installation ? 1 : 0,
       'quality': d.quality.name,
       'total': total,
       'paid': p,

@@ -34,6 +34,10 @@ class GoodsItem {
   final String createdAt;
   final String updatedAt;
 
+  /// التصنيف الهرمي (uuid) + المورّد — أعمدة v4 الإضافية.
+  final String categoryUuid;
+  final String supplier;
+
   const GoodsItem({
     required this.uuid,
     required this.name,
@@ -48,6 +52,8 @@ class GoodsItem {
     this.mainImageUuid,
     required this.createdAt,
     required this.updatedAt,
+    this.categoryUuid = '',
+    this.supplier = '',
   });
 
   bool get isOut => qty <= 0;
@@ -70,6 +76,8 @@ class GoodsItem {
       mainImageUuid: row['main_image_uuid'] as String?,
       createdAt: row['created_at'] as String? ?? '',
       updatedAt: row['updated_at'] as String? ?? '',
+      categoryUuid: row['category_uuid'] as String? ?? '',
+      supplier: row['supplier'] as String? ?? '',
     );
   }
 }
@@ -233,6 +241,10 @@ class GoodsDraft {
   /// تاريخ شراء الكمية الافتتاحية (YYYY-MM-DD؛ فارغ = اليوم).
   final String purchaseDate;
 
+  /// التصنيف الهرمي (uuid) والمورّد.
+  final String categoryUuid;
+  final String supplier;
+
   const GoodsDraft({
     required this.name,
     required this.category,
@@ -243,6 +255,8 @@ class GoodsDraft {
     this.description,
     this.notes,
     this.purchaseDate = '',
+    this.categoryUuid = '',
+    this.supplier = '',
   });
 }
 
@@ -280,6 +294,52 @@ class GoodsStats {
   );
 }
 
+/// تصنيف سلعة (يدعم التصنيفات الفرعية: `parentUuid` فارغ = تصنيف رئيسي).
+class GoodsCategory {
+  final String uuid;
+  final String parentUuid;
+  final String name;
+  final int sortOrder;
+
+  const GoodsCategory({
+    required this.uuid,
+    required this.name,
+    this.parentUuid = '',
+    this.sortOrder = 0,
+  });
+
+  bool get isRoot => parentUuid.isEmpty;
+
+  factory GoodsCategory.fromRow(Map<String, Object?> row) => GoodsCategory(
+        uuid: row['uuid'] as String? ?? '',
+        parentUuid: row['parent_uuid'] as String? ?? '',
+        name: row['name'] as String? ?? '',
+        sortOrder: ((row['sort_order'] as num?) ?? 0).toInt(),
+      );
+}
+
+/// التصنيفات الافتراضية الثمانية — تُزرع مرّة واحدة لكل مالك.
+const List<String> kDefaultGoodsCategories = <String>[
+  'المفاتيح ولوازمها',
+  'الأقفال والحدادة',
+  'ريموتات ومفاتيح السيارات الإلكترونية',
+  'قطع غيار الأجهزة المنزلية',
+  'الأدوات ومعدات العمل',
+  'اللوازم الكهربائية والإلكترونية',
+  'المواد الاستهلاكية',
+  'أخرى',
+];
+
+/// شجرة تصنيفات جاهزة للعرض: تصنيف رئيسي + أبناؤه.
+class GoodsCategoryNode {
+  final GoodsCategory category;
+  final List<GoodsCategory> children;
+  const GoodsCategoryNode(this.category, this.children);
+
+  String get name => category.name;
+  String get uuid => category.uuid;
+}
+
 class GoodsRepository {
   GoodsRepository(this.service, {this.ownerUid, this.recorder});
 
@@ -308,6 +368,7 @@ class GoodsRepository {
   Future<List<GoodsItem>> list({
     String query = '',
     String? category,
+    String? categoryUuid,
     bool onlyLow = false,
     bool onlyOut = false,
     int limit = 300,
@@ -324,6 +385,18 @@ class GoodsRepository {
     if (category != null && category.isNotEmpty) {
       where.add('category = ?');
       args.add(category);
+    }
+    if (categoryUuid != null && categoryUuid.isNotEmpty) {
+      final ids = <String>[categoryUuid];
+      final kids = await db.query('goods_categories',
+          columns: <String>['uuid'],
+          where: 'owner_uid = ? AND parent_uuid = ?',
+          whereArgs: <Object?>[ownerUid, categoryUuid]);
+      ids.addAll(kids.map((r) => r['uuid'] as String? ?? '').where((e) => e.isNotEmpty));
+      where.add('(category_uuid IN (${List<String>.filled(ids.length, '?').join(',')}) '
+          "OR (category_uuid = '' AND category IN (${List<String>.filled(ids.length, '?').join(',')})))");
+      args.addAll(ids);
+      args.addAll(ids.map((id) => _legacyNames[id] ?? ''));
     }
     if (onlyOut) {
       where.add('qty <= 0');
@@ -386,6 +459,142 @@ class GoodsRepository {
       <Object?>[ownerUid],
     );
     return rows.map((r) => r['category'] as String? ?? '').where((c) => c.isNotEmpty).toList(growable: false);
+  }
+
+  /// خريطة (uuid → الاسم) للأسماء القديمة المخزّنة نصياً، لتصفية السلع القديمة.
+  Map<String, String> _legacyNames = <String, String>{};
+
+  /// كل التصنيفات مرتّبة، وشجرة جاهزة للعرض.
+  Future<List<GoodsCategory>> listCategories() async {
+    _requireOwner();
+    final db = await service.database;
+    final rows = await db.query(
+      'goods_categories',
+      where: 'owner_uid = ?',
+      whereArgs: <Object?>[ownerUid],
+      orderBy: 'sort_order ASC, created_at ASC',
+    );
+    final list = rows.map(GoodsCategory.fromRow).toList(growable: false);
+    _legacyNames = <String, String>{for (final g in list) g.uuid: g.name};
+    return list;
+  }
+
+  /// شجرة: جذور + أبناء كل جذر.
+  Future<List<GoodsCategoryNode>> categoryTree() async {
+    final all = await listCategories();
+    final roots = all.where((g) => g.isRoot).toList(growable: false);
+    return <GoodsCategoryNode>[
+      for (final r in roots)
+        GoodsCategoryNode(r, all.where((g) => g.parentUuid == r.uuid).toList(growable: false)),
+    ];
+  }
+
+  /// زرع التصنيفات الافتراضية مرّة واحدة لكل مالك (لا تمسّ تصنيفات موجودة).
+  Future<void> ensureDefaultCategories() async {
+    _requireOwner();
+    final db = await service.database;
+    final existing = await db.query('goods_categories',
+        columns: <String>['uuid'], where: 'owner_uid = ?', whereArgs: <Object?>[ownerUid], limit: 1);
+    if (existing.isNotEmpty) return;
+    final now = DateTime.now().toIso8601String();
+    await db.transaction((txn) async {
+      var order = 0;
+      for (final name in kDefaultGoodsCategories) {
+        final uuid = uuidV4();
+        final row = <String, Object?>{
+          'uuid': uuid,
+          'owner_uid': ownerUid,
+          'parent_uuid': '',
+          'name': name,
+          'sort_order': order++,
+          'created_at': now,
+        };
+        await txn.insert('goods_categories', row, conflictAlgorithm: ConflictAlgorithm.ignore);
+        await _rec.record(txn, entity: 'goods_categories', entityKey: uuid, type: OpType.insert, after: row);
+      }
+    });
+    await listCategories();
+  }
+
+  /// إضافة تصنيف (رئيسي أو فرعي).
+  Future<String> createCategory(String name, {String parentUuid = ''}) async {
+    _requireOwner();
+    final clean = name.trim();
+    if (clean.isEmpty) throw const HesabatiException('اسم التصنيف مطلوب');
+    final db = await service.database;
+    final dupe = await db.query('goods_categories',
+        columns: <String>['uuid'],
+        where: 'owner_uid = ? AND parent_uuid = ? AND name = ?',
+        whereArgs: <Object?>[ownerUid, parentUuid, clean],
+        limit: 1);
+    if (dupe.isNotEmpty) throw const HesabatiException('هذا التصنيف موجود مسبقاً');
+    final siblings = await db.query('goods_categories',
+        columns: <String>['sort_order'],
+        where: 'owner_uid = ? AND parent_uuid = ?',
+        whereArgs: <Object?>[ownerUid, parentUuid]);
+    final nextOrder = siblings.isEmpty
+        ? 0
+        : siblings.map((r) => ((r['sort_order'] as num?) ?? 0).toInt()).reduce((a, b) => a > b ? a : b) + 1;
+    final uuid = uuidV4();
+    final now = DateTime.now().toIso8601String();
+    await db.transaction((txn) async {
+      final row = <String, Object?>{
+        'uuid': uuid,
+        'owner_uid': ownerUid,
+        'parent_uuid': parentUuid,
+        'name': clean,
+        'sort_order': nextOrder,
+        'created_at': now,
+      };
+      await txn.insert('goods_categories', row);
+      await _rec.record(txn, entity: 'goods_categories', entityKey: uuid, type: OpType.insert, after: row);
+      await service.audit(txn, 'goods_categories', 'create', clean);
+    });
+    _legacyNames[uuid] = clean;
+    return uuid;
+  }
+
+  Future<void> renameCategory(String uuid, String name) async {
+    _requireOwner();
+    final clean = name.trim();
+    if (clean.isEmpty) throw const HesabatiException('اسم التصنيف مطلوب');
+    final db = await service.database;
+    final now = DateTime.now().toIso8601String();
+    await db.transaction((txn) async {
+      final before = await txn.query('goods_categories',
+          where: 'uuid = ? AND owner_uid = ?', whereArgs: <Object?>[uuid, ownerUid], limit: 1);
+      if (before.isEmpty) throw const HesabatiException('التصنيف غير موجود');
+      await txn.update('goods_categories', <String, Object?>{'name': clean},
+          where: 'uuid = ? AND owner_uid = ?', whereArgs: <Object?>[uuid, ownerUid]);
+      final after = await txn.query('goods_categories',
+          where: 'uuid = ? AND owner_uid = ?', whereArgs: <Object?>[uuid, ownerUid], limit: 1);
+      await _rec.record(txn, entity: 'goods_categories', entityKey: uuid, type: OpType.update,
+          before: before.first, after: after.isEmpty ? null : after.first);
+      await service.audit(txn, 'goods_categories', 'update', clean);
+    });
+    _legacyNames[uuid] = clean;
+  }
+
+  /// حذف تصنيف: تُنقل التصنيفات الفرعية إلى الأب، وتُفرَّغ السلع من التصنيف
+  /// (لا تُحذف أي سلعة ولا يُمسّ أي رصيد).
+  Future<void> deleteCategory(String uuid) async {
+    _requireOwner();
+    final db = await service.database;
+    await db.transaction((txn) async {
+      final before = await txn.query('goods_categories',
+          where: 'uuid = ? AND owner_uid = ?', whereArgs: <Object?>[uuid, ownerUid], limit: 1);
+      if (before.isEmpty) throw const HesabatiException('التصنيف غير موجود');
+      final parent = before.first['parent_uuid'] as String? ?? '';
+      await txn.update('goods_categories', <String, Object?>{'parent_uuid': parent},
+          where: 'owner_uid = ? AND parent_uuid = ?', whereArgs: <Object?>[ownerUid, uuid]);
+      await txn.update('goods_items', <String, Object?>{'category_uuid': '', 'updated_at': DateTime.now().toIso8601String()},
+          where: 'owner_uid = ? AND category_uuid = ?', whereArgs: <Object?>[ownerUid, uuid]);
+      await txn.delete('goods_categories',
+          where: 'uuid = ? AND owner_uid = ?', whereArgs: <Object?>[uuid, ownerUid]);
+      await _rec.record(txn, entity: 'goods_categories', entityKey: uuid, type: OpType.delete, before: before.first);
+      await service.audit(txn, 'goods_categories', 'delete', before.first['name'] as String? ?? '');
+    });
+    _legacyNames.remove(uuid);
   }
 
   Future<GoodsStats> stats() async {
@@ -462,6 +671,8 @@ class GoodsRepository {
       'notes': (d.notes == null || d.notes!.trim().isEmpty) ? null : d.notes!.trim(),
       'status': qty > 0 ? 'available' : 'out',
       'main_image_uuid': mainImageUuid,
+      'category_uuid': d.categoryUuid.trim(),
+      'supplier': d.supplier.trim().isEmpty ? null : d.supplier.trim(),
       'created_at': createdAt ?? now,
       'updated_at': now,
     };

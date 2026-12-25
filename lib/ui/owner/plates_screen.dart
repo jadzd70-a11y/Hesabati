@@ -476,7 +476,13 @@ class OwnerPlatesScreenState extends State<OwnerPlatesScreen> {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: <Widget>[
-            MoroccanPlateBadge(plate: j.plateNo),
+            MoroccanPlateBadge(
+              plate: j.plateNo,
+              vehicle: j.vehicle,
+              digits: j.plateDigits,
+              letters: j.plateLetters,
+              prefecture: j.platePrefecture,
+            ),
             const SizedBox(width: 9),
             Expanded(
               child: Column(
@@ -507,6 +513,42 @@ class OwnerPlatesScreenState extends State<OwnerPlatesScreen> {
                         color: nightOf(c) ? kGoldLight : const Color(0xFF7A5A12),
                       ),
                     ),
+                  ),
+                  const SizedBox(height: 4),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 2,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: <Widget>[
+                      Icon(
+                        j.vehicle == PlateVehicle.motorcycle
+                            ? Icons.two_wheeler_rounded
+                            : Icons.directions_car_filled_rounded,
+                        size: 11,
+                        color: appMuted(c),
+                      ),
+                      Text(
+                        vehicleLabel(j.vehicle),
+                        style: TextStyle(
+                            fontSize: 9, fontWeight: FontWeight.w800, color: appMuted(c)),
+                      ),
+                      if (j.cage != PlateCage.none) ...<Widget>[
+                        Icon(Icons.shield_outlined, size: 11, color: appMuted(c)),
+                        Text(
+                          'كاج',
+                          style: TextStyle(
+                              fontSize: 9, fontWeight: FontWeight.w800, color: appMuted(c)),
+                        ),
+                      ],
+                      if (j.installation) ...<Widget>[
+                        Icon(Icons.handyman_rounded, size: 11, color: appMuted(c)),
+                        Text(
+                          'تركيب',
+                          style: TextStyle(
+                              fontSize: 9, fontWeight: FontWeight.w800, color: appMuted(c)),
+                        ),
+                      ],
+                    ],
                   ),
                 ],
               ),
@@ -740,6 +782,17 @@ String qualityLabel(PlateQuality q) => switch (q) {
       PlateQuality.frenchPaint => OS.frenchPaint,
     };
 
+String vehicleLabel(PlateVehicle v) => switch (v) {
+      PlateVehicle.car => ot('سيارة', 'Voiture'),
+      PlateVehicle.motorcycle => ot('دراجة نارية', 'Moto'),
+    };
+
+String cageLabel(PlateCage g) => switch (g) {
+      PlateCage.none => ot('بدون كاج', 'Sans cage'),
+      PlateCage.carNormal => ot('كاج عادي للسيارة', 'Cage voiture'),
+      PlateCage.motorcycleNormal => ot('كاج عادي للدراجة النارية', 'Cage moto'),
+    };
+
 String statusLabel(PlatePayStatus s) => switch (s) {
       PlatePayStatus.paid => OS.paid,
       PlatePayStatus.deposit => OS.deposit,
@@ -762,10 +815,16 @@ class _PlateJobFormState extends State<_PlateJobForm> {
   late final TextEditingController _name;
   late final TextEditingController _cin;
   late final TextEditingController _plate;
+  late final TextEditingController _digits;
+  late final TextEditingController _letters;
+  late final TextEditingController _prefecture;
   late final TextEditingController _total;
   late final TextEditingController _paid;
   late final TextEditingController _notes;
   late PlateQuality _quality;
+  late PlateVehicle _vehicle;
+  late PlateCage _cage;
+  bool _installation = false;
   late DateTime _date;
   bool _saving = false;
   String? _error;
@@ -777,10 +836,16 @@ class _PlateJobFormState extends State<_PlateJobForm> {
     _name = TextEditingController(text: j?.customerName ?? '');
     _cin = TextEditingController(text: j?.cin ?? '');
     _plate = TextEditingController(text: j?.plateNo ?? '');
+    _digits = TextEditingController(text: j?.plateDigits ?? '');
+    _letters = TextEditingController(text: j?.plateLetters ?? '');
+    _prefecture = TextEditingController(text: j?.platePrefecture ?? '');
     _total = TextEditingController(text: j == null ? '' : j.total.toStringAsFixed(2));
     _paid = TextEditingController(text: j == null ? '' : j.paid.toStringAsFixed(2));
     _notes = TextEditingController(text: j?.notes ?? '');
     _quality = j?.quality ?? PlateQuality.frenchLayer;
+    _vehicle = j?.vehicle ?? PlateVehicle.car;
+    _cage = j?.cage ?? PlateCage.none;
+    _installation = j?.installation ?? false;
     _date = j == null ? DateTime.now() : parseIso(j.date);
   }
 
@@ -789,6 +854,9 @@ class _PlateJobFormState extends State<_PlateJobForm> {
     _name.dispose();
     _cin.dispose();
     _plate.dispose();
+    _digits.dispose();
+    _letters.dispose();
+    _prefecture.dispose();
     _total.dispose();
     _paid.dispose();
     _notes.dispose();
@@ -814,6 +882,12 @@ class _PlateJobFormState extends State<_PlateJobForm> {
         total: _totalVal,
         paid: _paidVal,
         notes: _notes.text,
+        vehicle: _vehicle,
+        plateDigits: _digits.text.trim(),
+        plateLetters: _letters.text.trim(),
+        platePrefecture: _prefecture.text.trim(),
+        cage: _cage,
+        installation: _installation,
       );
       if (widget.job == null) {
         await widget.repo.createJob(draft);
@@ -829,6 +903,45 @@ class _PlateJobFormState extends State<_PlateJobForm> {
     } finally {
       if (mounted) setState(() => _saving = false);
     }
+  }
+
+  Widget _choice(
+    BuildContext c, {
+    required String label,
+    required IconData icon,
+    required bool active,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 10),
+        decoration: BoxDecoration(
+          color: active ? appEmerald(c) : appSurface(c),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: active ? appGold(c) : appBorder(c)),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: <Widget>[
+            Icon(icon, size: 16, color: active ? kGoldLight : appMuted(c)),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w900,
+                  color: active ? kGoldLight : appText(c),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
@@ -854,9 +967,135 @@ class _PlateJobFormState extends State<_PlateJobForm> {
               decoration: InputDecoration(labelText: OS.customer, isDense: true),
               validator: (v) => (v == null || v.trim().isEmpty) ? OS.requiredField : null,
             ),
+            const SizedBox(height: 12),
+            ownerLabel(c, ot('نوع المركبة', 'Type de véhicule')),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: _choice(
+                    c,
+                    label: ot('سيارة', 'Voiture'),
+                    icon: Icons.directions_car_filled_rounded,
+                    active: _vehicle == PlateVehicle.car,
+                    onTap: () => setState(() {
+                      _vehicle = PlateVehicle.car;
+                      // الكاج المقترح لنوع آخر يُعاد إلى «بدون».
+                      if (!PlateCage.forVehicle(_vehicle).contains(_cage)) {
+                        _cage = PlateCage.none;
+                      }
+                    }),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _choice(
+                    c,
+                    label: ot('دراجة نارية', 'Moto'),
+                    icon: Icons.two_wheeler_rounded,
+                    active: _vehicle == PlateVehicle.motorcycle,
+                    onTap: () => setState(() {
+                      _vehicle = PlateVehicle.motorcycle;
+                      if (!PlateCage.forVehicle(_vehicle).contains(_cage)) {
+                        _cage = PlateCage.none;
+                      }
+                    }),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            // معاينة حيّة لشكل اللوحة تتغيّر حسب نوع المركبة والأرقام.
+            Container(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              decoration: BoxDecoration(
+                color: appSurfaceHigh(c),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: appBorder(c)),
+              ),
+              child: Column(
+                children: <Widget>[
+                  Text(
+                    ot('معاينة اللوحة', 'Aperçu de la plaque'),
+                    style: TextStyle(
+                        fontSize: 10.5, fontWeight: FontWeight.w800, color: appMuted(c)),
+                  ),
+                  const SizedBox(height: 8),
+                  MoroccanPlateBadge(
+                    plate: PlateJobDraft(
+                      date: isoDate(_date),
+                      customerName: '',
+                      cin: '',
+                      plateNo: _plate.text,
+                      quality: _quality,
+                      total: 0,
+                      paid: 0,
+                      plateDigits: _digits.text,
+                      plateLetters: _letters.text,
+                      platePrefecture: _prefecture.text,
+                    ).composedPlateNo,
+                    vehicle: _vehicle,
+                    digits: _digits.text,
+                    letters: _letters.text,
+                    prefecture: _prefecture.text,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  flex: 4,
+                  child: TextFormField(
+                    controller: _digits,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: <TextInputFormatter>[westernDigitsInputFormatter],
+                    textDirection: TextDirection.ltr,
+                    onChanged: (_) => setState(() {}),
+                    decoration: InputDecoration(
+                      labelText: ot('أرقام اللوحة', 'Chiffres'),
+                      isDense: true,
+                    ),
+                    validator: (v) {
+                      if ((v ?? '').trim().isEmpty && _plate.text.trim().isEmpty) {
+                        return OS.requiredField;
+                      }
+                      return null;
+                    },
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  flex: 3,
+                  child: TextFormField(
+                    controller: _letters,
+                    textDirection: TextDirection.ltr,
+                    onChanged: (_) => setState(() {}),
+                    decoration: InputDecoration(
+                      labelText: ot('الحروف', 'Lettres'),
+                      hintText: 'أ ب ج',
+                      isDense: true,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  flex: 3,
+                  child: TextFormField(
+                    controller: _prefecture,
+                    textDirection: TextDirection.ltr,
+                    onChanged: (_) => setState(() {}),
+                    decoration: InputDecoration(
+                      labelText: ot('العمالة', 'Préfecture'),
+                      isDense: true,
+                    ),
+                  ),
+                ),
+              ],
+            ),
             const SizedBox(height: 10),
             Row(
-              children: [
+              children: <Widget>[
                 Expanded(
                   child: TextFormField(
                     controller: _cin,
@@ -870,8 +1109,10 @@ class _PlateJobFormState extends State<_PlateJobForm> {
                     controller: _plate,
                     textCapitalization: TextCapitalization.characters,
                     textDirection: TextDirection.ltr,
-                    decoration: InputDecoration(labelText: OS.plateNo, isDense: true),
-                    validator: (v) => (v == null || v.trim().isEmpty) ? OS.requiredField : null,
+                    decoration: InputDecoration(
+                      labelText: ot('نص اللوحة (اختياري)', 'Texte de la plaque'),
+                      isDense: true,
+                    ),
                   ),
                 ),
               ],
@@ -895,6 +1136,38 @@ class _PlateJobFormState extends State<_PlateJobForm> {
                   onChanged: (v) => setState(() => _quality = v ?? PlateQuality.frenchLayer),
                 ),
               ),
+            ),
+            const SizedBox(height: 10),
+            InputDecorator(
+              decoration: InputDecoration(labelText: ot('الكاج', 'Cage'), isDense: true),
+              child: DropdownButtonHideUnderline(
+                child: DropdownButton<PlateCage>(
+                  value: _cage,
+                  isExpanded: true,
+                  isDense: true,
+                  items: [
+                    for (final g in PlateCage.forVehicle(_vehicle))
+                      DropdownMenuItem(
+                        value: g,
+                        child: Text(cageLabel(g),
+                            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                      ),
+                  ],
+                  onChanged: (v) => setState(() => _cage = v ?? PlateCage.none),
+                ),
+              ),
+            ),
+            const SizedBox(height: 6),
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              value: _installation,
+              activeColor: kEmerald,
+              title: Text(
+                ot('خدمة التركيب', 'Service de pose'),
+                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: appText(c)),
+              ),
+              onChanged: (v) => setState(() => _installation = v),
             ),
             const SizedBox(height: 10),
             Row(
@@ -1180,6 +1453,26 @@ class _PlateDetailsSheetState extends State<_PlateDetailsSheet> {
             children: [
               Expanded(child: _kv(c, OS.plateNo, _job.plateNo)),
               Expanded(child: _kv(c, OS.quality, qualityLabel(_job.quality))),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(child: _kv(c, ot('نوع المركبة', 'Véhicule'), vehicleLabel(_job.vehicle))),
+              Expanded(child: _kv(c, ot('الكاج', 'Cage'), cageLabel(_job.cage))),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: _kv(
+                  c,
+                  ot('خدمة التركيب', 'Service de pose'),
+                  _job.installation ? ot('نعم', 'Oui') : ot('لا', 'Non'),
+                ),
+              ),
+              Expanded(child: _kv(c, ot('الحروف', 'Lettres'), _job.lettersText.isEmpty ? '—' : _job.lettersText)),
             ],
           ),
           const SizedBox(height: 10),
