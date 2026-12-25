@@ -644,7 +644,7 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
               ),
             ),
             Container(
-              color: appEmerald(c),
+              color: nightOf(c) ? const Color(0xFF0B3A2C) : appEmerald(c),
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
