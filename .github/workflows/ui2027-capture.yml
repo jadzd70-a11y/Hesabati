@@ -401,20 +401,24 @@ jobs:
                   // شاشة وضع المعاينة المحلي (بلا شبكة ولا حساب).
                   return PreviewEntryScreen(onEnter: () async {});
                 case 'plates_edit':
-                  final editJob = (await PlatesRepository(service, ownerUid: ownerUid).get(sampleJob))!;
-                  return Scaffold(
-                    backgroundColor: appBg(context),
-                    body: SafeArea(
-                      child: ListView(
-                        padding: const EdgeInsets.all(14),
-                        children: <Widget>[
-                          PlateJobEditor(
-                            repo: PlatesRepository(service, ownerUid: ownerUid),
-                            job: editJob,
+                  final repo = PlatesRepository(service, ownerUid: 'owner-preview-uid');
+                  return FutureBuilder<List<PlateJob>>(
+                    future: repo.list(limit: 1),
+                    builder: (context, snap) {
+                      final job = (snap.data == null || snap.data!.isEmpty) ? null : snap.data!.first;
+                      if (job == null) return const SizedBox.shrink();
+                      return Scaffold(
+                        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+                        body: SafeArea(
+                          child: ListView(
+                            padding: const EdgeInsets.all(14),
+                            children: <Widget>[
+                              PlateJobEditor(repo: repo, job: job),
+                            ],
                           ),
-                        ],
-                      ),
-                    ),
+                        ),
+                      );
+                    },
                   );
                 case 'plates':
                   return OwnerPlatesScreen(
