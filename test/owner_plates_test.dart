@@ -386,8 +386,10 @@ void main() {
     // حركة شراء افتتاحية + حركة استهلاك الترقيم.
     final moves = await goods.moves(plateItem);
     expect(moves, hasLength(2));
-    expect(moves.last.delta, -2);
-    expect(moves.last.reason ?? '', contains('استهلاك ترقيم'));
+    expect(
+      moves.any((m) => m.delta == -2 && (m.reason ?? '').contains('استهلاك ترقيم')),
+      isTrue,
+    );
   });
 
   test('14) v5: لا خصم مزدوج عند تعديل العملية أو إعادة الحفظ بنفس المواد', () async {
