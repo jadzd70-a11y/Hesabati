@@ -47,7 +47,7 @@ jobs:
       - name: owner screens widget tests
         run: |
           set +e
-          flutter test test/owner_screens_design_test.dart test/owner_accounting_test.dart test/preview_mode_test.dart --reporter expanded > /tmp/ui.log 2>&1
+          flutter test test/owner_screens_design_test.dart test/owner_accounting_test.dart test/preview_mode_test.dart test/owner_plates_test.dart test/owner_goods_test.dart test/ui_navigation_test.dart test/ui_screens_smoke_test.dart --reporter expanded > /tmp/ui.log 2>&1
           rc=$?
           tail -n 30 /tmp/ui.log
           if [ $rc -ne 0 ]; then
