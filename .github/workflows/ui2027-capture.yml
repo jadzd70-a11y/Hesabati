@@ -79,6 +79,7 @@ jobs:
           import 'ui/main_shell.dart';
           import 'ui/owner/goods_screen.dart';
           import 'ui/owner/plates_screen.dart';
+          import 'ui/owner/plate_editor.dart';
           import 'ui/settings/settings_screen.dart';
 
           Future<void> main() async {
@@ -275,6 +276,66 @@ jobs:
               ],
             );
 
+            // لوغو افتراضي للسيارات والدراجات + صورة لكل صنف (للعرض الحقيقي).
+            final carLogo = await plates.addLogo(
+              name: 'لوغو الشركة',
+              bytes: await tile(<Color>[
+                const Color(0xFF064B38),
+                const Color(0xFFD6A638),
+              ]),
+              makeDefault: true,
+              vehicle: PlateVehicle.car,
+            );
+            await plates.addLogo(
+              name: 'لوغو دراجة',
+              bytes: await tile(<Color>[
+                const Color(0xFF1F6E8C),
+                const Color(0xFFD6A638),
+              ]),
+              makeDefault: true,
+              vehicle: PlateVehicle.motorcycle,
+            );
+            final catImages = <String, List<Color>>{
+              'المفاتيح ولوازمها': <Color>[const Color(0xFFB08D57), const Color(0xFFF3E3C3)],
+              'الأقفال والحدادة': <Color>[const Color(0xFF6E7B8B), const Color(0xFFDDE3EA)],
+              'ريموتات ومفاتيح السيارات الإلكترونية':
+                  <Color>[const Color(0xFF2B2F45), const Color(0xFF9AA4B2)],
+              'قطع غيار الأجهزة المنزلية': <Color>[const Color(0xFF8C8C8C), const Color(0xFFE9E9E9)],
+              'الأدوات ومعدات العمل': <Color>[const Color(0xFFC0392B), const Color(0xFFF5B7B1)],
+              'اللوازم الكهربائية والإلكترونية':
+                  <Color>[const Color(0xFF1F6E8C), const Color(0xFFD6E7F2)],
+              'المواد الاستهلاكية': <Color>[const Color(0xFFD6A638), const Color(0xFFFBEBC8)],
+              'أخرى': <Color>[const Color(0xFF4E5D53), const Color(0xFFDCE5DE)],
+            };
+            for (final entry in catImages.entries) {
+              final node = goodsTree.firstWhere((n) => n.name == entry.key);
+              await goods.setCategoryImage(node.uuid, await tile(entry.value));
+            }
+
+            // عملية بمواد من المخزون لتظهر في لقطة التعديل.
+            final sampleGoods = await goods.list(limit: 2);
+            final sampleJob = await plates.createJob(PlateJobDraft(
+              date: '2027-01-11',
+              customerName: 'سعيد بناني',
+              cin: 'JK112233',
+              plateNo: '',
+              quality: PlateQuality.germanPaint,
+              total: 900,
+              paid: 300,
+              vehicle: PlateVehicle.car,
+              plateDigits: '45872',
+              plateLetters: 'أ ب ج',
+              plateLatin: 'A B C',
+              platePrefecture: '6',
+              cage: PlateCage.logo,
+              installation: true,
+              plateKind: PlateKind.logo,
+              logoUuid: carLogo,
+              materials: <PlateMaterialDraft>[
+                for (final g in sampleGoods) PlateMaterialDraft(goodsUuid: g.uuid, qty: 1),
+              ],
+            ));
+
             AppLanguage.instance.setLang(AppLang.ar);
             AppThemeMode.instance.setMode(dark ? ThemeMode.dark : ThemeMode.light);
 
@@ -339,6 +400,22 @@ jobs:
                 case 'preview':
                   // شاشة وضع المعاينة المحلي (بلا شبكة ولا حساب).
                   return PreviewEntryScreen(onEnter: () async {});
+                case 'plates_edit':
+                  final editJob = (await PlatesRepository(service, ownerUid: ownerUid).get(sampleJob))!;
+                  return Scaffold(
+                    backgroundColor: appBg(context),
+                    body: SafeArea(
+                      child: ListView(
+                        padding: const EdgeInsets.all(14),
+                        children: <Widget>[
+                          PlateJobEditor(
+                            repo: PlatesRepository(service, ownerUid: ownerUid),
+                            job: editJob,
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
                 case 'plates':
                   return OwnerPlatesScreen(
                     service: service,
@@ -392,7 +469,7 @@ jobs:
 
           L="$(mktemp)"; flutter build linux --debug -t lib/_ui2027_preview_main.dart >"$L" 2>&1 || fail "$L" "linux build"
 
-      - name: Capture screenshots (8 screens × light/dark)
+      - name: Capture screenshots (9 screens × light/dark)
         run: |
           set -uo pipefail
           mkdir -p screenshots/ui-2027
@@ -404,7 +481,7 @@ jobs:
           OB_PID=$!
           sleep 1
 
-          for screen in dashboard shop reports settings login plates goods preview; do
+          for screen in dashboard shop reports settings login plates plates_edit goods preview; do
             for theme in light dark; do
               HS_SCREEN="$screen" HS_THEME="$theme" ./build/linux/x64/debug/bundle/hesabati &
               APP_PID=$!
