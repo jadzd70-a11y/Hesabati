@@ -330,7 +330,7 @@ class PlateMaterial {
     required this.createdAt,
   });
 
-  double get cost => _r2(qty * unitCost);
+  double get cost => _round2(qty * unitCost);
 
   factory PlateMaterial.fromRow(Map<String, Object?> row) => PlateMaterial(
         uuid: row['uuid'] as String? ?? '',
@@ -392,8 +392,8 @@ class PlatePriceQuote {
     required this.marginPercent,
   });
 
-  double get subtotal => _r2(materialsCost + labor);
-  double get suggested => _r2(subtotal * (1 + marginPercent / 100));
+  double get subtotal => _round2(materialsCost + labor);
+  double get suggested => _round2(subtotal * (1 + marginPercent / 100));
 }
 
 class PlateStats {
@@ -888,7 +888,7 @@ class PlatesRepository {
       await _adjustGoods(
         txn,
         goodsUuid: entry.key,
-        delta: _r2(oldQty - newQty),
+        delta: _round2(oldQty - newQty),
         allowNegative: true,
         reason: 'إرجاع مواد ترقيم: $jobLabel',
         now: now,
@@ -898,7 +898,7 @@ class PlatesRepository {
     // خصم الفارق الإضافي فقط.
     for (final entry in nextQty.entries) {
       final oldQty = ((old[entry.key]?['qty'] as num?) ?? 0).toDouble();
-      final add = _r2(entry.value - oldQty);
+      final add = _round2(entry.value - oldQty);
       if (add <= 0.0001) continue;
       await _adjustGoods(
         txn,
@@ -925,14 +925,14 @@ class PlatesRepository {
           'job_uuid': jobUuid,
           'goods_uuid': entry.key,
           'name': name,
-          'qty': _r2(entry.value),
+          'qty': _round2(entry.value),
           'unit_cost': unit,
           'created_at': now,
         });
       } else {
         await txn.update(
           'plate_materials',
-          <String, Object?>{'name': name, 'qty': _r2(entry.value), 'unit_cost': unit},
+          <String, Object?>{'name': name, 'qty': _round2(entry.value), 'unit_cost': unit},
           where: 'uuid = ? AND owner_uid = ?',
           whereArgs: <Object?>[row['uuid'], ownerUid],
         );
@@ -948,7 +948,7 @@ class PlatesRepository {
       );
     }
 
-    return _r2(cost);
+    return _round2(cost);
   }
 
   Future<Map<String, Object?>?> _goodsRow(DatabaseExecutor txn, String uuid) async {
@@ -973,7 +973,7 @@ class PlatesRepository {
     final item = await _goodsRow(txn, goodsUuid);
     if (item == null) throw const HesabatiException('المادة غير موجودة في المخزون');
     final qty = ((item['qty'] as num?) ?? 0).toDouble();
-    final after = _r2(qty + delta);
+    final after = _round2(qty + delta);
     final name = item['name'] as String? ?? '';
     if (after < -0.0001 && !allowNegative) {
       throw HesabatiException(
