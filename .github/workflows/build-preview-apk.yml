@@ -85,7 +85,13 @@ jobs:
             test/owner_goods_test.dart \
             test/ui_navigation_test.dart \
             test/ui_screens_smoke_test.dart \
-            --reporter expanded
+            --reporter expanded > /tmp/preview_tests.log 2>&1
+          rc=$?
+          tail -n 40 /tmp/preview_tests.log
+          if [ $rc -ne 0 ]; then
+            echo "::error title=PreviewTestsFailed::$(grep -m40 -B6 -A4 -E '\[E\]|Expected:|Actual:|The following|Exception|Error:' /tmp/preview_tests.log | tr '\n' '|' | cut -c1-3800)"
+          fi
+          exit $rc
 
       - name: Generate isolated preview keystore (never the official key)
         run: |
