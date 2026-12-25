@@ -382,25 +382,35 @@ class OwnerPlatesScreenState extends State<OwnerPlatesScreen> {
                   children: <Widget>[
                     Row(
                       children: <Widget>[
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: statusColor.withValues(alpha: 0.14),
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                          child: Text(
-                            statusLabel(j.status),
-                            style: TextStyle(
-                                fontSize: 8.5,
-                                fontWeight: FontWeight.w900,
-                                color: statusColor),
+                        Flexible(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: statusColor.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              statusLabel(j.status),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                  fontSize: 8.5,
+                                  fontWeight: FontWeight.w900,
+                                  color: statusColor),
+                            ),
                           ),
                         ),
-                        const Spacer(),
-                        Text(
-                          j.date,
-                          textDirection: TextDirection.ltr,
-                          style: TextStyle(fontSize: 9, color: appMuted(c)),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: AlignmentDirectional.centerEnd,
+                            child: Text(
+                              j.date,
+                              textDirection: TextDirection.ltr,
+                              style: TextStyle(fontSize: 9, color: appMuted(c)),
+                            ),
+                          ),
                         ),
                       ],
                     ),
@@ -432,7 +442,7 @@ class OwnerPlatesScreenState extends State<OwnerPlatesScreen> {
               ),
               const SizedBox(width: 4),
               ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 92),
+                constraints: const BoxConstraints(maxWidth: 82),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: <Widget>[

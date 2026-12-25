@@ -666,10 +666,10 @@ class MoroccanPlateBadge extends StatelessWidget {
 
   /// لوحة سيارة: [MA] | أرقام | الحروف (عربي فوق لاتيني) | العمالة.
   Widget _car() {
-    final h = compact ? 46.0 : 62.0;
+    final h = compact ? 42.0 : 62.0;
     return Container(
       height: h,
-      width: compact ? 132 : 172,
+      width: compact ? 118 : 172,
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: _plate,
@@ -770,10 +770,10 @@ class MoroccanPlateBadge extends StatelessWidget {
 
   /// لوحة دراجة نارية: MA على الجانب، ثم سطران (أرقام / حروف + عمالة).
   Widget _moto() {
-    final h = compact ? 58.0 : 74.0;
+    final h = compact ? 54.0 : 74.0;
     return Container(
       height: h,
-      width: compact ? 116 : 150,
+      width: compact ? 104 : 150,
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: _plate,
