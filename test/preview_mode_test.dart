@@ -147,11 +147,11 @@ void main() {
     }
 
     await pumpScreen(OwnerPlatesScreen(service: s.service, ownerUid: ownerUid));
-    expect(find.text('عدد العمليات'), findsOneWidget);
-    expect(find.text('إضافة عملية جديدة'), findsOneWidget);
+    expect(find.text('لوحة الترقيم'), findsOneWidget);
+    expect(find.text('معاينة اللوحة'), findsOneWidget);
 
     await pumpScreen(OwnerGoodsScreen(service: s.service, ownerUid: ownerUid));
-    expect(find.text('إجمالي السلع'), findsWidgets);
+    expect(find.textContaining('إدارة الأصناف'), findsWidgets);
 
     await tester.pumpWidget(const SizedBox());
     await tester.pump();

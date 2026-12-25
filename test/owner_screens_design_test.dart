@@ -155,6 +155,8 @@ void main() {
     expect(find.text('هاتف سامسونغ A55'), findsOneWidget);
     expect(find.text('غسالة أوتوماتيكية'), findsOneWidget);
     expect(find.byType(OwnerSoftButton), findsNWidgets(4));
+    await tester.scrollUntilVisible(find.textContaining('إحصائيات المخزون'), 300,
+        scrollable: find.byType(Scrollable).first);
     expect(find.textContaining('إحصائيات المخزون'), findsWidgets);
 
     await closeScreen(tester);
