@@ -711,8 +711,10 @@ class GoodsRepository {
         'WHERE owner_uid = ? AND category_uuid IN ($marks)',
         <Object?>[targetUuid, targetName, now, ownerUid, ...ids],
       );
+      // حذف الصنف وكل فروعه (بعد ترحيل سلعها).
+      final marks = List<String>.filled(ids.length, '?').join(',');
       await txn.delete('goods_categories',
-          where: 'uuid = ? AND owner_uid = ?', whereArgs: <Object?>[uuid, ownerUid]);
+          where: 'owner_uid = ? AND uuid IN ($marks)', whereArgs: <Object?>[ownerUid, ...ids]);
       await _rec.record(txn, entity: 'goods_categories', entityKey: uuid, type: OpType.delete, before: before.first);
       await service.audit(txn, 'goods_categories', 'delete', before.first['name'] as String? ?? '');
     });

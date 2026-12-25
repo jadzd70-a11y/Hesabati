@@ -383,10 +383,11 @@ void main() {
     expect(mats, hasLength(2));
     expect(mats.map((m) => m.jobUuid).toSet(), <String>{id});
 
+    // حركة شراء افتتاحية + حركة استهلاك الترقيم.
     final moves = await goods.moves(plateItem);
-    expect(moves, hasLength(1));
-    expect(moves.single.delta, -2);
-    expect(moves.single.reason ?? '', contains('استهلاك ترقيم'));
+    expect(moves, hasLength(2));
+    expect(moves.last.delta, -2);
+    expect(moves.last.reason ?? '', contains('استهلاك ترقيم'));
   });
 
   test('14) v5: لا خصم مزدوج عند تعديل العملية أو إعادة الحفظ بنفس المواد', () async {
@@ -428,7 +429,7 @@ void main() {
       materials: mats(3),
     ));
     expect((await goods.get(item))!.qty, 7);
-    expect(await goods.moves(item), hasLength(1));
+    expect(await goods.moves(item), hasLength(2));
 
     // تخفيض الكمية إلى 1: يُرجَع الفارق فقط.
     await repo.updateJob(id, PlateJobDraft(
@@ -444,6 +445,8 @@ void main() {
     ));
     expect((await goods.get(item))!.qty, 9);
     expect((await repo.get(id))!.materialsCost, 40);
+    // شراء افتتاحي + استهلاك + إرجاع الفارق.
+    expect(await goods.moves(item), hasLength(3));
   });
 
   test('15) v5: منع استهلاك أكثر من المتوفر إلا بالسماح الصريح', () async {
