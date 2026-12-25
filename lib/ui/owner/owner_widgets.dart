@@ -540,7 +540,6 @@ class MoroccanPlateBadge extends StatelessWidget {
 
   static const Color _ink = Color(0xFF111315);
   static const Color _plate = Color(0xFFF4F4F2);
-  static const Color _red = Color(0xFFC1272D);
 
   Uint8List? get _logoBytes {
     final raw = logoB64;

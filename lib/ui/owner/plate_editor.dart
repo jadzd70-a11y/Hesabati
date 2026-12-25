@@ -8,7 +8,6 @@ import 'package:flutter/services.dart';
 
 import '../../core/formatters.dart';
 import '../../core/theme.dart';
-import '../../data/app_database.dart';
 import '../../data/goods_repository.dart';
 import '../../data/owner_access.dart';
 import '../../data/plates_repository.dart';
@@ -95,7 +94,6 @@ class PlateJobEditorState extends State<PlateJobEditor> {
   final Map<String, double> _materials = <String, double>{};
 
   bool _saving = false;
-  bool _loaded = false;
   bool _showDetails = false;
   String? _error;
 
@@ -157,7 +155,6 @@ class PlateJobEditorState extends State<PlateJobEditor> {
         for (final m in materials) {
           _materials[m.goodsUuid] = m.qty;
         }
-        _loaded = true;
       });
       // لوغو افتراضي حسب نوع المركبة إن لم يُحدَّد بعد.
       if (_logoUuid.isEmpty) {
@@ -165,7 +162,7 @@ class PlateJobEditorState extends State<PlateJobEditor> {
         if (def != null && mounted) setState(() => _logoUuid = def.uuid);
       }
     } catch (_) {
-      if (mounted) setState(() => _loaded = true);
+      // بقاء القوائم فارغة لا يمنع الحفظ.
     }
   }
 

@@ -661,8 +661,8 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
                     children: <Widget>[
                       Text(
                         node.children.isEmpty
-                            ? '$direct ${ot('سلعة', 'art.')}'
-                            : '${node.children.length} ${ot('أصناف', 'cat.')}',
+                            ? '$total ${ot('سلعة', 'art.')}'
+                            : '$total ${ot('سلعة', 'art.')}',
                         style: const TextStyle(
                             fontSize: 8, fontWeight: FontWeight.w700, color: kWhite),
                       ),

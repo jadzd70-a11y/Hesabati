@@ -314,7 +314,7 @@ void main() {
 
     // الفلترة بالجذر تُرجع ما في الفروع العميقة.
     expect((await repo.list(categoryUuid: root.uuid)).map((g) => g.uuid), contains(itemId));
-    expect((await repo.list(categoryUuid: sub.uuid)).map((g) => g.uuid), contains(itemId));
+    expect((await repo.list(categoryUuid: sub)).map((g) => g.uuid), contains(itemId));
     expect((await repo.list(query: 'أسطوانة')).map((g) => g.uuid), contains(itemId));
 
     // نقل السلع من فرع إلى صنف آخر.
