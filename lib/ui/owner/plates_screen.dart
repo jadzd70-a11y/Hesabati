@@ -453,6 +453,29 @@ class OwnerPlatesScreenState extends State<OwnerPlatesScreen> {
     );
   }
 
+  /// وسم صغير (نوع المركبة/الكاج/التركيب) داخل بطاقة العملية.
+  Widget _tag(BuildContext c, IconData icon, String text) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: appSurfaceHigh(c),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: appBorder(c)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Icon(icon, size: 10, color: appMuted(c)),
+          const SizedBox(width: 3),
+          Text(
+            text,
+            style: TextStyle(fontSize: 8.5, fontWeight: FontWeight.w800, color: appMuted(c)),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _jobCard(BuildContext c, PlateJob j) {
     final statusColor = switch (j.status) {
       PlatePayStatus.paid => appGood(c),
@@ -514,40 +537,20 @@ class OwnerPlatesScreenState extends State<OwnerPlatesScreen> {
                       ),
                     ),
                   ),
-                  const SizedBox(height: 4),
+                  const SizedBox(height: 5),
                   Wrap(
-                    spacing: 6,
-                    runSpacing: 2,
-                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 5,
+                    runSpacing: 3,
                     children: <Widget>[
-                      Icon(
+                      _tag(
+                        c,
                         j.vehicle == PlateVehicle.motorcycle
                             ? Icons.two_wheeler_rounded
                             : Icons.directions_car_filled_rounded,
-                        size: 11,
-                        color: appMuted(c),
-                      ),
-                      Text(
                         vehicleLabel(j.vehicle),
-                        style: TextStyle(
-                            fontSize: 9, fontWeight: FontWeight.w800, color: appMuted(c)),
                       ),
-                      if (j.cage != PlateCage.none) ...<Widget>[
-                        Icon(Icons.shield_outlined, size: 11, color: appMuted(c)),
-                        Text(
-                          'كاج',
-                          style: TextStyle(
-                              fontSize: 9, fontWeight: FontWeight.w800, color: appMuted(c)),
-                        ),
-                      ],
-                      if (j.installation) ...<Widget>[
-                        Icon(Icons.handyman_rounded, size: 11, color: appMuted(c)),
-                        Text(
-                          'تركيب',
-                          style: TextStyle(
-                              fontSize: 9, fontWeight: FontWeight.w800, color: appMuted(c)),
-                        ),
-                      ],
+                      if (j.cage != PlateCage.none) _tag(c, Icons.shield_rounded, cageLabel(j.cage)),
+                      if (j.installation) _tag(c, Icons.handyman_rounded, 'تركيب'),
                     ],
                   ),
                 ],
