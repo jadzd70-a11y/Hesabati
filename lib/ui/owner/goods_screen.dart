@@ -92,8 +92,7 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
     }
     final seq = ++_seq;
     try {
-      await _repo.ensureDefaultCategories();
-      final tree = await _repo.categoryTree();
+      // السلع أولاً كي تظهر الصفحة سريعاً، ثم شجرة التصنيفات بشكل مستقل.
       final items = await _repo.list(
         query: _search.text,
         categoryUuid: _filterSub ?? _filterRoot,
@@ -116,7 +115,6 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
         _items = items;
         _stats = stats;
         _salesValue = all.fold<num>(0, (sum, g) => sum + g.salePrice * g.qty);
-        _tree = tree;
         _mainImages = images;
         _loading = false;
         _error = null;
@@ -127,6 +125,21 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
         _loading = false;
         _error = e.toString();
       });
+      return;
+    }
+    await _loadCategories(seq);
+  }
+
+  /// شجرة التصنيفات (تُزرع الافتراضية مرّة واحدة) — لا تُعطّل عرض السلع.
+  Future<void> _loadCategories(int seq) async {
+    try {
+      await _repo.ensureDefaultCategories();
+      final tree = await _repo.categoryTree();
+      if (!mounted || seq != _seq) return;
+      setState(() => _tree = tree);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = '$e');
     }
   }
 
