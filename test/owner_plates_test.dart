@@ -1070,7 +1070,7 @@ void main() {
       );
       final plateMat = mats.firstWhere((m) => m.role == GoodsPlateRole.plate);
       expect(plateMat.qty, 2);
-      expect(mats.where((m) => m.role == GoodsPlateRole.cageCar).first.qty, 2);
+      expect(mats.where((m) => m.role == PlateMaterialRole.cage).first.qty, 2);
       final id = await demoPlates.createJob(PlateJobDraft(
         date: '2027-06-01',
         customerName: 'تجربة',
