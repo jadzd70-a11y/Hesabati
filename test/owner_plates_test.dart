@@ -799,6 +799,7 @@ void main() {
       platePrefecture: '6',
       vehicle: PlateVehicle.car,
       cage: PlateCage.logo,
+      paymentMethod: 'تحويل',
       brand: 'Dacia',
       model: 'Logan',
       phone: '0612345678',
@@ -815,6 +816,9 @@ void main() {
     expect(job.plateLetters, 'أ ب ج');
     expect(job.plateLatin, 'A B C');
     expect(job.remaining, 800);
+    final pays = await repo.payments(id);
+    expect(pays, hasLength(1));
+    expect(pays.single.note ?? '', contains('تحويل'));
 
     // لا مساس بجداول المحل/البيت/البنك.
     final db = await service.database;

@@ -297,6 +297,7 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
       model: _model.text.trim(),
       installationPrice: _installation ? _num(_installPrice) : 0,
       plateCount: _count,
+      paymentMethod: _method,
     );
     try {
       if (_job == null) {
@@ -330,7 +331,7 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
                   : Form(
                       key: _formKey,
                       child: ListView(
-                        padding: const EdgeInsets.fromLTRB(14, 6, 14, 20),
+                        padding: const EdgeInsets.fromLTRB(14, 6, 14, 90),
                         children: <Widget>[
                           _vehicleSection(c),
                           const SizedBox(height: 12),
@@ -1399,7 +1400,7 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
                 Text(
-                  '$_count ${_count == 2 ? 'لوحتان' : 'لوحة'} · ${_cage == PlateCage.none ? 'بدون كاج' : (_cage == PlateCage.logo ? 'كاج بلوغو' : 'كاج عادي')}',
+                  '${_count == 2 ? 'لوحتان' : 'لوحة واحدة'} · ${_cage == PlateCage.none ? 'بدون كاج' : (_cage == PlateCage.logo ? 'كاج بلوغو' : 'كاج عادي')}',
                   style: TextStyle(fontSize: 9.5, color: appMuted(c), fontWeight: FontWeight.w700),
                 ),
                 const SizedBox(height: 2),

@@ -313,6 +313,9 @@ class PlateJobDraft {
   /// عدد اللوحات؛ فارغ ⇒ يُحسب تلقائياً (سيارة 2، دراجة 1).
   final int? plateCount;
 
+  /// طريقة الدفعة الأولى (نقدي/تحويل/شيك) — تُحفظ في سجل الأداءات.
+  final String paymentMethod;
+
   const PlateJobDraft({
     required this.date,
     required this.customerName,
@@ -338,6 +341,7 @@ class PlateJobDraft {
     this.model = '',
     this.installationPrice = 0,
     this.plateCount,
+    this.paymentMethod = '',
   });
 
   /// عدد اللوحات الفعلي: المحسوب تلقائياً إن لم يُحدَّد.
@@ -709,7 +713,9 @@ class PlatesRepository {
           jobUuid: uuid,
           date: draft.date,
           amount: _round2(draft.paid),
-          note: 'دفعة أولى',
+          note: d.paymentMethod.trim().isEmpty
+              ? 'دفعة أولى'
+              : 'دفعة أولى · ${d.paymentMethod.trim()}',
           now: now,
         );
       }
