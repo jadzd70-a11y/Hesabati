@@ -151,31 +151,6 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
     }
   }
 
-  int _subtreeCount(String uuid) {
-    var total = 0;
-    for (final node in flattenCategories(_tree)) {
-      if (node.uuid == uuid || _isUnder(node.uuid, uuid)) {
-        total += _counts[node.uuid] ?? 0;
-      }
-    }
-    return total;
-  }
-
-  bool _isUnder(String uuid, String ancestor) {
-    String? current = uuid;
-    var guard = 0;
-    while (current != null && current.isNotEmpty && guard < 12) {
-      if (current == ancestor) return true;
-      String? next;
-      for (final node in flattenCategories(_tree)) {
-        if (node.uuid == current) next = node.category.parentUuid;
-      }
-      current = next;
-      guard++;
-    }
-    return false;
-  }
-
   List<GoodsCategoryNode> get _visibleCategories {
     final flat = flattenCategories(_tree);
     final parent = _currentCategory ?? '';
