@@ -35,7 +35,7 @@
   <https://github.com/jadzd70-a11y/Hesabati/releases/download/preview-v1.2.8%2B28/hesabati-preview-v1.2.8+28-arm64.apk>
 * **الإصدار:** `1.2.8+28` · **الحزمة:** `ma.hesabati.preview` · arm64-v8a
 * **الحجم:** 26,838,772 بايت (25.6 ميبي بايت)
-* **SHA-256:** `BA766BF1BCBD2A70F9EAC14ACEBF56D687454872CCB0A35E8938E092CCF87CE6`
+* **SHA-256:** `DAFF1ACA2F3D5A14B2A62AB35926213CE2540CC255A9A449DE49FE08C50DF753`
 * **شهادة المعاينة:** `12823240758ab8089e1ab4d637d78105fa78015c0a074df6b1f3922cb950538f`
   (مفتاح مؤقّت — يختلف عن المفتاح الرسمي `B91D…A5A5A04`)
 * **التشغيل:** `51923609695` — تحليل + 7 ملفات اختبار + بناء + تحقّق + رفع Pre-release ✅
