@@ -603,7 +603,7 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
                 flex: 4,
                 child: _field(
                   _digits,
-                  'أرقام التسجيل (5 أرقام)',
+                  'أرقام اللوحة',
                   key: const Key('plate_digits'),
                   required: true,
                   ltr: true,
@@ -612,6 +612,7 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
                     FilteringTextInputFormatter.digitsOnly,
                     LengthLimitingTextInputFormatter(5),
                   ],
+                  helper: '5 أرقام فقط — بلا حروف أو رموز',
                   validator: (v) => isValidPlateDigits(v ?? '') ? null : 'أدخل 5 أرقام بالضبط',
                   onChanged: (_) => setState(() {}),
                 ),
@@ -1343,6 +1344,7 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
     IconData? icon,
     String? Function(String?)? validator,
     Key? key,
+    String? helper,
   }) {
     return TextFormField(
       key: key,
@@ -1359,6 +1361,8 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
       decoration: InputDecoration(
         labelText: label,
         isDense: true,
+        helperText: helper,
+        helperMaxLines: 1,
         prefixIcon: icon == null ? null : Icon(icon, size: 18),
       ),
     );
