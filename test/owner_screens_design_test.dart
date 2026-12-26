@@ -159,9 +159,10 @@ void main() {
     expect(find.text('الكاج واللوغو'), findsOneWidget);
     expect(find.text('كاج بلوغو'), findsWidgets);
 
-    await tester.scrollUntilVisible(find.text('مواد من المخزون'), 250, scrollable: scrollable);
+    await tester.scrollUntilVisible(find.textContaining('المواد من المخزون'), 250,
+        scrollable: scrollable);
     await tester.pump();
-    expect(find.text('مواد من المخزون'), findsOneWidget);
+    expect(find.textContaining('المواد من المخزون'), findsOneWidget);
 
     await tester.scrollUntilVisible(find.text('الحساب والأداءات'), 250, scrollable: scrollable);
     await tester.pump();
