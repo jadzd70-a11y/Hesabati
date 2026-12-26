@@ -98,9 +98,10 @@ class DemoSession {
     final deepSub = await goods.createCategory('كاج لوغو', parentUuid: cagesSub);
 
     // سلع بأدوار ترقيم صريحة.
-    await goods.createItem(const GoodsDraft(
+    await goods.createItem(GoodsDraft(
       name: 'لوحة مرقّمة بيضاء',
       category: 'لوحات ترقيم',
+      categoryUuid: platesSub,
       purchasePrice: 45,
       salePrice: 70,
       qty: 24,
@@ -137,9 +138,10 @@ class DemoSession {
       lowStock: 2,
       plateRole: GoodsPlateRole.logo,
     ));
-    await goods.createItem(const GoodsDraft(
+    await goods.createItem(GoodsDraft(
       name: 'براغي تثبيت',
       category: 'المواد الاستهلاكية',
+      categoryUuid: materials.uuid,
       purchasePrice: 2,
       salePrice: 4,
       qty: 100,
@@ -242,9 +244,6 @@ class DemoSession {
 
     // صنف بلا سلع لاختبار الإدارة.
     await goods.createCategory('أقفال وحدادة');
-    if (platesSub.isEmpty || platesSub.isNotEmpty) {
-      // لا شيء — مجرد ضمان أن المتغيّرين مستعملان.
-    }
   }
 
   static String _day(DateTime d) =>
