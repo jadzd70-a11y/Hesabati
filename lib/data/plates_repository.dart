@@ -713,9 +713,9 @@ class PlatesRepository {
           jobUuid: uuid,
           date: draft.date,
           amount: _round2(draft.paid),
-          note: d.paymentMethod.trim().isEmpty
+          note: draft.paymentMethod.trim().isEmpty
               ? 'دفعة أولى'
-              : 'دفعة أولى · ${d.paymentMethod.trim()}',
+              : 'دفعة أولى · ${draft.paymentMethod.trim()}',
           now: now,
         );
       }
