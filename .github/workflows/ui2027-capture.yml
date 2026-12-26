@@ -320,6 +320,7 @@ jobs:
               purchasePrice: 45,
               salePrice: 70,
               qty: 20,
+              plateRole: GoodsPlateRole.plate,
             ));
             final cageStock = await goods.createItem(const GoodsDraft(
               name: 'كاج عادي',
@@ -327,6 +328,7 @@ jobs:
               purchasePrice: 35,
               salePrice: 55,
               qty: 20,
+              plateRole: GoodsPlateRole.cageCar,
             ));
 
             // عملية بمواد من المخزون لتظهر في الدفتر وملخص اللوحة.

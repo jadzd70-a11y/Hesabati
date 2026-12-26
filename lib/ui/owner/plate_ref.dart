@@ -40,6 +40,15 @@ const List<PlateLetterPair> kPlateLetterPairs = <PlateLetterPair>[
   PlateLetterPair('ظ', 'Z'),
 ];
 
+/// تنقية أرقام اللوحة: أرقام لاتينية فقط، بحد أقصى خمسة.
+String sanitizePlateDigits(String raw) {
+  final digits = raw.replaceAll(RegExp(r'[^0-9]'), '');
+  return digits.length <= 5 ? digits : digits.substring(0, 5);
+}
+
+/// أرقام اللوحة المغربية: خمسة أرقام بالضبط.
+bool isValidPlateDigits(String raw) => RegExp(r'^[0-9]{5}$').hasMatch(raw.trim());
+
 /// إيجاد زوج بالحرف العربي أو اللاتيني.
 PlateLetterPair? platePairFor(String value) {
   final v = value.trim();

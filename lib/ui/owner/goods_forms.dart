@@ -106,6 +106,7 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
   final List<GoodsImageInput> _newImages = <GoodsImageInput>[];
   late List<GoodsCategoryNode> _tree;
   String _categoryUuid = '';
+  String _plateRole = '';
   bool _saving = false;
   String? _error;
 
@@ -124,6 +125,7 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
     _notes = TextEditingController(text: it?.notes ?? '');
     _tree = widget.tree;
     _categoryUuid = it?.categoryUuid ?? '';
+    _plateRole = it?.plateRole ?? '';
     if (_tree.isEmpty) _loadTree();
   }
 
@@ -197,6 +199,7 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
         category: _categoryName,
         categoryUuid: _categoryUuid,
         supplier: _supplier.text.trim(),
+        plateRole: _plateRole,
         purchasePrice: parseAmount(_purchase.text) ?? 0,
         salePrice: parseAmount(_sale.text) ?? 0,
         qty: parseAmount(_qty.text) ?? 0,
@@ -291,6 +294,43 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
               controller: _supplier,
               decoration:
                   InputDecoration(labelText: ot('المورّد', 'Fournisseur'), isDense: true),
+            ),
+            const SizedBox(height: 10),
+            InputDecorator(
+              decoration: InputDecoration(
+                labelText: ot('نوع الاستعمال في الترقيم', 'Usage plaques'),
+                isDense: true,
+                helperText: ot(
+                  'يُستهلك تلقائياً عند تسجيل عملية ترقيم حسب المركبة والكاج.',
+                  'Consommé automatiquement selon véhicule et cage.',
+                ),
+                helperMaxLines: 2,
+              ),
+              child: DropdownButtonHideUnderline(
+                child: DropdownButton<String>(
+                  value: GoodsPlateRole.all.contains(_plateRole) ? _plateRole : GoodsPlateRole.none,
+                  isExpanded: true,
+                  isDense: true,
+                  items: <DropdownMenuItem<String>>[
+                    DropdownMenuItem<String>(
+                      value: GoodsPlateRole.none,
+                      child: Text(
+                        'غير مخصّصة للترقيم',
+                        style: TextStyle(fontSize: 12, color: appMuted(c)),
+                      ),
+                    ),
+                    for (final role in GoodsPlateRole.all)
+                      DropdownMenuItem<String>(
+                        value: role,
+                        child: Text(
+                          GoodsPlateRole.label(role),
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                  ],
+                  onChanged: (v) => setState(() => _plateRole = v ?? GoodsPlateRole.none),
+                ),
+              ),
             ),
             const SizedBox(height: 10),
             Row(

@@ -62,12 +62,10 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
 
   List<PlateLogo> _logos = const <PlateLogo>[];
   String _logoUuid = '';
-  List<GoodsItem> _goods = const <GoodsItem>[];
 
-  String _plateGoods = '';
-  String _cageGoods = '';
-  String _logoGoods = '';
-  final List<PlateMaterialDraft> _extras = <PlateMaterialDraft>[];
+  /// المواد التي ستُستهلك تلقائياً (من أدوار السلع) — للعرض والتحقق فقط.
+  List<_ResolvedMaterial> _resolved = const <_ResolvedMaterial>[];
+  bool _materialsLoading = true;
 
   bool _loading = true;
   bool _saving = false;
@@ -122,29 +120,9 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
   Future<void> _load() async {
     try {
       final logos = await widget.repo.logos();
-      final goods = await GoodsRepository(widget.repo.service, ownerUid: widget.repo.ownerUid)
-          .list(limit: 300);
-      final mats = _job == null
-          ? const <PlateMaterial>[]
-          : await widget.repo.materials(_job!.uuid);
       if (!mounted) return;
       setState(() {
         _logos = logos;
-        _goods = goods;
-        for (final m in mats) {
-          if (m.role == PlateMaterialRole.plate) _plateGoods = m.goodsUuid;
-          if (m.role == PlateMaterialRole.cage) {
-            _cageGoods = m.goodsUuid;
-            if (_cage == PlateCage.none) _cage = _defaultCage(_vehicle);
-          }
-          if (m.role == PlateMaterialRole.logo) {
-            _logoGoods = m.goodsUuid;
-            _cage = PlateCage.logo;
-          }
-          if (m.role == PlateMaterialRole.extra) {
-            _extras.add(PlateMaterialDraft(goodsUuid: m.goodsUuid, qty: m.qty));
-          }
-        }
         if (_logoUuid.isEmpty && _cage == PlateCage.logo) {
           _logoUuid = PlatesRepository.suggestLogo(
                 logos: logos,
@@ -155,11 +133,43 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
         }
         _loading = false;
       });
+      await _refreshMaterials();
     } catch (_) {
       if (!mounted) return;
-      setState(() => _loading = false);
+      setState(() {
+        _loading = false;
+        _materialsLoading = false;
+      });
     }
   }
+
+  /// إعادة حساب المواد المستهلكة من المخزون حسب أدوار السلع ونوع المركبة والكاج.
+  Future<void> _refreshMaterials() async {
+    if (!mounted) return;
+    setState(() => _materialsLoading = true);
+    try {
+      final drafts = await widget.repo.resolveMaterials(vehicle: _vehicle, cage: _cage);
+      final goods =
+          await GoodsRepository(widget.repo.service, ownerUid: widget.repo.ownerUid)
+              .list(limit: 300);
+      final byUuid = <String, GoodsItem>{for (final g in goods) g.uuid: g};
+      final items = <_ResolvedMaterial>[
+        for (final d in drafts) _ResolvedMaterial(draft: d, item: byUuid[d.goodsUuid]),
+      ];
+      if (!mounted) return;
+      setState(() {
+        _resolved = items;
+        _materialsLoading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _resolved = const <_ResolvedMaterial>[];
+        _materialsLoading = false;
+      });
+    }
+  }
+
 
   int get _count => PlatesRepository.plateCountFor(_vehicle);
 
@@ -182,51 +192,45 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
     }
   }
 
-  GoodsItem? _goodsByUuid(String uuid) {
-    for (final g in _goods) {
-      if (g.uuid == uuid) return g;
-    }
-    return null;
-  }
-
-  /// الكميات المطلوبة فعلياً (تُحسب تلقائياً من المركبة والكاج).
-  List<PlateMaterialDraft> _materials() => PlatesRepository.autoMaterials(
-        vehicle: _vehicle,
-        cage: _cage,
-        plateGoods: _plateGoods,
-        cageGoods: _cageGoods,
-        logoGoods: _logoGoods,
-        extras: _extras,
-      );
+  List<PlateMaterialDraft> _materials() =>
+      _resolved.map((r) => r.draft).toList(growable: false);
 
   Map<String, double> _required() {
     final map = <String, double>{};
-    for (final m in _materials()) {
-      map[m.goodsUuid] = (map[m.goodsUuid] ?? 0) + m.qty;
+    for (final r in _resolved) {
+      map[r.draft.goodsUuid] = (map[r.draft.goodsUuid] ?? 0) + r.draft.qty;
     }
     return map;
   }
 
+  /// المشاكل قبل الحفظ: مادة محذوفة/غير موجودة أو كمية غير كافية.
   List<String> _shortages() {
     final out = <String>[];
-    _required().forEach((uuid, qty) {
-      final item = _goodsByUuid(uuid);
-      if (item == null) return;
-      if (item.qty + 0.0001 < qty) {
-        out.add('${item.name}: المطلوب ${fmtNumber(qty)} · المتوفر ${fmtNumber(item.qty)}');
+    for (final r in _resolved) {
+      final item = r.item;
+      if (item == null) {
+        out.add('${r.draft.role == PlateMaterialRole.plate ? 'مادة اللوحة' : 'مادة'} غير موجودة في السلع');
+        continue;
       }
-    });
+      if (item.qty + 0.0001 < r.draft.qty) {
+        out.add('${item.name}: المطلوب ${fmtNumber(r.draft.qty)} · المتوفر ${fmtNumber(item.qty)}');
+      }
+    }
     return out;
   }
 
   double get _materialsCost {
     var sum = 0.0;
-    _required().forEach((uuid, qty) {
-      final item = _goodsByUuid(uuid);
-      if (item == null) return;
-      sum += qty * item.purchasePrice;
-    });
+    for (final r in _resolved) {
+      final item = r.item;
+      if (item == null) continue;
+      sum += r.draft.qty * item.purchasePrice;
+    }
     return sum;
+  }
+
+  void _toast(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
   }
 
   double _num(TextEditingController c) =>
@@ -243,6 +247,22 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
 
   Future<void> _save() async {
     if (!(_formKey.currentState?.validate() ?? true)) return;
+    if (_brand.text.trim().isEmpty) {
+      _toast('اختر ماركة المركبة (أو أضف ماركة جديدة)');
+      return;
+    }
+    if (!isValidPlateDigits(_digits.text)) {
+      _toast('أرقام التسجيل يجب أن تكون 5 أرقام بالضبط');
+      return;
+    }
+    if (_letters.trim().isEmpty || _latin.trim().isEmpty) {
+      _toast('اختر حروف الترقيم (عربي/لاتيني)');
+      return;
+    }
+    if (_prefecture.text.trim().isEmpty) {
+      _toast('اختر العمالة أو الإقليم');
+      return;
+    }
     final shortages = _shortages();
     if (shortages.isNotEmpty && !_allowNegative) {
       await showDialog<void>(
@@ -427,20 +447,23 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
     final active = _vehicle == v;
     return InkWell(
       borderRadius: BorderRadius.circular(14),
-      onTap: () => setState(() {
-        _vehicle = v;
-        if (_cage != PlateCage.none && _cage != PlateCage.logo) {
-          _cage = _defaultCage(v);
-        }
-        if (_cage == PlateCage.logo) {
-          _logoUuid = PlatesRepository.suggestLogo(
-                logos: _logos,
-                vehicle: v,
-                brand: _brand.text,
-              )?.uuid ??
-              _logoUuid;
-        }
-      }),
+      onTap: () {
+        setState(() {
+          _vehicle = v;
+          if (_cage != PlateCage.none && _cage != PlateCage.logo) {
+            _cage = _defaultCage(v);
+          }
+          if (_cage == PlateCage.logo) {
+            _logoUuid = PlatesRepository.suggestLogo(
+                  logos: _logos,
+                  vehicle: v,
+                  brand: _brand.text,
+                )?.uuid ??
+                _logoUuid;
+          }
+        });
+        _refreshMaterials();
+      },
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 10),
         decoration: BoxDecoration(
@@ -497,6 +520,7 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
             children: <Widget>[
               Expanded(
                 child: InkWell(
+                  key: const Key('plate_brand'),
                   borderRadius: BorderRadius.circular(12),
                   onTap: _pickBrand,
                   child: InputDecorator(
@@ -587,17 +611,24 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
                 flex: 4,
                 child: _field(
                   _digits,
-                  'أرقام التسجيل',
+                  'أرقام التسجيل (5 أرقام)',
+                  key: const Key('plate_digits'),
                   required: true,
                   ltr: true,
                   keyboard: TextInputType.number,
-                  formatters: <TextInputFormatter>[westernDigitsInputFormatter],
+                  formatters: <TextInputFormatter>[
+                    FilteringTextInputFormatter.digitsOnly,
+                    LengthLimitingTextInputFormatter(5),
+                  ],
+                  validator: (v) => isValidPlateDigits(v ?? '') ? null : 'أدخل 5 أرقام بالضبط',
+                  onChanged: (_) => setState(() {}),
                 ),
               ),
               const SizedBox(width: 8),
               Expanded(
                 flex: 3,
                 child: InkWell(
+                  key: const Key('plate_letters'),
                   borderRadius: BorderRadius.circular(12),
                   onTap: _pickLetters,
                   child: InputDecorator(
@@ -626,6 +657,7 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
             children: <Widget>[
               Expanded(
                 child: InkWell(
+                  key: const Key('plate_prefecture'),
                   borderRadius: BorderRadius.circular(12),
                   onTap: _pickPrefecture,
                   child: InputDecorator(
@@ -700,7 +732,7 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => OwnerSheet(
+      builder: (_) => _SheetFrame(
         title: 'اختيار الحروف (عربي / لاتيني)',
         onClose: () => Navigator.of(context).pop(),
         child: _LetterPicker(
@@ -721,7 +753,7 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => OwnerSheet(
+      builder: (_) => _SheetFrame(
         title: 'العمالة / الإقليم',
         onClose: () => Navigator.of(context).pop(),
         child: _PrefecturePicker(
@@ -899,17 +931,20 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
     final active = _cage == cage;
     return InkWell(
       borderRadius: BorderRadius.circular(999),
-      onTap: () => setState(() {
-        _cage = cage;
-        if (cage == PlateCage.logo && _logoUuid.isEmpty) {
-          _logoUuid = PlatesRepository.suggestLogo(
-                logos: _logos,
-                vehicle: _vehicle,
-                brand: _brand.text,
-              )?.uuid ??
-              '';
-        }
-      }),
+      onTap: () {
+        setState(() {
+          _cage = cage;
+          if (cage == PlateCage.logo && _logoUuid.isEmpty) {
+            _logoUuid = PlatesRepository.suggestLogo(
+                  logos: _logos,
+                  vehicle: _vehicle,
+                  brand: _brand.text,
+                )?.uuid ??
+                '';
+          }
+        });
+        _refreshMaterials();
+      },
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         decoration: BoxDecoration(
@@ -977,75 +1012,68 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
     final shortages = _shortages();
     return _Section(
       icon: Icons.inventory_2_rounded,
-      title: 'مواد من المخزون',
+      title: 'المواد من المخزون (تلقائي)',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          _materialTile(
-            c,
-            role: PlateMaterialRole.plate,
-            label: 'مادة اللوحة',
-            uuid: _plateGoods,
-            autoQty: _count.toDouble(),
-            onPick: (uuid) => setState(() => _plateGoods = uuid),
-            onClear: () => setState(() => _plateGoods = ''),
-          ),
-          if (_cage != PlateCage.none) ...<Widget>[
-            const SizedBox(height: 8),
-            _materialTile(
-              c,
-              role: PlateMaterialRole.cage,
-              label: 'مادة الكاج',
-              uuid: _cageGoods,
-              autoQty: _count.toDouble(),
-              onPick: (uuid) => setState(() => _cageGoods = uuid),
-              onClear: () => setState(() => _cageGoods = ''),
-            ),
-          ],
-          if (_cage == PlateCage.logo) ...<Widget>[
-            const SizedBox(height: 8),
-            _materialTile(
-              c,
-              role: PlateMaterialRole.logo,
-              label: 'مادة اللوغو',
-              uuid: _logoGoods,
-              autoQty: _count.toDouble(),
-              onPick: (uuid) => setState(() => _logoGoods = uuid),
-              onClear: () => setState(() => _logoGoods = ''),
-            ),
-          ],
-          const SizedBox(height: 10),
-          if (_extras.isNotEmpty)
-            for (var i = 0; i < _extras.length; i++) ...<Widget>[
-              _extraRow(c, i),
-              const SizedBox(height: 6),
-            ],
-          SecondaryButton(
-            label: 'إضافة مادة إضافية',
-            icon: Icons.add_rounded,
-            onPressed: _addExtra,
+          Text(
+            'تُدار المواد وأنواعها من صفحة «السلع» فقط: مادة لوحة، كاج سيارة، كاج دراجة، '
+            'لوغو، أو مادة إضافية. لا تُدخل هنا أي مادة جديدة.',
+            style: TextStyle(fontSize: 10.5, color: appMuted(c), height: 1.5),
           ),
           const SizedBox(height: 8),
-          Container(
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: appSurfaceHigh(c),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: appBorder(c)),
-            ),
-            child: Row(
+          if (_materialsLoading)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Row(
+                children: <Widget>[
+                  const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                  const SizedBox(width: 8),
+                  Text('جارٍ حساب المواد…',
+                      style: TextStyle(fontSize: 10.5, color: appMuted(c))),
+                ],
+              ),
+            )
+          else if (_resolved.isEmpty)
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: appSurfaceHigh(c),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: appBorder(c)),
+              ),
+              child: Text(
+                'لا توجد سلع مخصّصة للترقيم بعد. افتح «السلع» واختر لكل سلعة '
+                'نوع استعمالها (مادة لوحة / كاج / لوغو / إضافية).',
+                style: TextStyle(fontSize: 10.5, color: appMuted(c), height: 1.5),
+              ),
+            )
+          else ...<Widget>[
+            for (final r in _resolved) _resolvedRow(c, r),
+            const SizedBox(height: 6),
+            Row(
               children: <Widget>[
                 Icon(Icons.calculate_rounded, size: 16, color: appGold(c)),
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
-                    'تكلفة المواد: ${ownerLtr(fmtMoney(_materialsCost))}',
-                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w900, color: appText(c)),
+                    '${_count == 2 ? 'لوحتان' : 'لوحة واحدة'}'
+                    '${_cage == PlateCage.none ? ' · بدون كاج' : ' · ${_cage == PlateCage.logo ? 'كاج بلوغو' : 'كاج عادي'}'}'
+                    ' · تكلفة المواد ${ownerLtr(fmtMoney(_materialsCost))}',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w800,
+                      color: appText(c),
+                    ),
                   ),
                 ),
               ],
             ),
-          ),
+          ],
           if (shortages.isNotEmpty) ...<Widget>[
             const SizedBox(height: 8),
             Container(
@@ -1063,16 +1091,17 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
                       Icon(Icons.error_outline_rounded, size: 16, color: appBad(c)),
                       const SizedBox(width: 6),
                       Text(
-                        'مخزون غير كافٍ',
-                        style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w900, color: appBad(c)),
+                        'المخزون غير كافٍ — لن يُحفظ',
+                        style: TextStyle(
+                            fontSize: 11.5, fontWeight: FontWeight.w900, color: appBad(c)),
                       ),
                     ],
                   ),
                   const SizedBox(height: 4),
-                  for (final s in shortages)
+                  for (final item in shortages)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 3),
-                      child: Text(s, style: TextStyle(fontSize: 10.5, color: appBad(c))),
+                      child: Text(item, style: TextStyle(fontSize: 10.5, color: appBad(c))),
                     ),
                 ],
               ),
@@ -1089,182 +1118,54 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
               controlAffinity: ListTileControlAffinity.leading,
             ),
           ],
-          if (_cage == PlateCage.none)
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Text(
-                'بدون كاج ⇒ لا تُخصم أي مادة كاج من المخزون.',
-                style: TextStyle(fontSize: 10, color: appMuted(c)),
-              ),
-            ),
         ],
       ),
     );
   }
 
-  Widget _materialTile(
-    BuildContext c, {
-    required String role,
-    required String label,
-    required String uuid,
-    required double autoQty,
-    required ValueChanged<String> onPick,
-    required VoidCallback onClear,
-  }) {
-    final item = _goodsByUuid(uuid);
-    final enough = item != null && item.qty + 0.0001 >= autoQty;
-    return InkWell(
-      borderRadius: BorderRadius.circular(12),
-      onTap: () async {
-        final picked = await showModalBottomSheet<String>(
-          context: context,
-          isScrollControlled: true,
-          backgroundColor: Colors.transparent,
-          builder: (_) => _GoodsSheet(items: _goods, title: 'اختيار $label'),
-        );
-        if (picked != null) onPick(picked);
-      },
-      child: Container(
-        padding: const EdgeInsets.all(10),
-        decoration: BoxDecoration(
-          color: appSurface(c),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: appBorder(c)),
-        ),
-        child: Row(
-          children: <Widget>[
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-              decoration: BoxDecoration(
-                color: appGold(c).withValues(alpha: 0.16),
-                borderRadius: BorderRadius.circular(999),
-              ),
-              child: Text(
-                PlateMaterialRole.label(role),
-                style: TextStyle(fontSize: 9, fontWeight: FontWeight.w900, color: appGold(c)),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Text(
-                    item == null ? 'اختر $label من السلع' : item.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w800,
-                      color: item == null ? appMuted(c) : appText(c),
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    item == null
-                        ? 'الكمية المطلوبة: ${fmtNumber(autoQty)} (تلقائي)'
-                        : 'المطلوب ${fmtNumber(autoQty)} · المتوفر ${fmtNumber(item.qty)}',
-                    style: TextStyle(
-                      fontSize: 9.8,
-                      fontWeight: FontWeight.w700,
-                      color: item == null ? appMuted(c) : (enough ? appGood(c) : appBad(c)),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            if (item != null)
-              IconButton(
-                onPressed: onClear,
-                icon: Icon(Icons.close_rounded, size: 16, color: appMuted(c)),
-              )
-            else
-              Icon(Icons.chevron_left_rounded, size: 18, color: appMuted(c)),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _extraRow(BuildContext c, int index) {
-    final extra = _extras[index];
-    final item = _goodsByUuid(extra.goodsUuid);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-      decoration: BoxDecoration(
-        color: appSurface(c),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: appBorder(c)),
-      ),
+  Widget _resolvedRow(BuildContext c, _ResolvedMaterial r) {
+    final item = r.item;
+    final enough = item != null && item.qty + 0.0001 >= r.draft.qty;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
       child: Row(
         children: <Widget>[
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text(
-                  item?.name ?? 'مادة',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: appText(c)),
-                ),
-                Text(
-                  'المتوفر ${fmtNumber(item?.qty ?? 0)}',
-                  style: TextStyle(fontSize: 9.5, color: appMuted(c)),
-                ),
-              ],
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+            decoration: BoxDecoration(
+              color: appGold(c).withValues(alpha: 0.16),
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Text(
+              PlateMaterialRole.label(r.draft.role),
+              style: TextStyle(fontSize: 8.8, fontWeight: FontWeight.w900, color: appGold(c)),
             ),
           ),
-          IconButton(
-            visualDensity: VisualDensity.compact,
-            onPressed: () => setState(() {
-              final q = extra.qty - 1;
-              if (q <= 0) {
-                _extras.removeAt(index);
-              } else {
-                _extras[index] = extra.copyWith(qty: q);
-              }
-            }),
-            icon: const Icon(Icons.remove_circle_outline_rounded, size: 18),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              item == null ? 'مادة محذوفة من السلع' : item.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w800,
+                color: item == null ? appBad(c) : appText(c),
+              ),
+            ),
           ),
           Text(
-            fmtNumber(extra.qty),
-            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w900, color: appText(c)),
-          ),
-          IconButton(
-            visualDensity: VisualDensity.compact,
-            onPressed: () => setState(() {
-              _extras[index] = extra.copyWith(qty: extra.qty + 1);
-            }),
-            icon: const Icon(Icons.add_circle_outline_rounded, size: 18),
-          ),
-          IconButton(
-            visualDensity: VisualDensity.compact,
-            onPressed: () => setState(() => _extras.removeAt(index)),
-            icon: Icon(Icons.delete_outline_rounded, size: 18, color: appBad(c)),
+            '${fmtNumber(r.draft.qty)} / ${fmtNumber(item?.qty ?? 0)}',
+            textDirection: TextDirection.ltr,
+            style: TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w900,
+              color: enough ? appGood(c) : appBad(c),
+            ),
           ),
         ],
       ),
     );
-  }
-
-  Future<void> _addExtra() async {
-    final picked = await showModalBottomSheet<String>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => _GoodsSheet(items: _goods, title: 'إضافة مادة إضافية'),
-    );
-    if (picked == null) return;
-    setState(() {
-      for (var i = 0; i < _extras.length; i++) {
-        if (_extras[i].goodsUuid == picked) {
-          _extras[i] = _extras[i].copyWith(qty: _extras[i].qty + 1);
-          return;
-        }
-      }
-      _extras.add(PlateMaterialDraft(goodsUuid: picked, qty: 1));
-    });
   }
 
   Widget _moneySection(BuildContext c) {
@@ -1448,21 +1349,88 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
     int maxLines = 1,
     ValueChanged<String>? onChanged,
     IconData? icon,
+    String? Function(String?)? validator,
+    Key? key,
   }) {
     return TextFormField(
+      key: key,
       controller: controller,
       keyboardType: keyboard,
       inputFormatters: formatters,
       maxLines: maxLines,
       textDirection: ltr ? TextDirection.ltr : null,
       onChanged: onChanged,
-      validator: required
-          ? (v) => (v == null || v.trim().isEmpty) ? OS.requiredField : null
-          : null,
+      validator: validator ??
+          (required
+              ? (v) => (v == null || v.trim().isEmpty) ? OS.requiredField : null
+              : null),
       decoration: InputDecoration(
         labelText: label,
         isDense: true,
         prefixIcon: icon == null ? null : Icon(icon, size: 18),
+      ),
+    );
+  }
+}
+
+/// إطار ورقة سفلية بارتفاع محدّد — يسمح بـ Expanded/ListView داخلها بلا أخطاء.
+class _SheetFrame extends StatelessWidget {
+  final String title;
+  final Widget child;
+  final VoidCallback? onClose;
+
+  const _SheetFrame({required this.title, required this.child, this.onClose});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context;
+    final height = MediaQuery.of(c).size.height * 0.86;
+    return Container(
+      height: height,
+      decoration: BoxDecoration(
+        color: appSurface(c),
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        border: Border(top: BorderSide(color: appGoldHairline(c), width: 1.2)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Column(
+          children: <Widget>[
+            const SizedBox(height: 10),
+            Container(
+              width: 44,
+              height: 4,
+              decoration: BoxDecoration(
+                color: appBorder(c),
+                borderRadius: BorderRadius.circular(999),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 6, 6),
+              child: Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      title,
+                      style: TextStyle(
+                          fontSize: 14, fontWeight: FontWeight.w900, color: appText(c)),
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: onClose ?? () => Navigator.of(context).pop(),
+                    icon: Icon(Icons.close_rounded, size: 20, color: appMuted(c)),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+                child: child,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1576,7 +1544,7 @@ class _BrandSheetState extends State<_BrandSheet> {
     final c = context;
     final q = _q.text.trim().toLowerCase();
     final list = _brands.where((b) => q.isEmpty || b.toLowerCase().contains(q)).toList();
-    return OwnerSheet(
+    return _SheetFrame(
       title: widget.vehicle == PlateVehicle.car ? 'ماركة السيارة' : 'ماركة الدراجة',
       onClose: () => Navigator.of(context).pop(),
       child: Column(
@@ -1623,6 +1591,7 @@ class _BrandSheetState extends State<_BrandSheet> {
                         final name = list[i];
                         final active = name == widget.current;
                         return ListTile(
+                          key: Key('brand_$name'),
                           dense: true,
                           leading: Icon(
                             Icons.directions_car_filled_rounded,
@@ -1710,6 +1679,7 @@ class _LetterPickerState extends State<_LetterPicker> {
               final p = kPlateLetterPairs[i];
               final active = _selected.any((e) => e.ar == p.ar);
               return InkWell(
+                key: Key('letter_${p.lat}'),
                 borderRadius: BorderRadius.circular(10),
                 onTap: () => _toggle(p),
                 child: Container(
@@ -1818,6 +1788,7 @@ class _PrefecturePickerState extends State<_PrefecturePicker> {
               final p = list[i];
               final active = p == _value;
               return ListTile(
+                key: Key('pref_$p'),
                 dense: true,
                 title: Text(
                   p,
@@ -1842,84 +1813,9 @@ class _PrefecturePickerState extends State<_PrefecturePicker> {
   }
 }
 
-// ═══════════════════════════ اختيار مادة من المخزون ═══════════════════════════
-
-class _GoodsSheet extends StatefulWidget {
-  final List<GoodsItem> items;
-  final String title;
-
-  const _GoodsSheet({required this.items, required this.title});
-
-  @override
-  State<_GoodsSheet> createState() => _GoodsSheetState();
-}
-
-class _GoodsSheetState extends State<_GoodsSheet> {
-  final _q = TextEditingController();
-
-  @override
-  void dispose() {
-    _q.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context;
-    final q = _q.text.trim().toLowerCase();
-    final list = widget.items
-        .where((g) => q.isEmpty || g.name.toLowerCase().contains(q))
-        .toList();
-    return OwnerSheet(
-      title: widget.title,
-      onClose: () => Navigator.of(context).pop(),
-      child: Column(
-        children: <Widget>[
-          TextField(
-            controller: _q,
-            onChanged: (_) => setState(() {}),
-            decoration: const InputDecoration(
-              hintText: 'ابحث في السلع…',
-              isDense: true,
-              prefixIcon: Icon(Icons.search_rounded, size: 18),
-            ),
-          ),
-          const SizedBox(height: 6),
-          Expanded(
-            child: list.isEmpty
-                ? Center(
-                    child: Text('لا توجد سلع — أضفها من صفحة السلع',
-                        style: TextStyle(fontSize: 12, color: appMuted(c))),
-                  )
-                : ListView.builder(
-                    itemCount: list.length,
-                    itemBuilder: (_, i) {
-                      final g = list[i];
-                      return ListTile(
-                        dense: true,
-                        title: Text(
-                          g.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                              fontSize: 12.5, fontWeight: FontWeight.w800, color: appText(c)),
-                        ),
-                        subtitle: Text(
-                          'المتوفر ${fmtNumber(g.qty)} · ${ownerLtr(fmtMoney(g.purchasePrice))}',
-                          style: TextStyle(fontSize: 10, color: appMuted(c)),
-                        ),
-                        trailing: Icon(
-                          Icons.add_circle_outline_rounded,
-                          size: 18,
-                          color: g.qty > 0 ? appGold(c) : appMuted(c),
-                        ),
-                        onTap: () => Navigator.of(context).pop(g.uuid),
-                      );
-                    },
-                  ),
-          ),
-        ],
-      ),
-    );
-  }
+/// مادة محسوبة تلقائياً من سلع المخزون + بياناتها الحالية.
+class _ResolvedMaterial {
+  final PlateMaterialDraft draft;
+  final GoodsItem? item;
+  const _ResolvedMaterial({required this.draft, required this.item});
 }

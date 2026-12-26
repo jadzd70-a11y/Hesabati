@@ -170,6 +170,73 @@ void main() {
     await closeScreen(tester);
   });
 
+  testWidgets('الاستمارة: ماركة + 5 أرقام + حروف + عمالة تظهر في المعاينة', (tester) async {
+    await tester.runAsync(seedPlates);
+    await pumpScreen(tester, OwnerPlatesScreen(service: service, ownerUid: 'owner-uid'));
+
+    await tester.tap(find.textContaining('عملية جديدة').first);
+    await tester.pump();
+    for (var i = 0; i < 6; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 140)));
+      await tester.pump(const Duration(milliseconds: 80));
+    }
+
+    // 1) الماركة: القائمة تُفتح والاختيار يظهر.
+    await tester.tap(find.byKey(const Key('plate_brand')));
+    for (var i = 0; i < 5; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 120)));
+      await tester.pump(const Duration(milliseconds: 80));
+    }
+    expect(find.byKey(const Key('brand_Dacia')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('brand_Dacia')));
+    for (var i = 0; i < 4; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 120)));
+      await tester.pump(const Duration(milliseconds: 80));
+    }
+    expect(find.text('Dacia'), findsOneWidget);
+
+    // 2) 5 أرقام فقط: الحروف والرموز والزيادة تُرفض فوراً.
+    await tester.enterText(find.byKey(const Key('plate_digits')), '12a3456');
+    await tester.pump();
+    expect(tester.widget<TextFormField>(find.byKey(const Key('plate_digits'))).controller!.text,
+        '12345');
+    expect(find.text('12345'), findsWidgets); // في المعاينة
+
+    // 3) الحروف: اختيار عربي ⇒ لاتيني تلقائي.
+    await tester.tap(find.byKey(const Key('plate_letters')));
+    for (var i = 0; i < 5; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 120)));
+      await tester.pump(const Duration(milliseconds: 80));
+    }
+    await tester.tap(find.byKey(const Key('letter_A')));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('letter_B')));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('letter_C')));
+    await tester.pump();
+    await tester.tap(find.text('تأكيد'));
+    for (var i = 0; i < 4; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 120)));
+      await tester.pump(const Duration(milliseconds: 80));
+    }
+    expect(find.textContaining('A B C'), findsWidgets);
+
+    // 4) العمالة: بحث واختيار.
+    await tester.tap(find.byKey(const Key('plate_prefecture')));
+    for (var i = 0; i < 5; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 120)));
+      await tester.pump(const Duration(milliseconds: 80));
+    }
+    await tester.tap(find.byKey(const Key('pref_6')));
+    for (var i = 0; i < 4; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 120)));
+      await tester.pump(const Duration(milliseconds: 80));
+    }
+    expect(find.text('6'), findsWidgets);
+
+    await closeScreen(tester);
+  });
+
   testWidgets('السلع: أصناف ببطاقات + إحصائيات + أزرار تعديل/حذف', (tester) async {
     await tester.runAsync(seedGoods);
     await pumpScreen(tester, OwnerGoodsScreen(service: service, ownerUid: 'owner-uid'));

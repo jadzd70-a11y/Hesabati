@@ -38,6 +38,10 @@ class GoodsItem {
   final String categoryUuid;
   final String supplier;
 
+  /// نوع استعمال السلعة في الترقيم: plate / cage_car / cage_moto / logo /
+  /// extra / '' (بلا).
+  final String plateRole;
+
   const GoodsItem({
     required this.uuid,
     required this.name,
@@ -54,6 +58,7 @@ class GoodsItem {
     required this.updatedAt,
     this.categoryUuid = '',
     this.supplier = '',
+    this.plateRole = '',
   });
 
   bool get isOut => qty <= 0;
@@ -78,6 +83,7 @@ class GoodsItem {
       updatedAt: row['updated_at'] as String? ?? '',
       categoryUuid: row['category_uuid'] as String? ?? '',
       supplier: row['supplier'] as String? ?? '',
+      plateRole: row['plate_role'] as String? ?? '',
     );
   }
 }
@@ -245,6 +251,9 @@ class GoodsDraft {
   final String categoryUuid;
   final String supplier;
 
+  /// نوع الاستعمال في الترقيم (يُدار من صفحة السلع فقط).
+  final String plateRole;
+
   const GoodsDraft({
     required this.name,
     required this.category,
@@ -257,7 +266,30 @@ class GoodsDraft {
     this.purchaseDate = '',
     this.categoryUuid = '',
     this.supplier = '',
+    this.plateRole = '',
   });
+}
+
+/// أنواع استعمال السلعة في الترقيم — تُضبط من صفحة السلع فقط.
+class GoodsPlateRole {
+  const GoodsPlateRole._();
+  static const String none = '';
+  static const String plate = 'plate';
+  static const String cageCar = 'cage_car';
+  static const String cageMoto = 'cage_moto';
+  static const String logo = 'logo';
+  static const String extra = 'extra';
+
+  static const List<String> all = <String>[plate, cageCar, cageMoto, logo, extra];
+
+  static String label(String role) => switch (role) {
+        plate => 'مادة لوحة',
+        cageCar => 'كاج سيارة',
+        cageMoto => 'كاج دراجة',
+        logo => 'لوغو',
+        extra => 'مادة إضافية',
+        _ => 'غير مخصّصة',
+      };
 }
 
 /// أول عشرة أحرف من تاريخ ISO (بلا وقت).
@@ -720,6 +752,21 @@ class GoodsRepository {
     _legacyNames.remove(uuid);
   }
 
+  /// سلع الترقيم (بحسب دورها) — تُدار من صفحة السلع وتُستهلك عند الحفظ.
+  Future<List<GoodsItem>> listByPlateRoles(List<String> roles) async {
+    _requireOwner();
+    if (roles.isEmpty) return const <GoodsItem>[];
+    final db = await service.database;
+    final marks = List<String>.filled(roles.length, '?').join(',');
+    final rows = await db.query(
+      'goods_items',
+      where: 'owner_uid = ? AND plate_role IN ($marks)',
+      whereArgs: <Object?>[ownerUid, ...roles],
+      orderBy: 'name COLLATE NOCASE ASC',
+    );
+    return rows.map(GoodsItem.fromRow).toList(growable: false);
+  }
+
   Future<GoodsStats> stats() async {
     _requireOwner();
     final db = await service.database;
@@ -796,6 +843,7 @@ class GoodsRepository {
       'main_image_uuid': mainImageUuid,
       'category_uuid': d.categoryUuid.trim(),
       'supplier': d.supplier.trim().isEmpty ? null : d.supplier.trim(),
+      'plate_role': d.plateRole.trim(),
       'created_at': createdAt ?? now,
       'updated_at': now,
     };

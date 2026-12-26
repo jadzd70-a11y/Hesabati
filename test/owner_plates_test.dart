@@ -827,4 +827,215 @@ void main() {
       expect(rows, isEmpty, reason: table);
     }
   });
+
+  test('25) v6: اختيار ماركة سيارة وحفظها وظهورها في التفاصيل', () async {
+    final id = await repo.createJob(const PlateJobDraft(
+      date: '2027-05-01',
+      customerName: 'ماركة',
+      cin: 'M1',
+      plateNo: '',
+      quality: PlateQuality.frenchLayer,
+      total: 500,
+      paid: 0,
+      plateDigits: '12345',
+      plateLetters: 'أ ب ج',
+      plateLatin: 'A B C',
+      platePrefecture: '6',
+      brand: 'Peugeot',
+      model: '208',
+    ));
+    final job = (await repo.get(id))!;
+    expect(job.brand, 'Peugeot');
+    expect(job.model, '208');
+    final listed = await repo.list(query: 'ماركة');
+    expect(listed.single.brand, 'Peugeot');
+
+    // الماركة المضافة يدوياً تبقى متاحة في القائمة.
+    await repo.addBrand('Sandero Stepway', PlateVehicle.car);
+    final brands = await repo.brands(vehicle: PlateVehicle.car);
+    expect(brands.contains('Sandero Stepway'), isTrue);
+    expect(brands.contains('Toyota'), isTrue);
+  });
+
+  test('26) v6: أرقام التسجيل خمسة أرقام فقط بلا حروف أو رموز', () {
+    expect(sanitizePlateDigits('123456'), '12345');
+    expect(sanitizePlateDigits('12a34-56'), '12345');
+    expect(sanitizePlateDigits('abc'), '');
+    expect(sanitizePlateDigits('١٢٣٤٥'), ''); // أرقام هندية مرفوضة
+    expect(isValidPlateDigits('12345'), isTrue);
+    expect(isValidPlateDigits('1234'), isFalse);
+    expect(isValidPlateDigits('123456'), isFalse);
+    expect(isValidPlateDigits('12 45'), isFalse);
+  });
+
+  test('27) v6: الحروف العربية واللاتينية تُحفظ معاً وتظهر في اللوحة', () async {
+    final id = await repo.createJob(const PlateJobDraft(
+      date: '2027-05-02',
+      customerName: 'حروف',
+      cin: 'H1',
+      plateNo: '',
+      quality: PlateQuality.frenchLayer,
+      total: 400,
+      paid: 0,
+      plateDigits: '45872',
+      plateLetters: 'أ ب ج',
+      plateLatin: 'A B C',
+      platePrefecture: '6',
+      brand: 'Dacia',
+    ));
+    final job = (await repo.get(id))!;
+    expect(job.plateLetters, 'أ ب ج');
+    expect(job.plateLatin, 'A B C');
+    expect(job.lettersText, 'أ ب ج');
+    // الحروف اللاتينية مرتبطة بالعربية وليست نصاً حرّاً.
+    expect(latinForArabicLetters(job.plateLetters), job.plateLatin);
+    expect(platePairFor('ج')!.lat, 'C');
+  });
+
+  test('28) v6: العمالة تُحفظ وتظهر في اللوحة والمعاينة', () async {
+    final id = await repo.createJob(const PlateJobDraft(
+      date: '2027-05-03',
+      customerName: 'عمالة',
+      cin: 'P1',
+      plateNo: '',
+      quality: PlateQuality.frenchLayer,
+      total: 400,
+      paid: 0,
+      plateDigits: '24680',
+      plateLetters: 'د هـ',
+      plateLatin: 'D E',
+      platePrefecture: 'فاس',
+      brand: 'Renault',
+    ));
+    final job = (await repo.get(id))!;
+    expect(job.platePrefecture, 'فاس');
+    expect(job.prefectureText, 'فاس');
+    expect(kPlatePrefectures.contains('فاس'), isTrue);
+  });
+
+  test('29) v7: المواد تُدار من السلع بالأدوار وتُستهلك تلقائياً حسب المركبة', () async {
+    final goods = GoodsRepository(service, ownerUid: ownerUid);
+    final plateGoods = await goods.createItem(const GoodsDraft(
+      name: 'لوحة خام',
+      category: 'مواد',
+      purchasePrice: 50,
+      salePrice: 70,
+      qty: 10,
+      plateRole: GoodsPlateRole.plate,
+    ));
+    final cageCarGoods = await goods.createItem(const GoodsDraft(
+      name: 'كاج سيارة',
+      category: 'مواد',
+      purchasePrice: 30,
+      salePrice: 45,
+      qty: 10,
+      plateRole: GoodsPlateRole.cageCar,
+    ));
+    final cageMotoGoods = await goods.createItem(const GoodsDraft(
+      name: 'كاج دراجة',
+      category: 'مواد',
+      purchasePrice: 20,
+      salePrice: 35,
+      qty: 10,
+      plateRole: GoodsPlateRole.cageMoto,
+    ));
+
+    // سيارة + كاج ⇒ لوحتان + كاجان (كاج السيارة فقط).
+    final carMats = await repo.resolveMaterials(
+      vehicle: PlateVehicle.car,
+      cage: PlateCage.carNormal,
+    );
+    expect(carMats, hasLength(2));
+    expect(carMats.first.qty, 2);
+    expect(carMats.map((m) => m.goodsUuid).contains(cageMotoGoods), isFalse);
+
+    final carId = await repo.createJob(PlateJobDraft(
+      date: '2027-05-04',
+      customerName: 'سيارة',
+      cin: 'C9',
+      plateNo: '',
+      quality: PlateQuality.frenchLayer,
+      total: 900,
+      paid: 0,
+      plateDigits: '11111',
+      cage: PlateCage.carNormal,
+      vehicle: PlateVehicle.car,
+      materials: carMats,
+    ));
+    expect((await goods.get(plateGoods))!.qty, 8);
+    expect((await goods.get(cageCarGoods))!.qty, 8);
+    expect((await goods.get(cageMotoGoods))!.qty, 10);
+
+    // دراجة + كاج ⇒ لوحة واحدة + كاج واحد (كاج الدراجة فقط).
+    final motoMats = await repo.resolveMaterials(
+      vehicle: PlateVehicle.motorcycle,
+      cage: PlateCage.motorcycleNormal,
+    );
+    expect(motoMats, hasLength(2));
+    expect(motoMats.first.qty, 1);
+    await repo.createJob(PlateJobDraft(
+      date: '2027-05-05',
+      customerName: 'دراجة',
+      cin: 'M9',
+      plateNo: '',
+      quality: PlateQuality.frenchLayer,
+      total: 500,
+      paid: 0,
+      plateDigits: '22222',
+      cage: PlateCage.motorcycleNormal,
+      vehicle: PlateVehicle.motorcycle,
+      materials: motoMats,
+    ));
+    expect((await goods.get(plateGoods))!.qty, 7);
+    expect((await goods.get(cageMotoGoods))!.qty, 9);
+    expect((await goods.get(cageCarGoods))!.qty, 8);
+
+    // بدون كاج ⇒ لا استهلاك كاج على الإطلاق.
+    final noCage = await repo.resolveMaterials(vehicle: PlateVehicle.car, cage: PlateCage.none);
+    expect(noCage, hasLength(1));
+
+    // لا مخزون ثانٍ: كل المواد مرتبطة بسلع المخزون نفسها.
+    final db = await service.database;
+    final tables = await db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE '%stock%'",
+    );
+    expect(tables.length, 1);
+    expect(await repo.materials(carId), hasLength(2));
+  });
+
+  test('30) v7: تعديل العملية لا يخصم مرتين، والحذف يعيد الكميات', () async {
+    final goods = GoodsRepository(service, ownerUid: ownerUid);
+    final plateGoods = await goods.createItem(const GoodsDraft(
+      name: 'لوحة خام',
+      category: 'مواد',
+      purchasePrice: 40,
+      salePrice: 60,
+      qty: 10,
+      plateRole: GoodsPlateRole.plate,
+    ));
+    final mats = await repo.resolveMaterials(vehicle: PlateVehicle.car, cage: PlateCage.none);
+    expect(mats.single.goodsUuid, plateGoods);
+
+    PlateJobDraft draft() => PlateJobDraft(
+          date: '2027-05-06',
+          customerName: 'تعديل',
+          cin: 'U1',
+          plateNo: '',
+          quality: PlateQuality.frenchLayer,
+          total: 600,
+          paid: 0,
+          plateDigits: '33333',
+          vehicle: PlateVehicle.car,
+          cage: PlateCage.none,
+          materials: mats,
+        );
+
+    final id = await repo.createJob(draft());
+    expect((await goods.get(plateGoods))!.qty, 8);
+    await repo.updateJob(id, draft());
+    expect((await goods.get(plateGoods))!.qty, 8); // بلا خصم مزدوج
+    await repo.deleteJob(id);
+    expect((await goods.get(plateGoods))!.qty, 10); // إرجاع كامل
+    expect((await goods.get(plateGoods))!.qty, (await goods.get(plateGoods))!.qty);
+  });
 }

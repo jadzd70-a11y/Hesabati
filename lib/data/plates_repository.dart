@@ -1241,6 +1241,46 @@ class PlatesRepository {
     return out;
   }
 
+  /// المواد التي ستُستهلك تلقائياً من المخزون حسب **أدوار السلع** المضبوطة في
+  /// صفحة السلع: لوحة + (كاج السيارة أو الدراجة بحسب المركبة) + لوغو عند اختياره
+  /// + المواد الإضافية. الكمية = عدد اللوحات (سيارة 2 / دراجة 1).
+  Future<List<PlateMaterialDraft>> resolveMaterials({
+    required PlateVehicle vehicle,
+    required PlateCage cage,
+  }) async {
+    _requireOwner();
+    final roles = <String>[GoodsPlateRole.plate, GoodsPlateRole.extra];
+    if (cage != PlateCage.none) {
+      roles.add(vehicle == PlateVehicle.car ? GoodsPlateRole.cageCar : GoodsPlateRole.cageMoto);
+    }
+    if (cage == PlateCage.logo) roles.add(GoodsPlateRole.logo);
+
+    final db = await service.database;
+    final marks = List<String>.filled(roles.length, '?').join(',');
+    final rows = await db.query(
+      'goods_items',
+      where: 'owner_uid = ? AND plate_role IN ($marks)',
+      whereArgs: <Object?>[ownerUid, ...roles],
+      orderBy: 'name COLLATE NOCASE ASC',
+    );
+    final count = plateCountFor(vehicle).toDouble();
+    final out = <PlateMaterialDraft>[];
+    for (final row in rows) {
+      final uuid = row['uuid'] as String? ?? '';
+      final role = row['plate_role'] as String? ?? '';
+      if (uuid.isEmpty) continue;
+      final qty = role == GoodsPlateRole.extra ? 1.0 : count;
+      final mapped = switch (role) {
+        GoodsPlateRole.plate => PlateMaterialRole.plate,
+        GoodsPlateRole.cageCar || GoodsPlateRole.cageMoto => PlateMaterialRole.cage,
+        GoodsPlateRole.logo => PlateMaterialRole.logo,
+        _ => PlateMaterialRole.extra,
+      };
+      out.add(PlateMaterialDraft(goodsUuid: uuid, qty: qty, role: mapped));
+    }
+    return out;
+  }
+
   /// اللوغو المقترح: لوغو يحمل اسم الماركة، وإلا الافتراضي للمركبة، وإلا الأول.
   static PlateLogo? suggestLogo({
     required List<PlateLogo> logos,

@@ -430,6 +430,15 @@ class _GoodsDetailScreenState extends State<GoodsDetailScreen> {
                         const SizedBox(height: 10),
                         Row(
                           children: [
+                            Expanded(
+                              child: _kv(
+                                c,
+                                ot('الاستعمال في الترقيم', 'Usage plaques'),
+                                _item.plateRole.isEmpty
+                                    ? '—'
+                                    : GoodsPlateRole.label(_item.plateRole),
+                              ),
+                            ),
                             Expanded(child: _kv(c, OS.qty, fmtNumber(_item.qty))),
                             Expanded(
                               child: _kv(
