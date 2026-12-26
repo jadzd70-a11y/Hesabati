@@ -254,27 +254,22 @@ void main() {
     // ✅ الفروع ظاهرة مباشرة في الصفحة الرئيسية بلا دخول.
     expect(find.text('لوحات ترقيم'), findsWidgets);
     expect(find.text('كاجات'), findsWidgets);
+    // الفرع الفرعي مخفي حتى يُفتح «كاجات».
+    expect(find.text('كاج لوغو'), findsNothing);
 
-    // ✅ الفروع الفرعية تحتاج فقط فتح فرع «كاجات» في نفس الصفحة.
-    await tester.tap(find.text('كاجات').first);
-    for (var i = 0; i < 6; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 140)));
-      await tester.pump(const Duration(milliseconds: 80));
-    }
-    // الدخول إلى «كاجات» يعرض «كاج لوغو» كفرع فرعي داخل نفس القائمة.
+    // ✅ فتح «كاجات» في نفس الصفحة يكشف «كاج لوغو».
+    await tester.tap(find.byTooltip('فتح الفروع').first);
+    await tester.pump();
     expect(find.text('كاج لوغو'), findsWidgets);
 
-    // ✅ الإغلاق: رجوع للجذر ثم إغلاق فروع «المواد الاستهلاكية».
-    await tester.pageBack();
-    for (var i = 0; i < 6; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 140)));
-      await tester.pump(const Duration(milliseconds: 80));
-    }
-    await tester.tap(find.byIcon(Icons.expand_less_rounded).first);
+    // ✅ إغلاق الجذر يخفي كل فروعه.
+    await tester.tap(find.byTooltip('إغلاق الفروع').first);
     await tester.pump();
     expect(find.text('لوحات ترقيم'), findsNothing);
-    // وإعادة الفتح.
-    await tester.tap(find.byIcon(Icons.expand_more_rounded).first);
+    expect(find.text('كاجات'), findsNothing);
+
+    // ✅ إعادة الفتح.
+    await tester.tap(find.byTooltip('فتح الفروع').first);
     await tester.pump();
     expect(find.text('لوحات ترقيم'), findsWidgets);
 
