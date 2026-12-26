@@ -1722,13 +1722,16 @@ class _LetterPickerState extends State<_LetterPicker> {
                 style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: appText(c)),
               ),
             ),
-            OutlinedButton.icon(
-              onPressed: () => widget.onDone(
-                _selected.map((e) => e.ar).join(' '),
-                _selected.map((e) => e.lat).join(' '),
+            SizedBox(
+              width: 104,
+              child: OutlinedButton.icon(
+                onPressed: () => widget.onDone(
+                  _selected.map((e) => e.ar).join(' '),
+                  _selected.map((e) => e.lat).join(' '),
+                ),
+                icon: const Icon(Icons.check_rounded, size: 16),
+                label: const Text('تأكيد', style: TextStyle(fontSize: 12)),
               ),
-              icon: const Icon(Icons.check_rounded, size: 16),
-              label: const Text('تأكيد', style: TextStyle(fontSize: 12)),
             ),
           ],
         ),
