@@ -171,7 +171,7 @@ class DemoSession {
       vehicle: PlateVehicle.car,
       cage: PlateCage.logo,
     );
-    await plates.createJob(PlateJobDraft(
+    final seededCash1 = await plates.createJob(PlateJobDraft(
       date: _day(DateTime.now()),
       customerName: 'سعيد بناني',
       cin: 'JK112233',
@@ -200,7 +200,7 @@ class DemoSession {
       vehicle: PlateVehicle.motorcycle,
       cage: PlateCage.motorcycleNormal,
     );
-    await plates.createJob(PlateJobDraft(
+    final seededBank = await plates.createJob(PlateJobDraft(
       date: _day(DateTime.now().subtract(const Duration(days: 2))),
       customerName: 'فاطمة المنصوري',
       cin: 'CD654321',
@@ -225,7 +225,7 @@ class DemoSession {
       vehicle: PlateVehicle.car,
       cage: PlateCage.carNormal,
     );
-    await plates.createJob(PlateJobDraft(
+    final seededCash2 = await plates.createJob(PlateJobDraft(
       date: _day(DateTime.now().subtract(const Duration(days: 5))),
       customerName: 'يوسف العلوي',
       cin: 'EF789012',
@@ -248,7 +248,16 @@ class DemoSession {
     // ترحيل المقبوض من عمليات التجربة إلى المحل (نقدي) والبنك (تحويل):
     // المقبوض فقط، والمتبقي يبقى مستحقّاً. لا تكرار لأنه يُرحَّل مرة واحدة.
     PlateLedgerLink.reset();
-    await PlateLedgerLink.syncAll(service: svc, jobs: await plates.list());
+    final seededJobs = await plates.list();
+    await PlateLedgerLink.syncAll(
+      service: svc,
+      jobs: seededJobs,
+      methods: <String, String>{
+        seededCash1: 'نقدي',
+        seededBank: 'تحويل',
+        seededCash2: 'نقدي',
+      },
+    );
 
     // صنف بلا سلع لاختبار الإدارة.
     await goods.createCategory('أقفال وحدادة');

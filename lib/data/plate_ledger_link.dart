@@ -51,13 +51,14 @@ class PlateLedgerLink {
   static Future<double> sync({
     required DatabaseService service,
     required PlateJob job,
+    String method = '',
     double? collectedOverride,
   }) async {
     final collected = collectedOverride ?? job.paid;
     final already = _posted[job.uuid] ?? 0.0;
     final delta = double.parse((collected - already).toStringAsFixed(2));
     if (delta.abs() < 0.005) return 0;
-    await _apply(service: service, job: job, delta: delta);
+    await _apply(service: service, job: job, delta: delta, method: method);
     _posted[job.uuid] = collected;
     return delta;
   }
@@ -66,10 +67,11 @@ class PlateLedgerLink {
   static Future<void> unpost({
     required DatabaseService service,
     required PlateJob job,
+    String method = '',
   }) async {
     final already = _posted[job.uuid] ?? 0.0;
     if (already.abs() < 0.005) return;
-    await _apply(service: service, job: job, delta: -already);
+    await _apply(service: service, job: job, delta: -already, method: method);
     _posted[job.uuid] = 0;
   }
 
@@ -77,10 +79,11 @@ class PlateLedgerLink {
     required DatabaseService service,
     required PlateJob job,
     required double delta,
+    String method = '',
   }) async {
     final date = job.date.length >= 10 ? job.date.substring(0, 10) : job.date;
     final note = 'ترقيم ${job.plateNo.isEmpty ? job.customerName : job.plateNo}';
-    final bank = isBankMethod(job.paymentMethod);
+    final bank = isBankMethod(method);
     if (delta > 0) {
       if (bank) {
         await LedgerRepository(service)
@@ -114,9 +117,10 @@ class PlateLedgerLink {
   static Future<void> syncAll({
     required DatabaseService service,
     required List<PlateJob> jobs,
+    Map<String, String> methods = const <String, String>{},
   }) async {
     for (final job in jobs) {
-      await sync(service: service, job: job);
+      await sync(service: service, job: job, method: methods[job.uuid] ?? '');
     }
   }
 }

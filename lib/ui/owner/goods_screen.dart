@@ -750,7 +750,7 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
           decoration: InputDecoration(hintText: ot('اسم الصنف', 'Nom')),
         ),
         actions: <Widget>[
-          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: Text(OS.cancel)),
+          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: Text(ot('إلغاء', 'Annuler'))),
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
             child: Text(ot('حفظ', 'Enregistrer')),
@@ -868,7 +868,7 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
           actions: <Widget>[
             TextButton(
               onPressed: () => Navigator.of(ctx).pop(),
-              child: Text(OS.cancel),
+              child: Text(ot('إلغاء', 'Annuler')),
             ),
             TextButton(
               onPressed: () => Navigator.of(ctx).pop('__none__'),

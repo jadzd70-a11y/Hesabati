@@ -325,7 +325,11 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
       if (DemoSession.instance.active.value) {
         final saved = await widget.repo.get(jobUuid);
         if (saved != null) {
-          await PlateLedgerLink.sync(service: widget.repo.service, job: saved);
+          await PlateLedgerLink.sync(
+            service: widget.repo.service,
+            job: saved,
+            method: _method,
+          );
         }
       }
       if (!mounted) return;

@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import '../../core/formatters.dart';
 import '../../data/app_database.dart';
 import '../../data/goods_repository.dart';
-import '../../data/plate_ledger_link.dart';
 import '../../data/plates_repository.dart';
 import '../design/adaptive.dart';
 import '../owner/owner_widgets.dart';
@@ -115,12 +114,6 @@ class PlatesGoodsReportTabState extends State<PlatesGoodsReportTab> {
     final total = _jobs.fold<double>(0, (a, j) => a + j.total);
     final paid = _jobs.fold<double>(0, (a, j) => a + j.paid);
     final remaining = _jobs.fold<double>(0, (a, j) => a + j.remaining);
-    final cashPaid = _jobs
-        .where((j) => !PlateLedgerLink.isBankMethod(j.paymentMethod))
-        .fold<double>(0, (a, j) => a + j.paid);
-    final bankPaid = _jobs
-        .where((j) => PlateLedgerLink.isBankMethod(j.paymentMethod))
-        .fold<double>(0, (a, j) => a + j.paid);
     final materialsCost = _jobs.fold<double>(0, (a, j) => a + j.materialsCost);
     final profit = total - materialsCost;
     final consumed = _usage.fold<double>(0, (a, u) => a + u.cost);
@@ -190,8 +183,6 @@ class PlatesGoodsReportTabState extends State<PlatesGoodsReportTab> {
               ('دراجات', '$motos'),
               ('الإجمالي', fmtMoney(total)),
               ('المقبوض', fmtMoney(paid)),
-              ('مقبوض نقدي (المحل)', fmtMoney(cashPaid)),
-              ('مقبوض بنكي (البنك)', fmtMoney(bankPaid)),
               ('المتبقي', fmtMoney(remaining)),
             ],
           ),

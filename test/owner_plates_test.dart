@@ -1235,7 +1235,7 @@ void main() {
         paymentMethod: 'تحويل',
       ));
       job = (await plates.get(id2))!;
-      await PlateLedgerLink.sync(service: svc, job: job);
+      await PlateLedgerLink.sync(service: svc, job: job, method: 'تحويل');
       expect(await ledger.bankBalance(), bank0 + 300);
       expect(await ledger.homeBalance(), 0.0);
       expect(await shop.shopBalance(), shop0 + 120);
