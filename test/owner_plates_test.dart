@@ -1135,18 +1135,19 @@ void main() {
       final brands = await plates.brands(vehicle: PlateVehicle.car);
       expect(brands, contains('Dacia'));
 
-      // الأصناف المضافة في التجربة تظهر في شجرة السلع (صنف ← فرع ← فرع فرعي).
+      // هيكل مخزون الترقيم: صنف رئيسي «الترقيم» ← «لوحات الترقيم» و«الكاج».
       final goods = demo.goods!;
       final tree = await goods.categoryTree();
-      final materials = tree.firstWhere((n) => n.name == 'المواد الاستهلاكية');
-      final platesSub = materials.children.firstWhere((n) => n.name == 'لوحات ترقيم');
-      final cagesSub = materials.children.firstWhere((n) => n.name == 'كاجات');
-      expect(cagesSub.children.map((n) => n.name), contains('كاج لوغو'));
+      final platesRoot = tree.firstWhere((n) => n.name == 'الترقيم');
+      expect(platesRoot.children.map((n) => n.name),
+          containsAll(<String>['لوحات الترقيم', 'الكاج']));
       final items = await goods.list();
-      expect(
-        items.any((g) => g.categoryUuid == platesSub.uuid),
-        isTrue,
-      );
+      final plateProduct = items.firstWhere((g) => g.plateRole == GoodsPlateRole.plate);
+      expect(plateProduct.qty, greaterThan(0));
+      expect(plateProduct.purchasePrice, greaterThan(0));
+      expect(plateProduct.category, 'لوحات الترقيم');
+      final cageProduct = items.firstWhere((g) => g.plateRole == GoodsPlateRole.cageCar);
+      expect(cageProduct.category, 'الكاج');
     } finally {
       await DemoSession.instance.stop();
     }
@@ -1275,5 +1276,80 @@ void main() {
     expect(moved!.categoryUuid, dst);
     expect(moved.category, 'صنف بديل');
     expect(moved.qty, 1);
+  });
+
+  test('35) مخزون الترقيم نفسه: خصم تلقائي عند الإضافة، الفرق عند التعديل، واسترجاع عند الحذف', () async {
+    await DemoSession.instance.start();
+    try {
+      final demo = DemoSession.instance;
+      final plates = demo.plates!;
+      final goods = demo.goods!;
+      final items = await goods.list();
+      final plate = items.firstWhere((g) => g.plateRole == GoodsPlateRole.plate);
+      final cage = items.firstWhere((g) => g.plateRole == GoodsPlateRole.cageCar);
+      final plate0 = plate.qty;
+      final cage0 = cage.qty;
+
+      // لا مخزون منفصلاً: المنتج نفسه من صفحة السلع.
+      final resolved = await plates.resolveMaterials(
+        vehicle: PlateVehicle.car,
+        cage: PlateCage.carNormal,
+      );
+      final plateDraft = resolved.firstWhere((m) => m.role == PlateMaterialRole.plate);
+      expect(plateDraft.goodsUuid, plate.uuid);
+      expect(plateDraft.qty, 2); // سيارة = لوحتان
+
+      final id = await plates.createJob(PlateJobDraft(
+        date: '2027-07-01',
+        customerName: 'صاحب مخزون',
+        cin: 'K1',
+        plateNo: '',
+        quality: PlateQuality.frenchLayer,
+        total: 900,
+        paid: 900,
+        vehicle: PlateVehicle.car,
+        plateDigits: '33333',
+        plateLetters: 'أ ب',
+        plateLatin: 'A B',
+        platePrefecture: '6',
+        cage: PlateCage.carNormal,
+        materials: resolved,
+      ));
+      expect((await goods.get(plate.uuid))!.qty, plate0 - 2);
+      expect((await goods.get(cage.uuid))!.qty, cage0 - 2);
+
+      // تعديل بزيادة لوحة وكاج ⇒ يُخصم الفرق فقط.
+      await plates.updateJob(
+        id,
+        PlateJobDraft(
+          date: '2027-07-01',
+          customerName: 'صاحب مخزون',
+          cin: 'K1',
+          plateNo: '',
+          quality: PlateQuality.frenchLayer,
+          total: 1200,
+          paid: 900,
+          vehicle: PlateVehicle.car,
+          plateDigits: '33333',
+          plateLetters: 'أ ب',
+          plateLatin: 'A B',
+          platePrefecture: '6',
+          cage: PlateCage.carNormal,
+          materials: <PlateMaterialDraft>[
+            for (final m in resolved)
+              m.copyWith(qty: m.qty + (m.role == PlateMaterialRole.extra ? 0 : 1)),
+          ],
+        ),
+      );
+      expect((await goods.get(plate.uuid))!.qty, plate0 - 3);
+      expect((await goods.get(cage.uuid))!.qty, cage0 - 3);
+
+      // حذف العملية ⇒ تُسترجع الكميات كاملة.
+      await plates.deleteJob(id);
+      expect((await goods.get(plate.uuid))!.qty, plate0);
+      expect((await goods.get(cage.uuid))!.qty, cage0);
+    } finally {
+      await DemoSession.instance.stop();
+    }
   });
 }

@@ -89,32 +89,33 @@ class DemoSession {
     final goods = GoodsRepository(svc, ownerUid: demoOwnerUid);
     final plates = PlatesRepository(svc, ownerUid: demoOwnerUid);
 
-    // أصناف وفروع وفروع فرعية (تُدار من صفحة السلع).
+    // هيكل مخزون الترقيم: صنف رئيسي «الترقيم» ← «لوحات الترقيم» و«الكاج».
+    // المنتجات حقيقية في مخزون صفحة السلع (كمية + سعر شراء + بيانات كاملة).
     await goods.ensureDefaultCategories();
     final tree = await goods.categoryTree();
     final materials = tree.firstWhere(
       (n) => n.name == 'المواد الاستهلاكية',
       orElse: () => tree.first,
     );
-    final platesSub = await goods.createCategory('لوحات ترقيم', parentUuid: materials.uuid);
-    final cagesSub = await goods.createCategory('كاجات', parentUuid: materials.uuid);
-    final deepSub = await goods.createCategory('كاج لوغو', parentUuid: cagesSub);
+    final platesRoot = await goods.createCategory('الترقيم');
+    final platesSub = await goods.createCategory('لوحات الترقيم', parentUuid: platesRoot);
+    final cageSub = await goods.createCategory('الكاج', parentUuid: platesRoot);
 
-    // سلع بأدوار ترقيم صريحة.
     await goods.createItem(GoodsDraft(
-      name: 'لوحة مرقّمة بيضاء',
-      category: 'لوحات ترقيم',
+      name: 'لوحة معدنية مرقّمة',
+      category: 'لوحات الترقيم',
       categoryUuid: platesSub,
       purchasePrice: 45,
       salePrice: 70,
       qty: 24,
       lowStock: 5,
+      supplier: 'المورد المركزي',
       plateRole: GoodsPlateRole.plate,
     ));
     await goods.createItem(GoodsDraft(
       name: 'كاج سيارة عادي',
-      category: 'كاجات',
-      categoryUuid: cagesSub,
+      category: 'الكاج',
+      categoryUuid: cageSub,
       purchasePrice: 30,
       salePrice: 50,
       qty: 18,
@@ -123,8 +124,8 @@ class DemoSession {
     ));
     await goods.createItem(GoodsDraft(
       name: 'كاج دراجة عادي',
-      category: 'كاجات',
-      categoryUuid: cagesSub,
+      category: 'الكاج',
+      categoryUuid: cageSub,
       purchasePrice: 22,
       salePrice: 40,
       qty: 12,
@@ -133,8 +134,8 @@ class DemoSession {
     ));
     await goods.createItem(GoodsDraft(
       name: 'كاج بلوغو جاهز',
-      category: 'كاج لوغو',
-      categoryUuid: deepSub,
+      category: 'الكاج',
+      categoryUuid: cageSub,
       purchasePrice: 40,
       salePrice: 65,
       qty: 3,

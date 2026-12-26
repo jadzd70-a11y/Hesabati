@@ -186,6 +186,11 @@ jobs:
             final subCylinder =
                 await goods.createCategory('أسطوانات الأقفال', parentUuid: catLocks);
             final subRemotes = await goods.createCategory('ريموتات', parentUuid: catLocks);
+            // مخزون الترقيم: صنف رئيسي «الترقيم» ← «لوحات الترقيم» و«الكاج».
+            final platesRoot = await goods.createCategory('الترقيم');
+            final platesBranch =
+                await goods.createCategory('لوحات الترقيم', parentUuid: platesRoot);
+            final cagesBranch = await goods.createCategory('الكاج', parentUuid: platesRoot);
 
             Future<List<int>> tile(List<Color> colors) async {
               final recorder = ui.PictureRecorder();
@@ -316,21 +321,32 @@ jobs:
             }
 
             // مواد ترقيم حقيقية في المخزون (لوحة + كاج) لتظهر في الاستمارة.
-            final plateStock = await goods.createItem(const GoodsDraft(
+            final plateStock = await goods.createItem(GoodsDraft(
               name: 'لوحة معدنية مرقّمة',
-              category: 'المواد الاستهلاكية',
+              category: 'لوحات الترقيم',
+              categoryUuid: platesBranch,
               purchasePrice: 45,
               salePrice: 70,
               qty: 20,
               plateRole: GoodsPlateRole.plate,
             ));
-            final cageStock = await goods.createItem(const GoodsDraft(
-              name: 'كاج عادي',
-              category: 'المواد الاستهلاكية',
+            final cageStock = await goods.createItem(GoodsDraft(
+              name: 'كاج سيارة عادي',
+              category: 'الكاج',
+              categoryUuid: cagesBranch,
               purchasePrice: 35,
               salePrice: 55,
               qty: 20,
               plateRole: GoodsPlateRole.cageCar,
+            ));
+            await goods.createItem(GoodsDraft(
+              name: 'كاج دراجة عادي',
+              category: 'الكاج',
+              categoryUuid: cagesBranch,
+              purchasePrice: 22,
+              salePrice: 40,
+              qty: 12,
+              plateRole: GoodsPlateRole.cageMoto,
             ));
 
             // عملية بمواد من المخزون لتظهر في الدفتر وملخص اللوحة.

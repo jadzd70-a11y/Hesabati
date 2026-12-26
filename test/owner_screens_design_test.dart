@@ -236,68 +236,17 @@ void main() {
     await closeScreen(tester);
   });
 
-  testWidgets('السلع (وضع التجربة): الفروع والتفرّعات ظاهرة في الصفحة الرئيسية وتُفتح وتُغلق', (tester) async {
-    await tester.runAsync(DemoSession.instance.start);
-    addTearDown(() async {
-      await DemoSession.instance.stop();
-    });
-    final demoService = DemoSession.instance.service!;
-
-    await pumpScreen(
-      tester,
-      OwnerGoodsScreen(service: demoService, ownerUid: DemoSession.demoOwnerUid),
-    );
-
-    // الصنف الأم ظاهر.
-    expect(find.text('المواد الاستهلاكية'), findsWidgets);
-
-    // نقرأ الشجرة لمعرفة معرّفات الصفوف الظاهرة في الواجهة.
-    final tree = await tester.runAsync(() => DemoSession.instance.goods!.categoryTree());
-    final materials = tree!.firstWhere((n) => n.name == 'المواد الاستهلاكية');
-    final platesSub = materials.children.firstWhere((n) => n.name == 'لوحات ترقيم');
-    final cagesSub = materials.children.firstWhere((n) => n.name == 'كاجات');
-
-    // ✅ الفروع ظاهرة مباشرة في الصفحة الرئيسية بلا دخول.
-    expect(find.byKey(Key('cat_row_${materials.uuid}')), findsOneWidget);
-    expect(find.byKey(Key('cat_row_${platesSub.uuid}')), findsOneWidget);
-    expect(find.byKey(Key('cat_row_${cagesSub.uuid}')), findsOneWidget);
-    // الفرع الفرعي مخفي حتى يُفتح «كاجات».
-    expect(find.textContaining('كاج لوغو'), findsWidgets);
-
-    // ✅ فتح «كاجات» في نفس الصفحة يكشف المستوى الثالث.
-    final cageToggle = find.byKey(Key('cat_toggle_${cagesSub.uuid}'));
-    expect(cageToggle, findsOneWidget);
-    await tester.tap(cageToggle);
-    await tester.pump();
-    expect(find.byTooltip('إغلاق الفروع'), findsNWidgets(2));
-
-    // ✅ إغلاق الجذر يخفي كل فروعه.
-    await tester.tap(find.byKey(Key('cat_toggle_${materials.uuid}')));
-    await tester.pump();
-    expect(find.byKey(Key('cat_row_${platesSub.uuid}')), findsNothing);
-    expect(find.byKey(Key('cat_row_${cagesSub.uuid}')), findsNothing);
-
-    // ✅ إعادة الفتح.
-    await tester.tap(find.byKey(Key('cat_toggle_${materials.uuid}')));
-    await tester.pump();
-    expect(find.byKey(Key('cat_row_${platesSub.uuid}')), findsOneWidget);
-
-    await closeScreen(tester);
-  });
-
-  testWidgets('السلع: أصناف ببطاقات + إحصائيات + أزرار تعديل/حذف', (tester) async {
+  testWidgets('السلع: المنتجات هي العنصر البارز وبلا بطاقات أصناف في الرئيسية', (tester) async {
     await tester.runAsync(seedGoods);
     await pumpScreen(tester, OwnerGoodsScreen(service: service, ownerUid: 'owner-uid'));
 
     expect(find.byType(OwnerPageHeader), findsOneWidget);
     expect(find.text('السلع'), findsWidgets);
-    // أيقونة الإعدادات + زر إدارة الأصناف.
+    // إعدادات + إدارة الأصناف + جميع الأصناف (تصفية) موجودة.
     expect(find.byIcon(Icons.settings_rounded), findsOneWidget);
     expect(find.textContaining('إدارة الأصناف'), findsWidgets);
-    // أصناف افتراضية ظاهرة كبطاقات.
-    expect(find.textContaining('المفاتيح ولوازمها'), findsWidgets);
-    expect(find.textContaining('الأقفال والحدادة'), findsWidgets);
-    // السلع تظهر مع أزرار تعديل/حذف.
+    expect(find.textContaining('جميع الأصناف'), findsWidgets);
+    // المنتجات ظاهرة مباشرة في الصفحة الرئيسية.
     await tester.runAsync(() async {
       await Future<void>.delayed(const Duration(milliseconds: 200));
     });
@@ -305,6 +254,11 @@ void main() {
     expect(find.text('هاتف سامسونغ A55'), findsOneWidget);
     expect(find.text('غسالة أوتوماتيكية'), findsOneWidget);
     expect(find.byType(OwnerSoftButton), findsNWidgets(4));
+    // ⛔ لا مجلدات أصناف ولا شجرة في الصفحة الرئيسية.
+    expect(find.textContaining('المفاتيح ولوازمها'), findsNothing);
+    expect(find.textContaining('الأقفال والحدادة'), findsNothing);
+    expect(find.byTooltip('فتح الفروع'), findsNothing);
+    expect(find.byTooltip('إغلاق الفروع'), findsNothing);
     await tester.scrollUntilVisible(find.textContaining('إحصائيات المخزون'), 300,
         scrollable: find.byType(Scrollable).first);
     expect(find.textContaining('إحصائيات المخزون'), findsWidgets);
