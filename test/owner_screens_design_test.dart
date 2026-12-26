@@ -5,7 +5,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hesabati/core/i18n.dart';
 import 'package:hesabati/core/theme.dart';
 import 'package:hesabati/data/app_database.dart';
-import 'package:hesabati/data/demo_session.dart';
 import 'package:hesabati/data/goods_repository.dart';
 import 'package:hesabati/data/plates_repository.dart';
 import 'package:hesabati/ui/owner/goods_screen.dart';

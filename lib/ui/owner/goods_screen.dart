@@ -43,7 +43,6 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
   List<GoodsItem> _items = const <GoodsItem>[];
   Map<String, String> _mainImages = const <String, String>{};
   List<GoodsCategoryNode> _tree = const <GoodsCategoryNode>[];
-  Map<String, int> _counts = const <String, int>{};
   List<String> _path = const <String>[];
   GoodsStats _stats = GoodsStats.empty;
   num _salesValue = 0;
@@ -108,7 +107,6 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
       );
       final stats = await _repo.stats();
       final all = await _repo.list();
-      final counts = await _repo.itemCounts();
       final images = <String, String>{};
       for (final item in items) {
         final main = item.mainImageUuid;
@@ -122,7 +120,6 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
       setState(() {
         _items = items;
         _stats = stats;
-        _counts = counts;
         _salesValue = all.fold<num>(0, (sum, g) => sum + g.salePrice * g.qty);
         _mainImages = images;
         _loading = false;
@@ -216,14 +213,6 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
       if (!mounted) return;
       setState(() => _error = '$e');
     }
-  }
-
-  void _enter(GoodsCategoryNode node) {
-    setState(() {
-      _path = <String>[..._path, node.uuid];
-      _search.clear();
-    });
-    _load();
   }
 
   void _jumpTo(int index) {
@@ -555,20 +544,6 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
         ],
       ),
     );
-  }
-
-  Widget _image(String b64) {
-    try {
-      return Image.memory(
-        Uint8List.fromList(base64Decode(b64)),
-        fit: BoxFit.cover,
-        gaplessPlayback: true,
-        errorBuilder: (_, __, ___) => Icon(Icons.broken_image_outlined,
-            size: 24, color: appMuted(context)),
-      );
-    } catch (_) {
-      return Icon(Icons.broken_image_outlined, size: 24, color: appMuted(context));
-    }
   }
 
   Widget _statsCard(BuildContext c) {
