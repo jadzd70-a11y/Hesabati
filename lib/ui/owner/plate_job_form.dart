@@ -195,14 +195,6 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
   List<PlateMaterialDraft> _materials() =>
       _resolved.map((r) => r.draft).toList(growable: false);
 
-  Map<String, double> _required() {
-    final map = <String, double>{};
-    for (final r in _resolved) {
-      map[r.draft.goodsUuid] = (map[r.draft.goodsUuid] ?? 0) + r.draft.qty;
-    }
-    return map;
-  }
-
   /// المشاكل قبل الحفظ: مادة محذوفة/غير موجودة أو كمية غير كافية.
   List<String> _shortages() {
     final out = <String>[];
