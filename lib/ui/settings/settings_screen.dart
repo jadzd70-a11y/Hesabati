@@ -25,7 +25,6 @@ import 'cloud_account_screen.dart';
 import 'financial_reset_dialog.dart';
 import '../update/update_dialog.dart';
 import '../widgets.dart';
-import '../../core/preview.dart';
 import 'opening_balances_screen.dart';
 
 /// شاشة إعدادات التطبيق الموحّدة — الحساب، تعديل PIN، الأرصدة الافتتاحية، النسخ الاحتياطي، الاستعادة، OTP، اللغة والمظهر، وتسجيل الخروج
