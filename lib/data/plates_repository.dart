@@ -15,6 +15,7 @@ import '../core/ids.dart';
 import '../sync/op_log.dart';
 import '../sync/op_recorder.dart';
 import 'app_database.dart';
+import 'goods_repository.dart';
 import 'owner_access.dart';
 
 /// نوع الجودة — اختيار إجباري من أربعة فقط.
