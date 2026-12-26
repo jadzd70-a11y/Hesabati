@@ -222,18 +222,14 @@ void main() {
     }
     expect(find.textContaining('A B C'), findsWidgets);
 
-    // 4) العمالة: بحث واختيار.
-    await tester.tap(find.byKey(const Key('plate_prefecture')));
-    for (var i = 0; i < 5; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 120)));
-      await tester.pump(const Duration(milliseconds: 80));
-    }
-    await tester.tap(find.byKey(const Key('pref_6')));
-    for (var i = 0; i < 4; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 120)));
-      await tester.pump(const Duration(milliseconds: 80));
-    }
-    expect(find.text('6'), findsWidgets);
+    // 4) العمالة: حقل مستقل يقبل رقمين فقط.
+    await tester.enterText(find.byKey(const Key('plate_prefecture')), '123');
+    await tester.pump();
+    expect(
+      tester.widget<TextFormField>(find.byKey(const Key('plate_prefecture'))).controller!.text,
+      '12',
+    );
+    expect(find.text('12'), findsWidgets);
 
     await closeScreen(tester);
   });

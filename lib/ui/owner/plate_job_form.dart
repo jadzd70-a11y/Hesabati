@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import '../../core/formatters.dart';
 import '../../core/theme.dart';
+import '../../data/demo_session.dart';
 import '../../data/goods_repository.dart';
 import '../../data/plates_repository.dart';
 import '../design/adaptive.dart';
@@ -649,27 +650,30 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
           Row(
             children: <Widget>[
               Expanded(
-                child: InkWell(
+                child: _field(
+                  _prefecture,
+                  'العمالة / الإقليم',
                   key: const Key('plate_prefecture'),
-                  borderRadius: BorderRadius.circular(12),
-                  onTap: _pickPrefecture,
-                  child: InputDecorator(
-                    decoration: const InputDecoration(
-                      labelText: 'العمالة / الإقليم',
-                      isDense: true,
-                      suffixIcon: Icon(Icons.search_rounded, size: 18),
-                    ),
-                    child: Text(
-                      _prefecture.text.trim().isEmpty ? 'اختر العمالة' : _prefecture.text.trim(),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w800,
-                        color: _prefecture.text.trim().isEmpty ? appMuted(c) : appText(c),
-                      ),
-                    ),
+                  required: true,
+                  ltr: true,
+                  keyboard: TextInputType.number,
+                  formatters: <TextInputFormatter>[
+                    FilteringTextInputFormatter.digitsOnly,
+                    LengthLimitingTextInputFormatter(2),
+                  ],
+                  helper: 'رقم العمالة (1 أو 2 رقم)',
+                  suffixIcon: IconButton(
+                    tooltip: 'قائمة العمالات',
+                    onPressed: _pickPrefecture,
+                    icon: const Icon(Icons.search_rounded, size: 18),
                   ),
+                  validator: (v) {
+                    final t = (v ?? '').trim();
+                    if (t.isEmpty) return 'رقم العمالة مطلوب';
+                    if (t.length > 2) return 'رقمان كحد أقصى';
+                    return null;
+                  },
+                  onChanged: (_) => setState(() {}),
                 ),
               ),
               const SizedBox(width: 8),
@@ -839,6 +843,21 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
                   },
                 ),
               ),
+            if (_cage == PlateCage.logo && logo == null) ...<Widget>[
+              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: appGold(c).withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  'لا يوجد لوغو مرتبط بماركة «${_brand.text.trim().isEmpty ? '—' : _brand.text.trim()}». '
+                  'اختر لوغو متوفراً من المكتبة أعلاه.',
+                  style: TextStyle(fontSize: 10.5, color: appText(c), height: 1.5),
+                ),
+              ),
+            ],
             if (_cage == PlateCage.logo && logo != null) ...<Widget>[
               const SizedBox(height: 8),
               Row(
@@ -1005,7 +1024,7 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
     final shortages = _shortages();
     return _Section(
       icon: Icons.inventory_2_rounded,
-      title: 'المواد من المخزون (تلقائي)',
+      title: 'المواد التي ستُستهلك من المخزون',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
@@ -1013,6 +1032,21 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
             'تُدار المواد وأنواعها من صفحة «السلع» فقط: مادة لوحة، كاج سيارة، كاج دراجة، '
             'لوغو، أو مادة إضافية. لا تُدخل هنا أي مادة جديدة.',
             style: TextStyle(fontSize: 10.5, color: appMuted(c), height: 1.5),
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: <Widget>[
+              Icon(Icons.science_rounded, size: 13, color: appGold(c)),
+              const SizedBox(width: 4),
+              Expanded(
+                child: Text(
+                  DemoSession.instance.active.value
+                      ? 'وضع التجربة: هذه الكميات للعرض فقط ولن تُخصم من مخزونك الحقيقي.'
+                      : 'تُخصم هذه الكميات من مخزون السلع عند حفظ العملية (مرة واحدة فقط).',
+                  style: TextStyle(fontSize: 10, color: appMuted(c), height: 1.4),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 8),
           if (_materialsLoading)
@@ -1345,6 +1379,7 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
     String? Function(String?)? validator,
     Key? key,
     String? helper,
+    Widget? suffixIcon,
   }) {
     return TextFormField(
       key: key,
@@ -1364,6 +1399,7 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
         helperText: helper,
         helperMaxLines: 1,
         prefixIcon: icon == null ? null : Icon(icon, size: 18),
+        suffixIcon: suffixIcon,
       ),
     );
   }

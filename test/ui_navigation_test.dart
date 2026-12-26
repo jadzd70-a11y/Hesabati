@@ -41,6 +41,43 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('ترتيب التبويبات للماك: المحل، البيت، البنك، السلع، الترقيم، التقارير', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      theme: buildHesabatiTheme(),
+      home: Directionality(
+        textDirection: TextDirection.rtl,
+        child: Scaffold(
+          bottomNavigationBar: HesabatiBottomBar(
+            activeIndex: 0,
+            onSelect: (_) {},
+            ownerMode: true,
+          ),
+        ),
+      ),
+    ));
+
+    final labels = <String>[
+      S.navShop,
+      S.navHome,
+      S.navBank,
+      S.navGoods,
+      S.navPlates,
+      S.navReports,
+    ];
+    final xs = <double>[];
+    for (final label in labels) {
+      expect(find.text(label), findsOneWidget, reason: label);
+      xs.add(tester.getCenter(find.text(label)).dx);
+    }
+    // RTL: العنصر الأول في أقصى اليمين ثم يتناقص الإحداثي.
+    for (var i = 1; i < xs.length; i++) {
+      expect(xs[i], lessThan(xs[i - 1]), reason: '${labels[i]} بعد ${labels[i - 1]}');
+    }
+    // التقارير الأخيرة (أقصى اليسار).
+    expect(xs.last, equals(xs.reduce((a, b) => a < b ? a : b)));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('لوحة القيادة ليست تبويباً: activeIndex = -1 لا يُضيء أي تبويب', (tester) async {
     await tester.pumpWidget(MaterialApp(
       theme: buildHesabatiTheme(),

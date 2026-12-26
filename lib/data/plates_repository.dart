@@ -500,6 +500,33 @@ class PlateStats {
 
 double _round2(double v) => (v * 100).roundToDouble() / 100;
 
+/// استهلاك مادة في عملية ترقيم (لعرضه في التقارير وسجل المخزون).
+class PlateMaterialUsage {
+  final String jobUuid;
+  final String jobLabel;
+  final String date;
+  final String customerName;
+  final PlateVehicle vehicle;
+  final String brand;
+  final String name;
+  final double qty;
+  final double cost;
+  final String role;
+
+  const PlateMaterialUsage({
+    required this.jobUuid,
+    required this.jobLabel,
+    required this.date,
+    required this.customerName,
+    required this.vehicle,
+    required this.brand,
+    required this.name,
+    required this.qty,
+    required this.cost,
+    required this.role,
+  });
+}
+
 class PlatesRepository {
   PlatesRepository(this.service, {this.ownerUid, this.recorder});
 
@@ -938,6 +965,59 @@ class PlatesRepository {
   // ---------------- مواد من المخزون ----------------
 
   /// مواد عملية الترقيم (لقطة الاسم والتكلفة وقت الاستهلاك).
+  /// المواد المستهلكة في الترقيم خلال فترة (اختياري: نوع مركبة/ماركة).
+  Future<List<PlateMaterialUsage>> materialUsage({
+    String? from,
+    String? to,
+    PlateVehicle? vehicle,
+    String brand = '',
+  }) async {
+    _requireOwner();
+    final db = await service.database;
+    final where = <String>['m.owner_uid = ?'];
+    final args = <Object?>[ownerUid];
+    if (from != null && from.isNotEmpty) {
+      where.add('j.date >= ?');
+      args.add(from);
+    }
+    if (to != null && to.isNotEmpty) {
+      where.add('j.date <= ?');
+      args.add(to);
+    }
+    if (vehicle != null) {
+      where.add('j.vehicle_type = ?');
+      args.add(vehicle.name);
+    }
+    final rows = await db.rawQuery(
+      'SELECT m.job_uuid, m.name, m.qty, m.unit_cost, m.role, j.plate_no, j.date, '
+      'j.customer_name, j.vehicle_type, j.car_brand '
+      'FROM plate_materials m JOIN plate_jobs j ON j.uuid = m.job_uuid '
+      'WHERE ${where.join(' AND ')} ORDER BY j.date DESC, m.created_at ASC',
+      args,
+    );
+    final q = brand.trim().toLowerCase();
+    final out = <PlateMaterialUsage>[];
+    for (final r in rows) {
+      final b = r['car_brand'] as String? ?? '';
+      if (q.isNotEmpty && !b.toLowerCase().contains(q)) continue;
+      final qty = ((r['qty'] as num?) ?? 0).toDouble();
+      final unit = ((r['unit_cost'] as num?) ?? 0).toDouble();
+      out.add(PlateMaterialUsage(
+        jobUuid: r['job_uuid'] as String? ?? '',
+        jobLabel: r['plate_no'] as String? ?? '',
+        date: r['date'] as String? ?? '',
+        customerName: r['customer_name'] as String? ?? '',
+        vehicle: PlateVehicle.parse(r['vehicle_type']),
+        brand: b,
+        name: r['name'] as String? ?? '',
+        qty: qty,
+        cost: _round2(qty * unit),
+        role: r['role'] as String? ?? 'extra',
+      ));
+    }
+    return out;
+  }
+
   Future<List<PlateMaterial>> materials(String jobUuid) async {
     _requireOwner();
     final db = await service.database;
@@ -1305,7 +1385,7 @@ class PlatesRepository {
     return logos.first;
   }
 
-  /// اقتراح سعر من تكلفة المواد + اليد العاملة + الهامش.
+/// اقتراح سعر من تكلفة المواد + اليد العاملة + الهامش.
   static PlatePriceQuote quote({
     required double materialsCost,
     double labor = 0,

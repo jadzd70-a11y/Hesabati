@@ -7,7 +7,9 @@ import 'package:path/path.dart' as p;
 import '../../core/formatters.dart';
 import '../../core/i18n.dart';
 import '../../core/theme.dart';
+import '../../core/preview.dart';
 import '../../data/app_database.dart';
+import '../../data/demo_session.dart';
 import '../../data/auth_repository.dart';
 import '../../data/backup_crypto.dart';
 import '../../data/backup_repository.dart';
@@ -470,6 +472,39 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ),
                     ],
                   ),
+                  if (previewActive) ...<Widget>[
+                    const SizedBox(height: 16),
+                    SectionHeader(
+                      icon: Icons.science_rounded,
+                      title: 'وضع التجربة (Demo)',
+                    ),
+                    const SizedBox(height: 6),
+                    ValueListenableBuilder<bool>(
+                      valueListenable: DemoSession.instance.active,
+                      builder: (ctx, on, _) => SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        value: on,
+                        activeTrackColor: kEmerald,
+                        onChanged: (v) async {
+                          if (v) {
+                            await DemoSession.instance.start();
+                          } else {
+                            await DemoSession.instance.stop();
+                          }
+                          setSheetState(() {});
+                          if (mounted) setState(() {});
+                        },
+                        title: const Text(
+                          'تجربة بلا حفظ',
+                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w900),
+                        ),
+                        subtitle: const Text(
+                          'كل الإضافات في الذاكرة فقط — لا تُكتب في القاعدة ولا تُرسل للسحابة.',
+                          style: TextStyle(fontSize: 10.5),
+                        ),
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 16),
                   SectionHeader(icon: Icons.dark_mode_rounded, title: S.appearanceSection),
                   const SizedBox(height: 10),

@@ -505,11 +505,34 @@ class _GoodsDetailScreenState extends State<GoodsDetailScreen> {
                                     ),
                                     const SizedBox(width: 8),
                                     Expanded(
-                                      child: Text(
-                                        '${goodsMoveLabel(m)} · ${OS.qty}: ${fmtNumber(m.qtyAfter)}',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(fontSize: 10.5, color: appMuted(c)),
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            '${goodsMoveLabel(m)} · ${OS.qty}: ${fmtNumber(m.qtyAfter)}',
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(fontSize: 10.5, color: appMuted(c)),
+                                          ),
+                                          if ((m.reason ?? '').contains('ترقيم'))
+                                            Container(
+                                              margin: const EdgeInsets.only(top: 2),
+                                              padding: const EdgeInsets.symmetric(
+                                                  horizontal: 6, vertical: 1),
+                                              decoration: BoxDecoration(
+                                                color: appGold(c).withValues(alpha: 0.16),
+                                                borderRadius: BorderRadius.circular(999),
+                                              ),
+                                              child: Text(
+                                                ot('مرتبطة بعملية ترقيم', 'Liée à une plaque'),
+                                                style: TextStyle(
+                                                  fontSize: 8.5,
+                                                  fontWeight: FontWeight.w900,
+                                                  color: appGold(c),
+                                                ),
+                                              ),
+                                            ),
+                                        ],
                                       ),
                                     ),
                                     Text(

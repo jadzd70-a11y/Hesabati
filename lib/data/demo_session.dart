@@ -1,0 +1,253 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+
+import 'app_database.dart';
+import 'goods_repository.dart';
+import 'plates_repository.dart';
+
+/// جلسة «وضع التجربة» (Demo) — **كل شيء في الذاكرة فقط**.
+///
+/// * تُفتح قاعدة SQLite داخل الذاكرة (`:memory:`) ⇒ لا يُكتب أي شيء على القرص،
+///   ولا يُلمس ملف بيانات المعاينة أو الإنتاج، ولا يُرسل شيء إلى Supabase.
+/// * عند إغلاق التطبيق أو إيقاف الوضع تضيع كل بيانات التجربة نهائياً.
+/// * تُزرع بيانات نموذجية (سلع بأدوار ترقيم، لوغوهات ماركات، عمليات) لتجربة
+///   الواجهات والربط بلا أي أثر دائم.
+class DemoSession {
+  DemoSession._();
+
+  static final DemoSession instance = DemoSession._();
+
+  /// هوية المالك داخل جلسة التجربة (منفصلة عن أي هوية حقيقية).
+  static const String demoOwnerUid = 'demo-owner';
+
+  final ValueNotifier<bool> active = ValueNotifier<bool>(false);
+
+  DatabaseService? _service;
+  DatabaseService? get service => _service;
+
+  PlatesRepository? get plates =>
+      _service == null ? null : PlatesRepository(_service!, ownerUid: demoOwnerUid);
+
+  GoodsRepository? get goods =>
+      _service == null ? null : GoodsRepository(_service!, ownerUid: demoOwnerUid);
+
+  bool _starting = false;
+
+  /// تشغيل وضع التجربة (يُنشئ قاعدة في الذاكرة ويزرع بيانات نموذجية).
+  Future<void> start() async {
+    if (_service != null || _starting) return;
+    _starting = true;
+    try {
+      final svc = DatabaseService(':memory:');
+      await svc.database; // ينشئ المخطط كاملاً داخل الذاكرة
+      await _seed(svc);
+      _service = svc;
+      active.value = true;
+    } finally {
+      _starting = false;
+    }
+  }
+
+  /// إيقاف وضع التجربة والتخلص من كل بياناته (لا شيء يُحفظ).
+  Future<void> stop() async {
+    final svc = _service;
+    _service = null;
+    active.value = false;
+    if (svc != null) {
+      try {
+        await svc.close();
+      } catch (_) {
+        // قاعدة الذاكرة تُهمل بأمان حتى لو فشل الإغلاق.
+      }
+    }
+  }
+
+  Future<void> toggle() async {
+    if (active.value) {
+      await stop();
+    } else {
+      await start();
+    }
+  }
+
+  // ---------------------------- البيانات النموذجية ----------------------------
+
+  static const String _pngRed =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  static const String _pngBlue =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  static const String _pngGreen =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+
+  List<int> _png(String b64) => base64Decode(b64);
+
+  Future<void> _seed(DatabaseService svc) async {
+    final goods = GoodsRepository(svc, ownerUid: demoOwnerUid);
+    final plates = PlatesRepository(svc, ownerUid: demoOwnerUid);
+
+    // أصناف وفروع وفروع فرعية (تُدار من صفحة السلع).
+    await goods.ensureDefaultCategories();
+    final tree = await goods.categoryTree();
+    final materials = tree.firstWhere(
+      (n) => n.name == 'المواد الاستهلاكية',
+      orElse: () => tree.first,
+    );
+    final platesSub = await goods.createCategory('لوحات ترقيم', parentUuid: materials.uuid);
+    final cagesSub = await goods.createCategory('كاجات', parentUuid: materials.uuid);
+    final deepSub = await goods.createCategory('كاج لوغو', parentUuid: cagesSub);
+
+    // سلع بأدوار ترقيم صريحة.
+    await goods.createItem(const GoodsDraft(
+      name: 'لوحة مرقّمة بيضاء',
+      category: 'لوحات ترقيم',
+      purchasePrice: 45,
+      salePrice: 70,
+      qty: 24,
+      lowStock: 5,
+      plateRole: GoodsPlateRole.plate,
+    ));
+    await goods.createItem(GoodsDraft(
+      name: 'كاج سيارة عادي',
+      category: 'كاجات',
+      categoryUuid: cagesSub,
+      purchasePrice: 30,
+      salePrice: 50,
+      qty: 18,
+      lowStock: 4,
+      plateRole: GoodsPlateRole.cageCar,
+    ));
+    await goods.createItem(GoodsDraft(
+      name: 'كاج دراجة عادي',
+      category: 'كاجات',
+      categoryUuid: cagesSub,
+      purchasePrice: 22,
+      salePrice: 40,
+      qty: 12,
+      lowStock: 3,
+      plateRole: GoodsPlateRole.cageMoto,
+    ));
+    await goods.createItem(GoodsDraft(
+      name: 'كاج بلوغو جاهز',
+      category: 'كاج لوغو',
+      categoryUuid: deepSub,
+      purchasePrice: 40,
+      salePrice: 65,
+      qty: 3,
+      lowStock: 2,
+      plateRole: GoodsPlateRole.logo,
+    ));
+    await goods.createItem(const GoodsDraft(
+      name: 'براغي تثبيت',
+      category: 'المواد الاستهلاكية',
+      purchasePrice: 2,
+      salePrice: 4,
+      qty: 100,
+      plateRole: GoodsPlateRole.extra,
+    ));
+
+    // لوغوهات ماركات (تُربط تلقائياً بماركة الزبون عند «كاج بلوغو»).
+    final dacia = await plates.addLogo(
+      name: 'Dacia',
+      bytes: _png(_pngGreen),
+      makeDefault: true,
+      vehicle: PlateVehicle.car,
+    );
+    await plates.addLogo(name: 'Renault', bytes: _png(_pngBlue), vehicle: PlateVehicle.car);
+    await plates.addLogo(
+      name: 'Yamaha',
+      bytes: _png(_pngRed),
+      makeDefault: true,
+      vehicle: PlateVehicle.motorcycle,
+    );
+
+    // عمليات نموذجية (تُخصم من مخزون الذاكرة فقط).
+    final carMats = await plates.resolveMaterials(
+      vehicle: PlateVehicle.car,
+      cage: PlateCage.logo,
+    );
+    await plates.createJob(PlateJobDraft(
+      date: _day(DateTime.now()),
+      customerName: 'سعيد بناني',
+      cin: 'JK112233',
+      phone: '0661234567',
+      plateNo: '',
+      quality: PlateQuality.germanPaint,
+      total: 1200,
+      paid: 700,
+      vehicle: PlateVehicle.car,
+      plateDigits: '45872',
+      plateLetters: 'أ ب ج',
+      plateLatin: 'A B C',
+      platePrefecture: '6',
+      cage: PlateCage.logo,
+      plateKind: PlateKind.logo,
+      logoUuid: dacia,
+      brand: 'Dacia',
+      model: 'Logan',
+      installation: true,
+      installationPrice: 120,
+      paymentMethod: 'نقدي',
+      materials: carMats,
+    ));
+
+    final motoMats = await plates.resolveMaterials(
+      vehicle: PlateVehicle.motorcycle,
+      cage: PlateCage.motorcycleNormal,
+    );
+    await plates.createJob(PlateJobDraft(
+      date: _day(DateTime.now().subtract(const Duration(days: 2))),
+      customerName: 'فاطمة المنصوري',
+      cin: 'CD654321',
+      phone: '0612345678',
+      plateNo: '',
+      quality: PlateQuality.frenchLayer,
+      total: 450,
+      paid: 450,
+      vehicle: PlateVehicle.motorcycle,
+      plateDigits: '24680',
+      plateLetters: 'د هـ',
+      plateLatin: 'D E',
+      platePrefecture: '12',
+      cage: PlateCage.motorcycleNormal,
+      brand: 'Yamaha',
+      model: 'NMAX',
+      paymentMethod: 'تحويل',
+      materials: motoMats,
+    ));
+
+    final carNormal = await plates.resolveMaterials(
+      vehicle: PlateVehicle.car,
+      cage: PlateCage.carNormal,
+    );
+    await plates.createJob(PlateJobDraft(
+      date: _day(DateTime.now().subtract(const Duration(days: 5))),
+      customerName: 'يوسف العلوي',
+      cin: 'EF789012',
+      plateNo: '',
+      quality: PlateQuality.frenchPaint,
+      total: 800,
+      paid: 200,
+      vehicle: PlateVehicle.car,
+      plateDigits: '13579',
+      plateLetters: 'ز ح',
+      plateLatin: 'G H',
+      platePrefecture: 'فاس',
+      cage: PlateCage.carNormal,
+      brand: 'Renault',
+      model: 'Clio',
+      paymentMethod: 'شيك',
+      materials: carNormal,
+    ));
+
+    // صنف بلا سلع لاختبار الإدارة.
+    await goods.createCategory('أقفال وحدادة');
+    if (platesSub.isEmpty || platesSub.isNotEmpty) {
+      // لا شيء — مجرد ضمان أن المتغيّرين مستعملان.
+    }
+  }
+
+  static String _day(DateTime d) =>
+      '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-'
+      '${d.day.toString().padLeft(2, '0')}';
+}

@@ -1,8 +1,6 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -1383,74 +1381,6 @@ class _PlateSettingsSheetState extends State<PlateSettingsSheet> {
     }
   }
 
-  Future<void> _addLogo() async {
-    try {
-      final result = await FilePicker.pickFiles(type: FileType.image);
-      if (result.isEmpty) return;
-      final file = result.first;
-      final path = file.path;
-      if (path == null) return;
-      final bytes = await File(path).readAsBytes();
-      if (!mounted) return;
-      final nameCtrl = TextEditingController(text: file.name.split('.').first);
-      var makeCar = true;
-      var makeMoto = false;
-      final ok = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => StatefulBuilder(
-          builder: (ctx, setLocal) => AlertDialog(
-            title: Text(ot('لوغو جديد', 'Nouveau logo'),
-                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w900)),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                TextField(
-                  controller: nameCtrl,
-                  decoration: InputDecoration(labelText: ot('الاسم', 'Nom'), isDense: true),
-                ),
-                CheckboxListTile(
-                  value: makeCar,
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  activeColor: kEmerald,
-                  title: const Text('افتراضي للسيارات', style: TextStyle(fontSize: 12)),
-                  onChanged: (v) => setLocal(() => makeCar = v ?? false),
-                ),
-                CheckboxListTile(
-                  value: makeMoto,
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  activeColor: kEmerald,
-                  title: const Text('افتراضي للدراجات', style: TextStyle(fontSize: 12)),
-                  onChanged: (v) => setLocal(() => makeMoto = v ?? false),
-                ),
-              ],
-            ),
-            actions: <Widget>[
-              TextButton(
-                  onPressed: () => Navigator.of(ctx).pop(false),
-                  child: Text(ot('إلغاء', 'Annuler'))),
-              TextButton(
-                  onPressed: () => Navigator.of(ctx).pop(true),
-                  child: Text(ot('إضافة', 'Ajouter'))),
-            ],
-          ),
-        ),
-      );
-      if (ok != true) return;
-      final uuid = await widget.repo.addLogo(
-        name: nameCtrl.text,
-        bytes: bytes,
-      );
-      if (makeCar) await widget.repo.setDefaultLogo(uuid, PlateVehicle.car);
-      if (makeMoto) await widget.repo.setDefaultLogo(uuid, PlateVehicle.motorcycle);
-      await _load();
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _error = '$e');
-    }
-  }
-
   Future<void> _rename(PlateLogo logo) async {
     final ctrl = TextEditingController(text: logo.name);
     final name = await showDialog<String>(
@@ -1494,11 +1424,6 @@ class _PlateSettingsSheetState extends State<PlateSettingsSheet> {
     final c = context;
     return OwnerSheet(
       title: ot('إعدادات لوحة الترقيم', 'Paramètres des plaques'),
-      trailing: IconButton(
-        onPressed: _addLogo,
-        tooltip: ot('إضافة لوغو', 'Ajouter un logo'),
-        icon: Icon(Icons.add_photo_alternate_rounded, color: appEmerald(c), size: 20),
-      ),
       child: _loading
           ? const Padding(
               padding: EdgeInsets.symmetric(vertical: 30),
@@ -1612,10 +1537,12 @@ class _PlateSettingsSheetState extends State<PlateSettingsSheet> {
                       ),
                     ),
                 const SizedBox(height: 8),
-                PrimaryButton(
-                  label: ot('إضافة لوغو جديد', 'Ajouter un logo'),
-                  icon: Icons.add_photo_alternate_rounded,
-                  onPressed: _addLogo,
+                Text(
+                  ot(
+                    'اللوغوهات تُربط تلقائياً بماركة المركبة. أضف صور الماركات من مكتبة اللوغو.',
+                    'Les logos sont liés automatiquement à la marque du véhicule.',
+                  ),
+                  style: TextStyle(fontSize: 10.5, color: appMuted(c)),
                 ),
               ],
             ),

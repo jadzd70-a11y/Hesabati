@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hesabati/data/app_database.dart';
+import 'package:hesabati/data/demo_session.dart';
 import 'package:hesabati/data/goods_repository.dart';
 import 'package:hesabati/data/plates_repository.dart';
 import 'package:hesabati/ui/owner/plate_ref.dart';
@@ -1037,5 +1038,101 @@ void main() {
     await repo.deleteJob(id);
     expect((await goods.get(plateGoods))!.qty, 10); // إرجاع كامل
     expect((await goods.get(plateGoods))!.qty, (await goods.get(plateGoods))!.qty);
+  });
+
+  test('31) demo: وضع التجربة يكتب في الذاكرة فقط ولا يمس قاعدة الجهاز', () async {
+    // قاعدة الجهاز (الملف) تبقى فارغة قبل التجربة.
+    expect(await repo.list(), isEmpty);
+    final fileGoods = GoodsRepository(service, ownerUid: ownerUid);
+    final realItem = await fileGoods.createItem(const GoodsDraft(
+      name: 'سلعة حقيقية',
+      category: 'مواد',
+      purchasePrice: 10,
+      salePrice: 20,
+      qty: 5,
+    ));
+    final before = (await fileGoods.get(realItem))!.qty;
+
+    await DemoSession.instance.start();
+    try {
+      final demo = DemoSession.instance;
+      expect(demo.active.value, isTrue);
+      expect(demo.plates, isNotNull);
+      final demoPlates = demo.plates!;
+      final demoGoods = demo.goods!;
+      final demoItems = await demoGoods.list();
+      expect(demoItems, isNotEmpty);
+      final plateItem = demoItems.firstWhere((g) => g.plateRole == GoodsPlateRole.plate);
+
+      final mats = await demoPlates.resolveMaterials(
+        vehicle: PlateVehicle.car,
+        cage: PlateCage.carNormal,
+      );
+      final plateMat = mats.firstWhere((m) => m.role == GoodsPlateRole.plate);
+      expect(plateMat.qty, 2);
+      expect(mats.where((m) => m.role == GoodsPlateRole.cageCar).first.qty, 2);
+      final id = await demoPlates.createJob(PlateJobDraft(
+        date: '2027-06-01',
+        customerName: 'تجربة',
+        cin: 'D1',
+        plateNo: '',
+        quality: PlateQuality.frenchLayer,
+        total: 900,
+        paid: 400,
+        plateDigits: '55555',
+        plateLetters: 'أ ب',
+        plateLatin: 'A B',
+        platePrefecture: '6',
+        brand: 'Dacia',
+        cage: PlateCage.carNormal,
+        materials: mats,
+      ));
+      expect((await demoPlates.get(id))!.customerName, 'تجربة');
+      expect((await demoGoods.get(plateItem.uuid))!.qty, plateItem.qty - 2);
+
+      // قاعدة الجهاز الحقيقية لم تتغيّر إطلاقاً.
+      expect(await repo.list(), isEmpty);
+      expect((await fileGoods.get(realItem))!.qty, before);
+      final db = await service.database;
+      expect(await db.query('plate_jobs'), isEmpty);
+      expect(await db.query('plate_materials'), isEmpty);
+      expect(await db.query('plate_brands', where: "owner_uid = ?", whereArgs: ['demo-owner']), isEmpty);
+    } finally {
+      await DemoSession.instance.stop();
+    }
+    expect(DemoSession.instance.active.value, isFalse);
+    expect(await repo.list(), isEmpty);
+  });
+
+  test('32) demo: بيانات نموذجية (ماركة/لوغو/مواد/عمليات) وتقرير المواد', () async {
+    await DemoSession.instance.start();
+    try {
+      final demo = DemoSession.instance;
+      final plates = demo.plates!;
+      final jobs = await plates.list();
+      expect(jobs.length, greaterThanOrEqualTo(3));
+      expect(jobs.where((j) => j.vehicle == PlateVehicle.car).length, greaterThanOrEqualTo(2));
+      expect(jobs.where((j) => j.vehicle == PlateVehicle.motorcycle).length, greaterThanOrEqualTo(1));
+
+      final logos = await plates.logos();
+      expect(logos.map((l) => l.name), contains('Dacia'));
+      final logosList = logos;
+      expect(
+        PlatesRepository.suggestLogo(logos: logosList, vehicle: PlateVehicle.car, brand: 'Dacia')!
+            .name,
+        'Dacia',
+      );
+
+      final usage = await plates.materialUsage();
+      expect(usage, isNotEmpty);
+      expect(usage.first.jobLabel, isNotEmpty);
+      expect(usage.fold<double>(0, (a, u) => a + u.cost), greaterThan(0));
+
+      // ماركة Dacia موجودة في قائمة الماركات المتاحة.
+      final brands = await plates.brands(vehicle: PlateVehicle.car);
+      expect(brands, contains('Dacia'));
+    } finally {
+      await DemoSession.instance.stop();
+    }
   });
 }

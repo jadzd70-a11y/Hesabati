@@ -9,6 +9,7 @@ import '../core/theme.dart';
 import '../data/app_database.dart';
 import '../data/auth_repository.dart';
 import '../data/ledger_repository.dart';
+import '../data/demo_session.dart';
 import '../data/shop_repository.dart';
 import '../services/app_update_service.dart';
 import '../sync/cloud_sync_service.dart';
@@ -94,6 +95,12 @@ class _MainShellState extends State<MainShell> {
   final _platesKey = GlobalKey<OwnerPlatesScreenState>();
   final _goodsKey = GlobalKey<OwnerGoodsScreenState>();
 
+  final DemoSession _demo = DemoSession.instance;
+
+  /// الخدمة الفعلية: قاعدة الذاكرة في وضع التجربة، وإلا قاعدة الجهاز.
+  DatabaseService get _svc =>
+      _demo.active.value ? _demo.service! : widget.service;
+
   late final LedgerRepository _ledger;
   late final ShopRepository _shop;
   Future<_DashboardData>? _dashboardFuture;
@@ -102,6 +109,7 @@ class _MainShellState extends State<MainShell> {
   @override
   void initState() {
     super.initState();
+    _demo.active.addListener(_onDemoChanged);
     _ledger = LedgerRepository(widget.service);
     _shop = ShopRepository(widget.service);
     if (_tab == -1) {
@@ -139,7 +147,7 @@ class _MainShellState extends State<MainShell> {
   void _onOwnerChanged() {
     if (!mounted) return;
     setState(() {
-      if (widget.cloud?.ownerUid == null && (_tab == 4 || _tab == 5)) {
+      if (widget.cloud?.ownerUid == null && (_tab == 3 || _tab == 4)) {
         _tab = 0;
       }
     });
@@ -161,8 +169,15 @@ class _MainShellState extends State<MainShell> {
     }
   }
 
+  void _onDemoChanged() {
+    if (!mounted) return;
+    setState(() {});
+    _reloadAllTabs();
+  }
+
   @override
   void dispose() {
+    _demo.active.removeListener(_onDemoChanged);
     widget.cloud?.owner.removeListener(_onOwnerChanged);
     super.dispose();
   }
@@ -224,6 +239,12 @@ class _MainShellState extends State<MainShell> {
         _bankKey.currentState?.reload();
         break;
       case 3:
+        _goodsKey.currentState?.reloadPublic();
+        break;
+      case 4:
+        _platesKey.currentState?.reloadPublic();
+        break;
+      case 5:
         _reportsKey.currentState?.reload();
         break;
     }
@@ -289,11 +310,17 @@ class _MainShellState extends State<MainShell> {
       accountId: widget.account.id,
     );
     final isOwner = ownerUid != null;
+    final demoOn = _demo.active.value;
+    final effectiveOwner = demoOn ? DemoSession.demoOwnerUid : ownerUid;
     return Scaffold(
       backgroundColor: nightOf(context) ? kNightBg : kIvory,
-      body: IndexedStack(
-        index: _tab + 1, // dashboard = 0
-        children: [
+      body: Column(
+        children: <Widget>[
+          if (demoOn) _demoBanner(context),
+          Expanded(
+            child: IndexedStack(
+              index: _tab + 1, // dashboard = 0
+              children: [
           _buildDashboard(),
           ShopScreen(
             key: _shopKey,
@@ -316,38 +343,81 @@ class _MainShellState extends State<MainShell> {
             onOpenSettings: _openSettings,
             onDataChanged: _reloadAllTabs,
           ),
-          ReportsScreen(
-            key: _reportsKey,
-            service: widget.service,
-            onDashboard: _goDashboard,
-            onOpenSettings: _openSettings,
-            onDataChanged: _reloadAllTabs,
-            ownerUid: ownerUid,
-          ),
-          if (isOwner)
-            OwnerPlatesScreen(
-              key: _platesKey,
-              service: widget.service,
-              ownerUid: ownerUid,
-              onDashboard: _goDashboard,
-              onOpenSettings: _openSettings,
-              onDataChanged: _reloadAllTabs,
-            ),
           if (isOwner)
             OwnerGoodsScreen(
               key: _goodsKey,
-              service: widget.service,
-              ownerUid: ownerUid,
+              service: _svc,
+              ownerUid: effectiveOwner,
               onDashboard: _goDashboard,
               onOpenSettings: _openSettings,
               onDataChanged: _reloadAllTabs,
             ),
+          if (isOwner)
+            OwnerPlatesScreen(
+              key: _platesKey,
+              service: _svc,
+              ownerUid: effectiveOwner,
+              onDashboard: _goDashboard,
+              onOpenSettings: _openSettings,
+              onDataChanged: _reloadAllTabs,
+            ),
+          ReportsScreen(
+            key: _reportsKey,
+            service: _svc,
+            onDashboard: _goDashboard,
+            onOpenSettings: _openSettings,
+            onDataChanged: _reloadAllTabs,
+            ownerUid: effectiveOwner,
+          ),
+              ],
+            ),
+          ),
         ],
       ),
       bottomNavigationBar: HesabatiBottomBar(
         activeIndex: _tab,
         onSelect: _selectTab,
         ownerMode: isOwner,
+      ),
+    );
+  }
+
+  /// شريط واضح يذكّر بأن كل ما يُسجَّل الآن في الذاكرة فقط.
+  Widget _demoBanner(BuildContext context) {
+    return Material(
+      color: kGoldLight,
+      child: SafeArea(
+        bottom: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
+          child: Row(
+            children: <Widget>[
+              const Icon(Icons.science_rounded, size: 16, color: kEmeraldDark),
+              const SizedBox(width: 6),
+              const Expanded(
+                child: Text(
+                  'وضع التجربة — كل الإضافات في الذاكرة فقط، بلا حفظ دائم',
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w900,
+                    color: kEmeraldDark,
+                  ),
+                ),
+              ),
+              TextButton(
+                onPressed: () => _demo.stop(),
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  minimumSize: const Size(0, 30),
+                ),
+                child: const Text(
+                  'إنهاء',
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

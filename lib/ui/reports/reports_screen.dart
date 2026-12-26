@@ -2,6 +2,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import 'plates_goods_tab.dart';
+
 import '../../core/formatters.dart';
 import '../../core/i18n.dart';
 import '../../core/theme.dart';
@@ -328,8 +330,16 @@ class ReportsScreenState extends State<ReportsScreen> {
                     ..._buildHomeReportTab(context, bundle)
                   else if (_tab == 3)
                     ..._buildBankReportTab(context, bundle)
+                  else if (_tab == 4)
+                    ..._buildSavingsReportTab(context, bundle)
                   else
-                    ..._buildSavingsReportTab(context, bundle),
+                    PlatesGoodsReportTab(
+                      service: widget.service,
+                      ownerUid: widget.ownerUid,
+                      from: _activeRange.from,
+                      to: _activeRange.to,
+                      periodLabel: _period,
+                    ),
                 ],
               ),
             ),
@@ -347,6 +357,7 @@ class ReportsScreenState extends State<ReportsScreen> {
       (S.homeReport, Icons.home_rounded),
       (S.bankReport, Icons.account_balance_rounded),
       (S.savingsReport, Icons.savings_rounded),
+      ('الترقيم والسلع', Icons.inventory_2_rounded),
     ];
 
     return Row(

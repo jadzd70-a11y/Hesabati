@@ -531,11 +531,11 @@ class HesabatiBottomBar extends StatelessWidget {
     this.ownerMode = false,
   });
 
+  /// الترتيب المعتمد: المحل، البيت، البنك، السلع، الترقيم، التقارير (الأخيرة).
   static const List<(IconData, String Function())> _tabs = [
     (Icons.storefront_rounded, _navShop),
     (Icons.home_rounded, _navHome),
     (Icons.account_balance_rounded, _navBank),
-    (Icons.trending_up_rounded, _navReports),
   ];
 
   static String _navShop() => S.navShop;
@@ -546,10 +546,11 @@ class HesabatiBottomBar extends StatelessWidget {
   List<(IconData, String Function())> get _activeTabs => ownerMode
       ? <(IconData, String Function())>[
           ..._tabs,
-          (Icons.confirmation_number_rounded, _navPlates),
           (Icons.inventory_2_rounded, _navGoods),
+          (Icons.confirmation_number_rounded, _navPlates),
+          (Icons.trending_up_rounded, _navReports),
         ]
-      : _tabs;
+      : <(IconData, String Function())>[..._tabs, (Icons.trending_up_rounded, _navReports)];
 
   static String _navPlates() => S.navPlates;
   static String _navGoods() => S.navGoods;
