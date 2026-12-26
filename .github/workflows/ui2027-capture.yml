@@ -406,14 +406,21 @@ jobs:
               final name = demo ? screen.substring(5) : screen;
               final svc = demo ? (DemoSession.instance.service ?? service) : service;
               final owner = demo ? DemoSession.demoOwnerUid : 'owner-preview-uid';
-              if (demo && (name == 'goods' || name == 'plates')) {
+              const demoShellTabs = <String, int>{
+                'shop': 0,
+                'home': 1,
+                'bank': 2,
+                'goods': 3,
+                'plates': 4,
+              };
+              if (demo && demoShellTabs.containsKey(name)) {
                 // داخل الغلاف الكامل: شريط وضع التجربة + الشريط السفلي بالترتيب الجديد.
                 return MainShell(
                   service: service,
                   auth: auth,
                   account: account,
                   onLoggedOut: () {},
-                  initialTab: name == 'goods' ? 3 : 4,
+                  initialTab: demoShellTabs[name]!,
                 );
               }
               switch (name) {
@@ -509,7 +516,7 @@ jobs:
 
           L="$(mktemp)"; flutter build linux --debug -t lib/_ui2027_preview_main.dart >"$L" 2>&1 || fail "$L" "linux build"
 
-      - name: Capture screenshots (12 screens × light/dark)
+      - name: Capture screenshots (14 screens × light/dark)
         run: |
           set -uo pipefail
           mkdir -p screenshots/ui-2027
@@ -521,7 +528,7 @@ jobs:
           OB_PID=$!
           sleep 1
 
-          for screen in dashboard shop reports settings login plates plates_new goods preview demo_goods demo_plates demo_report; do
+          for screen in dashboard shop reports settings login plates plates_new goods preview demo_goods demo_plates demo_report demo_shop demo_bank; do
             for theme in light dark; do
               HS_SCREEN="$screen" HS_THEME="$theme" ./build/linux/x64/debug/bundle/hesabati &
               APP_PID=$!
