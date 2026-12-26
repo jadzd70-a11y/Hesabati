@@ -71,6 +71,7 @@ jobs:
           import 'core/theme.dart';
           import 'ui/preview/preview_entry_screen.dart';
           import 'data/app_database.dart';
+          import 'data/demo_session.dart';
           import 'data/auth_repository.dart';
           import 'data/goods_repository.dart';
           import 'data/plates_repository.dart';
@@ -78,6 +79,7 @@ jobs:
           import 'ui/auth/login_screen.dart';
           import 'ui/main_shell.dart';
           import 'ui/owner/goods_screen.dart';
+          import 'ui/reports/reports_screen.dart';
           import 'ui/owner/plates_screen.dart';
           import 'ui/owner/plate_editor.dart';
           import 'ui/owner/plate_job_form.dart';
@@ -368,6 +370,10 @@ jobs:
               ],
             ));
 
+            if (screen.startsWith('demo_')) {
+              await DemoSession.instance.start();
+            }
+
             AppLanguage.instance.setLang(AppLang.ar);
             AppThemeMode.instance.setMode(dark ? ThemeMode.dark : ThemeMode.light);
 
@@ -396,7 +402,11 @@ jobs:
             });
 
             Widget _body() {
-              switch (screen) {
+              final demo = screen.startsWith('demo_');
+              final name = demo ? screen.substring(5) : screen;
+              final svc = demo ? (DemoSession.instance.service ?? service) : service;
+              final owner = demo ? DemoSession.demoOwnerUid : 'owner-preview-uid';
+              switch (name) {
                 case 'shop':
                   return MainShell(
                     service: service,
@@ -427,7 +437,7 @@ jobs:
                     auth: auth,
                     account: account,
                     onLoggedOut: () {},
-                    initialTab: 3,
+                    initialTab: 5,
                   );
                 case 'preview':
                   // شاشة وضع المعاينة المحلي (بلا شبكة ولا حساب).
@@ -436,14 +446,27 @@ jobs:
                   final repo = PlatesRepository(service, ownerUid: 'owner-preview-uid');
                   return PlateJobFormScreen(repo: repo);
                 case 'plates':
-                  return OwnerPlatesScreen(
+                  return MainShell(
                     service: service,
-                    ownerUid: 'owner-preview-uid',
+                    auth: auth,
+                    account: account,
+                    onLoggedOut: () {},
+                    initialTab: 4,
                   );
                 case 'goods':
-                  return OwnerGoodsScreen(
+                  return MainShell(
                     service: service,
-                    ownerUid: 'owner-preview-uid',
+                    auth: auth,
+                    account: account,
+                    onLoggedOut: () {},
+                    initialTab: 3,
+                  );
+                case 'report':
+                  return ReportsScreen(
+                    service: svc,
+                    ownerUid: owner,
+                    initialTab: 5,
+                    onDashboard: () {},
                   );
                 case 'settings':
                   return SettingsScreen(
@@ -488,7 +511,7 @@ jobs:
 
           L="$(mktemp)"; flutter build linux --debug -t lib/_ui2027_preview_main.dart >"$L" 2>&1 || fail "$L" "linux build"
 
-      - name: Capture screenshots (9 screens × light/dark)
+      - name: Capture screenshots (12 screens × light/dark)
         run: |
           set -uo pipefail
           mkdir -p screenshots/ui-2027
@@ -500,7 +523,7 @@ jobs:
           OB_PID=$!
           sleep 1
 
-          for screen in dashboard shop reports settings login plates plates_new goods preview; do
+          for screen in dashboard shop reports settings login plates plates_new goods preview demo_goods demo_plates demo_report; do
             for theme in light dark; do
               HS_SCREEN="$screen" HS_THEME="$theme" ./build/linux/x64/debug/bundle/hesabati &
               APP_PID=$!

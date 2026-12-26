@@ -25,6 +25,9 @@ class ReportsScreen extends StatefulWidget {
   /// هوية المالك الموثّقة — عند وجودها تُعرض بطاقة ربط الترقيم والسلع.
   final String? ownerUid;
 
+  /// التبويب الابتدائي (0 الشامل، 5 الترقيم والسلع).
+  final int initialTab;
+
   const ReportsScreen({
     super.key,
     required this.service,
@@ -32,6 +35,7 @@ class ReportsScreen extends StatefulWidget {
     this.onOpenSettings,
     this.onDataChanged,
     this.ownerUid,
+    this.initialTab = 0,
   });
 
   @override
@@ -49,8 +53,9 @@ class ReportsScreenState extends State<ReportsScreen> {
   late final ShopRepository _shopRepo;
   late final LedgerRepository _ledgerRepo;
 
-  /// التبويب النشط: 0 = الشامل (الافتراضي)، 1 = المحل، 2 = البيت، 3 = البنك، 4 = المدخرات
-  int _tab = 0;
+  /// التبويب النشط: 0 = الشامل (الافتراضي)، 1 = المحل، 2 = البيت، 3 = البنك،
+  /// 4 = المدخرات، 5 = الترقيم والسلع
+  late int _tab = widget.initialTab;
 
   /// الفترة الزمنية: 'day' | 'week' | 'month' | 'year' | 'custom'
   String _period = 'month';
