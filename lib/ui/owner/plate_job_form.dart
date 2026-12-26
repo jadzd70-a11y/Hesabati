@@ -1415,6 +1415,7 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
           ),
           const SizedBox(width: 10),
           SizedBox(
+            width: 178,
             height: 46,
             child: FilledButton.icon(
               onPressed: _saving ? null : _save,
