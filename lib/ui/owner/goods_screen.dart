@@ -644,12 +644,18 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
                   Row(
                     children: <Widget>[
                       Text(
-                        node.children.isEmpty
-                            ? '$total ${ot('سلعة', 'art.')}'
-                            : '$total ${ot('سلعة', 'art.')}',
+                        '$total ${ot('سلعة', 'art.')}',
                         style: const TextStyle(
                             fontSize: 8, fontWeight: FontWeight.w700, color: kWhite),
                       ),
+                      if (node.children.isNotEmpty) ...<Widget>[
+                        const SizedBox(width: 4),
+                        Text(
+                          '· ${node.children.length} ${ot('فرع', 'sf.')}',
+                          style: const TextStyle(
+                              fontSize: 8, fontWeight: FontWeight.w700, color: kGoldLight),
+                        ),
+                      ],
                       const Spacer(),
                       const Icon(Icons.chevron_left_rounded, size: 12, color: kGoldLight),
                     ],

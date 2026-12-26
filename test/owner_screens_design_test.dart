@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hesabati/core/i18n.dart';
 import 'package:hesabati/core/theme.dart';
 import 'package:hesabati/data/app_database.dart';
+import 'package:hesabati/data/demo_session.dart';
 import 'package:hesabati/data/goods_repository.dart';
 import 'package:hesabati/data/plates_repository.dart';
 import 'package:hesabati/ui/owner/goods_screen.dart';
@@ -231,6 +232,41 @@ void main() {
       '12',
     );
     expect(find.text('12'), findsWidgets);
+
+    await closeScreen(tester);
+  });
+
+  testWidgets('السلع (وضع التجربة): صنف ← فرع ← فرع فرعي ظاهرة في الصفحة الرئيسية', (tester) async {
+    await tester.runAsync(DemoSession.instance.start);
+    addTearDown(() async {
+      await DemoSession.instance.stop();
+    });
+    final demoService = DemoSession.instance.service!;
+
+    await pumpScreen(
+      tester,
+      OwnerGoodsScreen(service: demoService, ownerUid: DemoSession.demoOwnerUid),
+    );
+
+    // الصنف الأم ظاهر ببطاقة تجمع عدد سلع فروعه.
+    expect(find.text('المواد الاستهلاكية'), findsWidgets);
+
+    // دخول الصنف يكشف الفروع.
+    await tester.tap(find.text('المواد الاستهلاكية').first);
+    for (var i = 0; i < 6; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 140)));
+      await tester.pump(const Duration(milliseconds: 80));
+    }
+    expect(find.text('لوحات ترقيم'), findsWidgets);
+    expect(find.text('كاجات'), findsWidgets);
+
+    // الفروع الفرعية داخل «كاجات».
+    await tester.tap(find.text('كاجات').first);
+    for (var i = 0; i < 6; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 140)));
+      await tester.pump(const Duration(milliseconds: 80));
+    }
+    expect(find.text('كاج لوغو'), findsWidgets);
 
     await closeScreen(tester);
   });
