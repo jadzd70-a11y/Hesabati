@@ -309,9 +309,59 @@ class _MainShellState extends State<MainShell> {
       cloudOwnerUid: widget.cloud?.ownerUid,
       accountId: widget.account.id,
     );
-    final isOwner = ownerUid != null;
     final demoOn = _demo.active.value;
+    final isOwner = ownerUid != null || demoOn;
     final effectiveOwner = demoOn ? DemoSession.demoOwnerUid : ownerUid;
+    final pages = <Widget>[
+      _buildDashboard(),
+      ShopScreen(
+        key: _shopKey,
+        service: widget.service,
+        onDashboard: _goDashboard,
+        onOpenSettings: _openSettings,
+        onDataChanged: _reloadAllTabs,
+      ),
+      HomeBoxScreen(
+        key: _homeKey,
+        service: widget.service,
+        onDashboard: _goDashboard,
+        onOpenSettings: _openSettings,
+        onDataChanged: _reloadAllTabs,
+      ),
+      BankScreen(
+        key: _bankKey,
+        service: widget.service,
+        onDashboard: _goDashboard,
+        onOpenSettings: _openSettings,
+        onDataChanged: _reloadAllTabs,
+      ),
+      if (isOwner)
+        OwnerGoodsScreen(
+          key: _goodsKey,
+          service: _svc,
+          ownerUid: effectiveOwner,
+          onDashboard: _goDashboard,
+          onOpenSettings: _openSettings,
+          onDataChanged: _reloadAllTabs,
+        ),
+      if (isOwner)
+        OwnerPlatesScreen(
+          key: _platesKey,
+          service: _svc,
+          ownerUid: effectiveOwner,
+          onDashboard: _goDashboard,
+          onOpenSettings: _openSettings,
+          onDataChanged: _reloadAllTabs,
+        ),
+      ReportsScreen(
+        key: _reportsKey,
+        service: _svc,
+        onDashboard: _goDashboard,
+        onOpenSettings: _openSettings,
+        onDataChanged: _reloadAllTabs,
+        ownerUid: effectiveOwner,
+      ),
+    ];
     return Scaffold(
       backgroundColor: nightOf(context) ? kNightBg : kIvory,
       body: Column(
@@ -319,57 +369,9 @@ class _MainShellState extends State<MainShell> {
           if (demoOn) _demoBanner(context),
           Expanded(
             child: IndexedStack(
-              index: _tab + 1, // dashboard = 0
-              children: [
-          _buildDashboard(),
-          ShopScreen(
-            key: _shopKey,
-            service: widget.service,
-            onDashboard: _goDashboard,
-            onOpenSettings: _openSettings,
-            onDataChanged: _reloadAllTabs,
-          ),
-          HomeBoxScreen(
-            key: _homeKey,
-            service: widget.service,
-            onDashboard: _goDashboard,
-            onOpenSettings: _openSettings,
-            onDataChanged: _reloadAllTabs,
-          ),
-          BankScreen(
-            key: _bankKey,
-            service: widget.service,
-            onDashboard: _goDashboard,
-            onOpenSettings: _openSettings,
-            onDataChanged: _reloadAllTabs,
-          ),
-          if (isOwner)
-            OwnerGoodsScreen(
-              key: _goodsKey,
-              service: _svc,
-              ownerUid: effectiveOwner,
-              onDashboard: _goDashboard,
-              onOpenSettings: _openSettings,
-              onDataChanged: _reloadAllTabs,
-            ),
-          if (isOwner)
-            OwnerPlatesScreen(
-              key: _platesKey,
-              service: _svc,
-              ownerUid: effectiveOwner,
-              onDashboard: _goDashboard,
-              onOpenSettings: _openSettings,
-              onDataChanged: _reloadAllTabs,
-            ),
-          ReportsScreen(
-            key: _reportsKey,
-            service: _svc,
-            onDashboard: _goDashboard,
-            onOpenSettings: _openSettings,
-            onDataChanged: _reloadAllTabs,
-            ownerUid: effectiveOwner,
-          ),
-              ],
+              // اللوحة = 0، ثم التبويبات؛ الحدّ يمنع تجاوز عدد الصفحات في وضع غير المالك.
+              index: (_tab + 1).clamp(0, pages.length - 1),
+              children: pages,
             ),
           ),
         ],

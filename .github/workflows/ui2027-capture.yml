@@ -446,21 +446,9 @@ jobs:
                   final repo = PlatesRepository(service, ownerUid: 'owner-preview-uid');
                   return PlateJobFormScreen(repo: repo);
                 case 'plates':
-                  return MainShell(
-                    service: service,
-                    auth: auth,
-                    account: account,
-                    onLoggedOut: () {},
-                    initialTab: 4,
-                  );
+                  return OwnerPlatesScreen(service: svc, ownerUid: owner);
                 case 'goods':
-                  return MainShell(
-                    service: service,
-                    auth: auth,
-                    account: account,
-                    onLoggedOut: () {},
-                    initialTab: 3,
-                  );
+                  return OwnerGoodsScreen(service: svc, ownerUid: owner);
                 case 'report':
                   return ReportsScreen(
                     service: svc,
