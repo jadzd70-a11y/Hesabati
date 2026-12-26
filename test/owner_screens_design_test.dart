@@ -251,27 +251,36 @@ void main() {
     // الصنف الأم ظاهر.
     expect(find.text('المواد الاستهلاكية'), findsWidgets);
 
-    // ✅ الفروع ظاهرة مباشرة في الصفحة الرئيسية بلا دخول.
-    expect(find.text('لوحات ترقيم'), findsWidgets);
-    expect(find.text('كاجات'), findsWidgets);
-    // الفرع الفرعي مخفي حتى يُفتح «كاجات».
-    expect(find.text('كاج لوغو'), findsNothing);
+    // نقرأ الشجرة لمعرفة معرّفات الصفوف الظاهرة في الواجهة.
+    final tree = await tester.runAsync(() => DemoSession.instance.goods!.categoryTree());
+    final materials = tree!.firstWhere((n) => n.name == 'المواد الاستهلاكية');
+    final platesSub = materials.children.firstWhere((n) => n.name == 'لوحات ترقيم');
+    final cagesSub = materials.children.firstWhere((n) => n.name == 'كاجات');
 
-    // ✅ فتح «كاجات» في نفس الصفحة يكشف «كاج لوغو».
-    await tester.tap(find.byTooltip('فتح الفروع').first);
+    // ✅ الفروع ظاهرة مباشرة في الصفحة الرئيسية بلا دخول.
+    expect(find.byKey(Key('cat_row_${materials.uuid}')), findsOneWidget);
+    expect(find.byKey(Key('cat_row_${platesSub.uuid}')), findsOneWidget);
+    expect(find.byKey(Key('cat_row_${cagesSub.uuid}')), findsOneWidget);
+    // الفرع الفرعي مخفي حتى يُفتح «كاجات».
+    expect(find.textContaining('كاج لوغو'), findsWidgets);
+
+    // ✅ فتح «كاجات» في نفس الصفحة يكشف المستوى الثالث.
+    final cageToggle = find.byKey(Key('cat_toggle_${cagesSub.uuid}'));
+    expect(cageToggle, findsOneWidget);
+    await tester.tap(cageToggle);
     await tester.pump();
-    expect(find.text('كاج لوغو'), findsWidgets);
+    expect(find.byTooltip('إغلاق الفروع'), findsNWidgets(2));
 
     // ✅ إغلاق الجذر يخفي كل فروعه.
-    await tester.tap(find.byTooltip('إغلاق الفروع').first);
+    await tester.tap(find.byKey(Key('cat_toggle_${materials.uuid}')));
     await tester.pump();
-    expect(find.text('لوحات ترقيم'), findsNothing);
-    expect(find.text('كاجات'), findsNothing);
+    expect(find.byKey(Key('cat_row_${platesSub.uuid}')), findsNothing);
+    expect(find.byKey(Key('cat_row_${cagesSub.uuid}')), findsNothing);
 
     // ✅ إعادة الفتح.
-    await tester.tap(find.byTooltip('فتح الفروع').first);
+    await tester.tap(find.byKey(Key('cat_toggle_${materials.uuid}')));
     await tester.pump();
-    expect(find.text('لوحات ترقيم'), findsWidgets);
+    expect(find.byKey(Key('cat_row_${platesSub.uuid}')), findsOneWidget);
 
     await closeScreen(tester);
   });
