@@ -406,6 +406,16 @@ jobs:
               final name = demo ? screen.substring(5) : screen;
               final svc = demo ? (DemoSession.instance.service ?? service) : service;
               final owner = demo ? DemoSession.demoOwnerUid : 'owner-preview-uid';
+              if (demo && (name == 'goods' || name == 'plates')) {
+                // داخل الغلاف الكامل: شريط وضع التجربة + الشريط السفلي بالترتيب الجديد.
+                return MainShell(
+                  service: service,
+                  auth: auth,
+                  account: account,
+                  onLoggedOut: () {},
+                  initialTab: name == 'goods' ? 3 : 4,
+                );
+              }
               switch (name) {
                 case 'shop':
                   return MainShell(
