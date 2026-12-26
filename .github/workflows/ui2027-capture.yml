@@ -80,6 +80,7 @@ jobs:
           import 'ui/owner/goods_screen.dart';
           import 'ui/owner/plates_screen.dart';
           import 'ui/owner/plate_editor.dart';
+          import 'ui/owner/plate_job_form.dart';
           import 'ui/settings/settings_screen.dart';
 
           Future<void> main() async {
@@ -312,8 +313,23 @@ jobs:
               await goods.setCategoryImage(node.uuid, await tile(entry.value));
             }
 
-            // عملية بمواد من المخزون لتظهر في لقطة التعديل.
-            final sampleGoods = await goods.list(limit: 2);
+            // مواد ترقيم حقيقية في المخزون (لوحة + كاج) لتظهر في الاستمارة.
+            final plateStock = await goods.createItem(const GoodsDraft(
+              name: 'لوحة معدنية مرقّمة',
+              category: 'المواد الاستهلاكية',
+              purchasePrice: 45,
+              salePrice: 70,
+              qty: 20,
+            ));
+            final cageStock = await goods.createItem(const GoodsDraft(
+              name: 'كاج عادي',
+              category: 'المواد الاستهلاكية',
+              purchasePrice: 35,
+              salePrice: 55,
+              qty: 20,
+            ));
+
+            // عملية بمواد من المخزون لتظهر في الدفتر وملخص اللوحة.
             final sampleJob = await plates.createJob(PlateJobDraft(
               date: '2027-01-11',
               customerName: 'سعيد بناني',
@@ -331,8 +347,22 @@ jobs:
               installation: true,
               plateKind: PlateKind.logo,
               logoUuid: carLogo,
+              brand: 'Dacia',
+              model: 'Logan',
+              phone: '0612345678',
+              installationPrice: 120,
+              plateCount: 2,
               materials: <PlateMaterialDraft>[
-                for (final g in sampleGoods) PlateMaterialDraft(goodsUuid: g.uuid, qty: 1),
+                PlateMaterialDraft(
+                  goodsUuid: plateStock,
+                  qty: 2,
+                  role: PlateMaterialRole.plate,
+                ),
+                PlateMaterialDraft(
+                  goodsUuid: cageStock,
+                  qty: 2,
+                  role: PlateMaterialRole.cage,
+                ),
               ],
             ));
 
@@ -400,26 +430,9 @@ jobs:
                 case 'preview':
                   // شاشة وضع المعاينة المحلي (بلا شبكة ولا حساب).
                   return PreviewEntryScreen(onEnter: () async {});
-                case 'plates_edit':
+                case 'plates_new':
                   final repo = PlatesRepository(service, ownerUid: 'owner-preview-uid');
-                  return FutureBuilder<List<PlateJob>>(
-                    future: repo.list(limit: 1),
-                    builder: (context, snap) {
-                      final job = (snap.data == null || snap.data!.isEmpty) ? null : snap.data!.first;
-                      if (job == null) return const SizedBox.shrink();
-                      return Scaffold(
-                        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-                        body: SafeArea(
-                          child: ListView(
-                            padding: const EdgeInsets.all(14),
-                            children: <Widget>[
-                              PlateJobEditor(repo: repo, job: job),
-                            ],
-                          ),
-                        ),
-                      );
-                    },
-                  );
+                  return PlateJobFormScreen(repo: repo);
                 case 'plates':
                   return OwnerPlatesScreen(
                     service: service,
@@ -485,7 +498,7 @@ jobs:
           OB_PID=$!
           sleep 1
 
-          for screen in dashboard shop reports settings login plates plates_edit goods preview; do
+          for screen in dashboard shop reports settings login plates plates_new goods preview; do
             for theme in light dark; do
               HS_SCREEN="$screen" HS_THEME="$theme" ./build/linux/x64/debug/bundle/hesabati &
               APP_PID=$!

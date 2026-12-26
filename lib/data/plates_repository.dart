@@ -144,6 +144,21 @@ class PlateJob {
   /// هل سُمح صراحةً باستهلاك أكبر من المتوفر؟
   final bool allowNegative;
 
+  /// هاتف الزبون (اختياري).
+  final String phone;
+
+  /// ماركة السيارة/الدراجة (اختياري) — تُستعمل لاقتراح اللوغو.
+  final String brand;
+
+  /// موديل السيارة/الدراجة (اختياري).
+  final String model;
+
+  /// ثمن خدمة التركيب (0 = بلا خدمة).
+  final double installationPrice;
+
+  /// عدد اللوحات المحسوب تلقائياً: سيارة = 2، دراجة = 1.
+  final int plateCount;
+
   const PlateJob({
     required this.uuid,
     required this.date,
@@ -169,6 +184,11 @@ class PlateJob {
     this.logoUuid = '',
     this.materialsCost = 0,
     this.allowNegative = false,
+    this.phone = '',
+    this.brand = '',
+    this.model = '',
+    this.installationPrice = 0,
+    this.plateCount = 1,
   });
 
   /// الأرقام المعروضة: الحقل الصريح، وإلا أول مجموعة أرقام من رقم اللوحة.
@@ -215,6 +235,11 @@ class PlateJob {
       logoUuid: row['logo_uuid'] as String? ?? '',
       materialsCost: ((row['materials_cost'] as num?) ?? 0).toDouble(),
       allowNegative: ((row['allow_negative'] as num?) ?? 0) != 0,
+      phone: row['customer_phone'] as String? ?? '',
+      brand: row['car_brand'] as String? ?? '',
+      model: row['car_model'] as String? ?? '',
+      installationPrice: ((row['installation_price'] as num?) ?? 0).toDouble(),
+      plateCount: ((row['plate_count'] as num?) ?? 1).toInt(),
     );
   }
 }
@@ -277,6 +302,17 @@ class PlateJobDraft {
   /// السماح الصريح باستهلاك أكبر من المتوفر (مخزون سالب).
   final bool allowNegative;
 
+  /// هاتف الزبون (اختياري).
+  final String phone;
+  /// ماركة السيارة/الدراجة (اختياري).
+  final String brand;
+  /// موديل السيارة/الدراجة (اختياري).
+  final String model;
+  /// ثمن خدمة التركيب (0 = بلا خدمة).
+  final double installationPrice;
+  /// عدد اللوحات؛ فارغ ⇒ يُحسب تلقائياً (سيارة 2، دراجة 1).
+  final int? plateCount;
+
   const PlateJobDraft({
     required this.date,
     required this.customerName,
@@ -297,7 +333,15 @@ class PlateJobDraft {
     this.logoUuid = '',
     this.materials = const <PlateMaterialDraft>[],
     this.allowNegative = false,
+    this.phone = '',
+    this.brand = '',
+    this.model = '',
+    this.installationPrice = 0,
+    this.plateCount,
   });
+
+  /// عدد اللوحات الفعلي: المحسوب تلقائياً إن لم يُحدَّد.
+  int get effectivePlateCount => plateCount ?? PlatesRepository.plateCountFor(vehicle);
 
   /// رقم اللوحة الموحّد المعروض والمحفوظ: «الأرقام | العمالة» أو الحروف بينهما.
   String get composedPlateNo {
@@ -320,6 +364,9 @@ class PlateMaterial {
   final double unitCost;
   final String createdAt;
 
+  /// دور المادة: plate / cage / logo / extra.
+  final String role;
+
   const PlateMaterial({
     required this.uuid,
     required this.jobUuid,
@@ -328,6 +375,7 @@ class PlateMaterial {
     required this.qty,
     required this.unitCost,
     required this.createdAt,
+    this.role = 'extra',
   });
 
   double get cost => _round2(qty * unitCost);
@@ -340,14 +388,42 @@ class PlateMaterial {
         qty: ((row['qty'] as num?) ?? 0).toDouble(),
         unitCost: ((row['unit_cost'] as num?) ?? 0).toDouble(),
         createdAt: row['created_at'] as String? ?? '',
+        role: row['role'] as String? ?? 'extra',
       );
 }
 
-/// مدخل مادة في النموذج (منتج من المخزون + كمية).
+/// أدوار المواد في عملية الترقيم.
+class PlateMaterialRole {
+  const PlateMaterialRole._();
+  static const String plate = 'plate';
+  static const String cage = 'cage';
+  static const String logo = 'logo';
+  static const String extra = 'extra';
+
+  static String label(String role) => switch (role) {
+        PlateMaterialRole.plate => 'لوحة',
+        PlateMaterialRole.cage => 'كاج',
+        PlateMaterialRole.logo => 'لوغو',
+        _ => 'إضافية',
+      };
+}
+
+/// مدخل مادة في النموذج (منتج من المخزون + كمية + دور).
 class PlateMaterialDraft {
   final String goodsUuid;
   final double qty;
-  const PlateMaterialDraft({required this.goodsUuid, required this.qty});
+  final String role;
+  const PlateMaterialDraft({
+    required this.goodsUuid,
+    required this.qty,
+    this.role = PlateMaterialRole.extra,
+  });
+
+  PlateMaterialDraft copyWith({double? qty, String? role}) => PlateMaterialDraft(
+        goodsUuid: goodsUuid,
+        qty: qty ?? this.qty,
+        role: role ?? this.role,
+      );
 }
 
 /// لوغو محفوظ (صورة) يُستعمل في اللوحة أو الكاج.
@@ -451,6 +527,7 @@ class PlatesRepository {
     String? to,
     PlatePayStatus? status,
     PlateQuality? quality,
+    PlateVehicle? vehicle,
     int limit = 200,
   }) async {
     _requireOwner();
@@ -477,6 +554,10 @@ class PlatesRepository {
     if (quality != null) {
       where.add('quality = ?');
       args.add(quality.name);
+    }
+    if (vehicle != null) {
+      where.add('vehicle_type = ?');
+      args.add(vehicle.name);
     }
     final rows = await db.query(
       'plate_jobs',
@@ -562,6 +643,9 @@ class PlatesRepository {
     if (d.paid > d.total + 0.005) {
       throw const HesabatiException('المبلغ المدفوع لا يمكن أن يتجاوز الثمن الإجمالي');
     }
+    if (!d.installationPrice.isFinite || d.installationPrice < 0) {
+      throw const HesabatiException('ثمن خدمة التركيب لا يمكن أن يكون سالباً');
+    }
   }
 
   Map<String, Object?> _jobRow({
@@ -591,6 +675,11 @@ class PlatesRepository {
       'plate_latin': d.plateLatin.trim(),
       'logo_uuid': d.logoUuid.trim(),
       'allow_negative': d.allowNegative ? 1 : 0,
+      'customer_phone': d.phone.trim(),
+      'car_brand': d.brand.trim(),
+      'car_model': d.model.trim(),
+      'installation_price': _round2(d.installationPrice),
+      'plate_count': d.effectivePlateCount,
       'quality': d.quality.name,
       'total': total,
       'paid': p,
@@ -873,11 +962,13 @@ class PlatesRepository {
       for (final row in existing) (row['goods_uuid'] as String? ?? ''): row,
     };
     final nextQty = <String, double>{};
+    final nextRole = <String, String>{};
     for (final m in next) {
       if (!m.qty.isFinite || m.qty <= 0) continue;
       final key = m.goodsUuid.trim();
       if (key.isEmpty) continue;
       nextQty[key] = (nextQty[key] ?? 0) + m.qty;
+      nextRole.putIfAbsent(key, () => m.role);
     }
 
     // إرجاع الزائد أو إزالة المادة بالكامل.
@@ -927,12 +1018,18 @@ class PlatesRepository {
           'name': name,
           'qty': _round2(entry.value),
           'unit_cost': unit,
+          'role': nextRole[entry.key] ?? PlateMaterialRole.extra,
           'created_at': now,
         });
       } else {
         await txn.update(
           'plate_materials',
-          <String, Object?>{'name': name, 'qty': _round2(entry.value), 'unit_cost': unit},
+          <String, Object?>{
+            'name': name,
+            'qty': _round2(entry.value),
+            'unit_cost': unit,
+            'role': nextRole[entry.key] ?? PlateMaterialRole.extra,
+          },
           where: 'uuid = ? AND owner_uid = ?',
           whereArgs: <Object?>[row['uuid'], ownerUid],
         );
@@ -1021,6 +1118,144 @@ class PlatesRepository {
         after: saved,
       );
     }
+  }
+
+  // ---------------- عدد اللوحات والمواد التلقائية ----------------
+
+  /// عدد اللوحات الافتراضي: السيارة تحتاج لوحتين، الدراجة لوحة واحدة.
+  static int plateCountFor(PlateVehicle vehicle) =>
+      vehicle == PlateVehicle.car ? 2 : 1;
+
+  /// ماركات السيارات المعروفة (قابلة للبحث، ويُضاف إليها ما يكتبه المستخدم).
+  static const List<String> builtinCarBrands = <String>[
+    'Dacia', 'Renault', 'Peugeot', 'Citroën', 'Volkswagen', 'Mercedes',
+    'BMW', 'Audi', 'Toyota', 'Hyundai', 'Kia', 'Ford', 'Fiat', 'Skoda',
+    'Seat', 'Nissan', 'Honda', 'Mazda', 'Suzuki', 'Chevrolet', 'Opel',
+    'Mitsubishi', 'Chery', 'BYD', 'Geely', 'MG', 'Land Rover', 'Volvo',
+    'Porsche', 'Jeep', 'Lada', 'SsangYong', 'Cupra', 'Mini',
+  ];
+
+  /// ماركات الدراجات المعروفة.
+  static const List<String> builtinMotoBrands = <String>[
+    'Honda', 'Yamaha', 'Suzuki', 'Kawasaki', 'BMW', 'KTM', 'Ducati',
+    'Harley-Davidson', 'Triumph', 'Aprilia', 'Benelli', 'Sym', 'Kymco',
+    'Vespa', 'Piaggio', 'Lifan', 'Zontes', 'CFMoto', 'Keeway', 'TVS',
+  ];
+
+  static List<String> builtinBrands(PlateVehicle vehicle) =>
+      vehicle == PlateVehicle.car ? builtinCarBrands : builtinMotoBrands;
+
+  /// كل الماركات: المعروفة + ما أضافه المستخدم لهذا النوع من المركبات.
+  Future<List<String>> brands({PlateVehicle? vehicle}) async {
+    _requireOwner();
+    final db = await service.database;
+    final rows = await db.query(
+      'plate_brands',
+      columns: <String>['name', 'vehicle'],
+      where: vehicle == null ? 'owner_uid = ?' : 'owner_uid = ? AND vehicle = ?',
+      whereArgs: vehicle == null
+          ? <Object?>[ownerUid]
+          : <Object?>[ownerUid, vehicle.name],
+      orderBy: 'name COLLATE NOCASE ASC',
+    );
+    final out = <String>[];
+    final seen = <String>{};
+    for (final name in builtinBrands(vehicle ?? PlateVehicle.car)) {
+      if (seen.add(name.toLowerCase())) out.add(name);
+    }
+    for (final row in rows) {
+      final name = (row['name'] as String? ?? '').trim();
+      if (name.isEmpty) continue;
+      if (seen.add(name.toLowerCase())) out.add(name);
+    }
+    out.sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    return out;
+  }
+
+  /// إضافة ماركة جديدة يدوياً (تُحفظ مرة واحدة لكل نوع مركبة).
+  Future<String> addBrand(String name, PlateVehicle vehicle) async {
+    _requireOwner();
+    final clean = name.trim();
+    if (clean.isEmpty) {
+      throw const HesabatiException('اسم الماركة مطلوب');
+    }
+    final db = await service.database;
+    final existing = await db.query(
+      'plate_brands',
+      where: 'owner_uid = ? AND vehicle = ? AND name = ? COLLATE NOCASE',
+      whereArgs: <Object?>[ownerUid, vehicle.name, clean],
+      limit: 1,
+    );
+    if (existing.isNotEmpty) return existing.first['name'] as String? ?? clean;
+    await db.insert('plate_brands', <String, Object?>{
+      'uuid': uuidV4(),
+      'owner_uid': ownerUid,
+      'name': clean,
+      'vehicle': vehicle.name,
+      'created_at': DateTime.now().toIso8601String(),
+    });
+    return clean;
+  }
+
+  /// استهلاك تلقائي محسوب من المركبة والكاج:
+  /// سيارة + كاج ⇒ لوحتان وكاجان، دراجة + كاج ⇒ لوحة وكاج واحد،
+  /// بدون كاج ⇒ لا استهلاك كاج. «بلوغو» يضيف لوغو بعدد اللوحات.
+  static List<PlateMaterialDraft> autoMaterials({
+    required PlateVehicle vehicle,
+    required PlateCage cage,
+    String plateGoods = '',
+    String cageGoods = '',
+    String logoGoods = '',
+    List<PlateMaterialDraft> extras = const <PlateMaterialDraft>[],
+  }) {
+    final count = plateCountFor(vehicle).toDouble();
+    final out = <PlateMaterialDraft>[];
+    if (plateGoods.trim().isNotEmpty) {
+      out.add(PlateMaterialDraft(
+        goodsUuid: plateGoods,
+        qty: count,
+        role: PlateMaterialRole.plate,
+      ));
+    }
+    if (cage != PlateCage.none && cageGoods.trim().isNotEmpty) {
+      out.add(PlateMaterialDraft(
+        goodsUuid: cageGoods,
+        qty: count,
+        role: PlateMaterialRole.cage,
+      ));
+    }
+    if (cage == PlateCage.logo && logoGoods.trim().isNotEmpty) {
+      out.add(PlateMaterialDraft(
+        goodsUuid: logoGoods,
+        qty: count,
+        role: PlateMaterialRole.logo,
+      ));
+    }
+    out.addAll(extras.where((e) => e.qty > 0 && e.goodsUuid.trim().isNotEmpty));
+    return out;
+  }
+
+  /// اللوغو المقترح: لوغو يحمل اسم الماركة، وإلا الافتراضي للمركبة، وإلا الأول.
+  static PlateLogo? suggestLogo({
+    required List<PlateLogo> logos,
+    required PlateVehicle vehicle,
+    String brand = '',
+  }) {
+    if (logos.isEmpty) return null;
+    final b = brand.trim().toLowerCase();
+    if (b.isNotEmpty) {
+      for (final logo in logos) {
+        final n = logo.name.trim().toLowerCase();
+        if (n.isEmpty) continue;
+        if (n.contains(b) || b.contains(n)) return logo;
+      }
+    }
+    for (final logo in logos) {
+      if (vehicle == PlateVehicle.car ? logo.isDefaultCar : logo.isDefaultMoto) {
+        return logo;
+      }
+    }
+    return logos.first;
   }
 
   /// اقتراح سعر من تكلفة المواد + اليد العاملة + الهامش.

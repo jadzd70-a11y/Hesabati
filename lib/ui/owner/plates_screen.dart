@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../../core/formatters.dart';
 import '../../core/theme.dart';
@@ -10,6 +9,7 @@ import '../widgets.dart';
 import 'owner_strings.dart';
 import 'owner_widgets.dart';
 import 'plate_editor.dart';
+import 'plate_job_form.dart';
 
 String qualityLabel(PlateQuality q) => qualityLabelAr(q);
 
@@ -19,8 +19,8 @@ String statusLabel(PlatePayStatus s) => switch (s) {
       PlatePayStatus.unpaid => OS.unpaid,
     };
 
-/// صفحة لوحة الترقيم — محرّر بتصميم المرجع في الأعلى (سيارة/دراجة، معاينة،
-/// نوع اللوحة، الكاج، التركيب، مواد من المخزون، حساب السعر) وسجل العمليات أسفله.
+/// صفحة لوحة الترقيم — دفتر العمليات أولاً: بحث، فلاتر، وبطاقات العمليات.
+/// لا تُعرض الاستمارة هنا إطلاقاً؛ تُفتح شاشة كاملة بزر «+ عملية جديدة».
 class OwnerPlatesScreen extends StatefulWidget {
   final DatabaseService service;
   final String? ownerUid;
@@ -44,14 +44,13 @@ class OwnerPlatesScreen extends StatefulWidget {
 class OwnerPlatesScreenState extends State<OwnerPlatesScreen> {
   late PlatesRepository _repo;
   final _search = TextEditingController();
-  final _editorKey = GlobalKey<PlateJobEditorState>();
 
   List<PlateJob> _jobs = const <PlateJob>[];
   PlateStats _stats = PlateStats.empty;
-  PlateVehicle _vehicle = PlateVehicle.car;
   bool _loading = true;
   String? _error;
   PlatePayStatus? _status;
+  PlateVehicle? _vehicle;
   int _seq = 0;
 
   bool get _allowed => widget.ownerUid != null && widget.ownerUid!.isNotEmpty;
@@ -91,7 +90,11 @@ class OwnerPlatesScreenState extends State<OwnerPlatesScreen> {
     }
     final seq = ++_seq;
     try {
-      final jobs = await _repo.list(query: _search.text, status: _status);
+      final jobs = await _repo.list(
+        query: _search.text,
+        status: _status,
+        vehicle: _vehicle,
+      );
       final stats = await _repo.stats();
       if (!mounted || seq != _seq) return;
       setState(() {
@@ -116,9 +119,29 @@ class OwnerPlatesScreenState extends State<OwnerPlatesScreen> {
       backgroundColor: Colors.transparent,
       builder: (_) => PlateSettingsSheet(repo: _repo),
     );
-    // تحديث اللوغوهات داخل المحرّر بعد الإعدادات.
-    _editorKey.currentState?.reload();
-    _load();
+    await _load();
+  }
+
+  Future<void> _openForm({PlateJob? job}) async {
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => PlateJobFormScreen(
+          repo: _repo,
+          job: job,
+          initialVehicle: _vehicle ?? PlateVehicle.car,
+        ),
+      ),
+    );
+    if (saved == true) {
+      await _load();
+      widget.onDataChanged?.call();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(OS.saved)),
+      );
+    } else {
+      await _load();
+    }
   }
 
   Future<void> _openDetails(PlateJob job) async {
@@ -126,7 +149,14 @@ class OwnerPlatesScreenState extends State<OwnerPlatesScreen> {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => _PlateDetailsSheet(repo: _repo, job: job),
+      builder: (_) => _PlateDetailsSheet(
+        repo: _repo,
+        job: job,
+        onEdit: () async {
+          Navigator.of(context).pop(false);
+          await _openForm(job: job);
+        },
+      ),
     );
     if (changed == true) {
       await _load();
@@ -166,25 +196,39 @@ class OwnerPlatesScreenState extends State<OwnerPlatesScreen> {
                             child: Text(_error!,
                                 style: TextStyle(color: appBad(c), fontSize: 12)),
                           ),
-                        PlateJobEditor(
-                          key: _editorKey,
-                          repo: _repo,
-                          initialVehicle: _vehicle,
-                          onSaved: () async {
-                            await _load();
-                            widget.onDataChanged?.call();
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(content: Text(OS.saved)),
-                            );
-                          },
-                        ),
-                        const SizedBox(height: 18),
-                        _logHeader(c),
-                        const SizedBox(height: 8),
+                        _newJobButton(c),
+                        const SizedBox(height: 10),
                         _searchBar(c),
                         const SizedBox(height: 8),
+                        _vehicleChips(c),
+                        const SizedBox(height: 6),
                         _statusChips(c),
-                        const SizedBox(height: 10),
+                        const SizedBox(height: 12),
+                        Row(
+                          children: <Widget>[
+                            Icon(Icons.history_rounded, size: 16, color: appGold(c)),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                ot('العمليات المسجّلة', 'Opérations enregistrées'),
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w900,
+                                  color: appText(c),
+                                ),
+                              ),
+                            ),
+                            Text(
+                              '${_jobs.length}',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w900,
+                                color: appMuted(c),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
                         if (_loading)
                           const Padding(
                             padding: EdgeInsets.symmetric(vertical: 30),
@@ -200,6 +244,7 @@ class OwnerPlatesScreenState extends State<OwnerPlatesScreen> {
                             _jobCard(c, job),
                             const SizedBox(height: 8),
                           ],
+                          const SizedBox(height: 6),
                           _totals(c),
                         ],
                       ],
@@ -211,113 +256,144 @@ class OwnerPlatesScreenState extends State<OwnerPlatesScreen> {
     );
   }
 
-  Widget _logHeader(BuildContext c) {
-    return Row(
-      children: <Widget>[
-        Icon(Icons.history_rounded, size: 16, color: appGold(c)),
-        const SizedBox(width: 6),
-        Text(
-          ot('العمليات المسجّلة', 'Opérations enregistrées'),
-          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w900, color: appText(c)),
+  Widget _newJobButton(BuildContext c) {
+    return SizedBox(
+      height: 52,
+      child: FilledButton.icon(
+        onPressed: () => _openForm(),
+        icon: const Icon(Icons.add_rounded, size: 22),
+        label: Text(
+          ot('+ عملية جديدة', '+ Nouvelle opération'),
+          style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w900),
         ),
-        const Spacer(),
-        Text(
-          '${_stats.count}',
-          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: appMuted(c)),
+        style: FilledButton.styleFrom(
+          backgroundColor: appEmerald(c),
+          foregroundColor: Colors.white,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: BorderSide(color: appGold(c), width: 1.2),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _searchBar(BuildContext c) {
+    return TextField(
+      controller: _search,
+      textInputAction: TextInputAction.search,
+      onChanged: (_) => _load(),
+      decoration: InputDecoration(
+        hintText: ot('ابحث بالاسم أو CIN أو رقم اللوحة…', 'Nom, CIN ou n° de plaque…'),
+        isDense: true,
+        prefixIcon: Icon(Icons.search_rounded, size: 20, color: appMuted(c)),
+        suffixIcon: _search.text.isEmpty
+            ? null
+            : IconButton(
+                onPressed: () {
+                  _search.clear();
+                  _load();
+                },
+                icon: const Icon(Icons.close_rounded, size: 18),
+              ),
+      ),
+    );
+  }
+
+  Widget _vehicleChips(BuildContext c) {
+    return Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      children: <Widget>[
+        OwnerChip(
+          label: ot('الكل', 'Tout'),
+          active: _vehicle == null,
+          onTap: () {
+            setState(() => _vehicle = null);
+            _load();
+          },
+        ),
+        OwnerChip(
+          label: ot('سيارات', 'Voitures'),
+          icon: Icons.directions_car_filled_rounded,
+          active: _vehicle == PlateVehicle.car,
+          onTap: () {
+            setState(() => _vehicle = PlateVehicle.car);
+            _load();
+          },
+        ),
+        OwnerChip(
+          label: ot('دراجات', 'Motos'),
+          icon: Icons.two_wheeler_rounded,
+          active: _vehicle == PlateVehicle.motorcycle,
+          onTap: () {
+            setState(() => _vehicle = PlateVehicle.motorcycle);
+            _load();
+          },
         ),
       ],
     );
   }
 
-  Widget _searchBar(BuildContext c) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-      decoration: BoxDecoration(
-        color: appSurface(c),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: appBorder(c)),
-      ),
-      child: TextField(
-        controller: _search,
-        textInputAction: TextInputAction.search,
-        style: TextStyle(fontSize: 12, color: appText(c), fontWeight: FontWeight.w600),
-        decoration: InputDecoration(
-          hintText: ot('بحث بالاسم أو CIN أو رقم اللوحة', 'Rechercher...'),
-          prefixIcon: Icon(Icons.search_rounded, size: 18, color: appMuted(c)),
-          border: InputBorder.none,
-          isDense: true,
-          contentPadding: const EdgeInsets.symmetric(vertical: 10),
-        ),
-        onChanged: (_) => _load(),
-      ),
-    );
-  }
-
   Widget _statusChips(BuildContext c) {
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: Row(
-        children: <Widget>[
-          OwnerChip(
-            label: OS.all,
-            active: _status == null,
-            onTap: () {
-              setState(() => _status = null);
-              _load();
-            },
-          ),
-          for (final s in PlatePayStatus.values) ...<Widget>[
-            const SizedBox(width: 6),
-            OwnerChip(
-              label: statusLabel(s),
-              active: _status == s,
-              onTap: () {
-                setState(() => _status = _status == s ? null : s);
-                _load();
-              },
-            ),
-          ],
-          const SizedBox(width: 6),
-          OwnerChip(
-            label: ot('سيارة', 'Voiture'),
-            active: _vehicle == PlateVehicle.car,
-            onTap: () {
-              setState(() => _vehicle = PlateVehicle.car);
-              _editorKey.currentState?.setVehicle(PlateVehicle.car);
-            },
-          ),
-          const SizedBox(width: 6),
-          OwnerChip(
-            label: ot('دراجة', 'Moto'),
-            active: _vehicle == PlateVehicle.motorcycle,
-            onTap: () {
-              setState(() => _vehicle = PlateVehicle.motorcycle);
-              _editorKey.currentState?.setVehicle(PlateVehicle.motorcycle);
-            },
-          ),
-        ],
-      ),
+    return Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      children: <Widget>[
+        OwnerChip(
+          label: ot('كل الحالات', 'Tous'),
+          active: _status == null,
+          onTap: () {
+            setState(() => _status = null);
+            _load();
+          },
+        ),
+        OwnerChip(
+          label: OS.paid,
+          active: _status == PlatePayStatus.paid,
+          onTap: () {
+            setState(() => _status = PlatePayStatus.paid);
+            _load();
+          },
+        ),
+        OwnerChip(
+          label: OS.deposit,
+          active: _status == PlatePayStatus.deposit,
+          onTap: () {
+            setState(() => _status = PlatePayStatus.deposit);
+            _load();
+          },
+        ),
+        OwnerChip(
+          label: OS.unpaid,
+          active: _status == PlatePayStatus.unpaid,
+          onTap: () {
+            setState(() => _status = PlatePayStatus.unpaid);
+            _load();
+          },
+        ),
+      ],
     );
   }
 
   Widget _totals(BuildContext c) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: appSurface(c),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: appGoldHairline(c)),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: appBorder(c)),
       ),
       child: Row(
         children: <Widget>[
           Expanded(
-            child: _totalCell(c, OS.sales, fmtMoney(_stats.totalSales), appEmerald(c)),
+            child: _totalCell(c, OS.totalAll, fmtMoney(_stats.totalSales), appText(c)),
           ),
           Expanded(
-            child: _totalCell(c, OS.collected, fmtMoney(_stats.totalPaid), appGold(c)),
+            child: _totalCell(c, OS.paidAmount, fmtMoney(_stats.totalPaid), appGood(c)),
           ),
           Expanded(
-            child: _totalCell(c, OS.outstanding, fmtMoney(_stats.totalRemaining), appBad(c)),
+            child: _totalCell(c, OS.remaining, fmtMoney(_stats.totalRemaining), appBad(c)),
           ),
         ],
       ),
@@ -327,13 +403,12 @@ class OwnerPlatesScreenState extends State<OwnerPlatesScreen> {
   Widget _totalCell(BuildContext c, String label, String value, Color color) {
     return Column(
       children: <Widget>[
-        Text(label, style: TextStyle(fontSize: 8.5, color: appMuted(c))),
-        const SizedBox(height: 2),
+        Text(label, style: TextStyle(fontSize: 9, color: appMuted(c))),
+        const SizedBox(height: 3),
         FittedBox(
           fit: BoxFit.scaleDown,
           child: Text(
             value,
-            maxLines: 1,
             textDirection: TextDirection.ltr,
             style: TextStyle(fontSize: 12, fontWeight: FontWeight.w900, color: color),
           ),
@@ -348,132 +423,179 @@ class OwnerPlatesScreenState extends State<OwnerPlatesScreen> {
       PlatePayStatus.deposit => appGold(c),
       PlatePayStatus.unpaid => const Color(0xFF1D6FD0),
     };
+    final vehicleText = j.vehicle == PlateVehicle.car
+        ? ot('سيارة', 'Voiture')
+        : ot('دراجة نارية', 'Moto');
+    final vehicleLine = <String>[
+      vehicleText,
+      if (j.brand.trim().isNotEmpty) j.brand.trim(),
+      if (j.model.trim().isNotEmpty) j.model.trim(),
+    ].join(' · ');
     return Container(
-      padding: const EdgeInsets.fromLTRB(10, 10, 8, 10),
       decoration: BoxDecoration(
         color: appSurface(c),
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(18),
         border: Border.all(color: appBorder(c)),
         boxShadow: appShadowList(c),
       ),
       child: Material(
         color: Colors.transparent,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(18),
         child: InkWell(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(18),
           onTap: () => _openDetails(j),
-          child: Row(
-            children: <Widget>[
-              MoroccanPlateBadge(
-                vehicle: j.vehicle,
-                digits: j.plateDigits,
-                letters: j.plateLetters,
-                latin: j.plateLatin,
-                prefecture: j.platePrefecture,
-                cage: j.cage,
-                plateLogo: j.plateKind == PlateKind.logo,
-                plateNo: j.plateNo,
-                compact: true,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Column(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(10, 10, 10, 10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
-                    Row(
-                      children: <Widget>[
-                        Flexible(
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: statusColor.withValues(alpha: 0.14),
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: Text(
-                              statusLabel(j.status),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                  fontSize: 8.5,
-                                  fontWeight: FontWeight.w900,
-                                  color: statusColor),
+                    MoroccanPlateBadge(
+                      vehicle: j.vehicle,
+                      digits: j.plateDigits,
+                      letters: j.plateLetters,
+                      latin: j.plateLatin,
+                      prefecture: j.platePrefecture,
+                      cage: j.cage,
+                      plateLogo: j.plateKind == PlateKind.logo,
+                      plateNo: j.plateNo,
+                      compact: true,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Row(
+                            children: <Widget>[
+                              Expanded(
+                                child: Text(
+                                  j.customerName,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w900,
+                                    color: appText(c),
+                                  ),
+                                ),
+                              ),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: statusColor.withValues(alpha: 0.14),
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: Text(
+                                  statusLabel(j.status),
+                                  style: TextStyle(
+                                    fontSize: 8.5,
+                                    fontWeight: FontWeight.w900,
+                                    color: statusColor,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '${OS.cin}: ${j.cin.isEmpty ? '—' : j.cin}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textDirection: TextDirection.rtl,
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              color: appMuted(c),
                             ),
                           ),
-                        ),
-                        const SizedBox(width: 6),
-                        Flexible(
-                          child: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            alignment: AlignmentDirectional.centerEnd,
-                            child: Text(
-                              j.date,
-                              textDirection: TextDirection.ltr,
-                              style: TextStyle(fontSize: 9, color: appMuted(c)),
+                          const SizedBox(height: 2),
+                          Text(
+                            vehicleLine,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              color: appMuted(c),
                             ),
                           ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      j.customerName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                          fontSize: 12.5, fontWeight: FontWeight.w900, color: appText(c)),
-                    ),
-                    const SizedBox(height: 2),
-                    Wrap(
-                      spacing: 5,
-                      runSpacing: 3,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: <Widget>[
-                        _tag(c, Icons.directions_car_filled_rounded,
-                            vehicleLabelAr(j.vehicle).replaceFirst('لوحة ', '')),
-                        if (j.cage != PlateCage.none)
-                          _tag(c, cageIcon(j.cage), cageLabelAr(j.cage)),
-                        if (j.installation) _tag(c, Icons.handyman_rounded, ot('تركيب', 'Pose')),
-                        if (j.materialsCost > 0)
-                          _tag(c, Icons.inventory_2_rounded, fmtMoney(j.materialsCost)),
-                      ],
+                          const SizedBox(height: 4),
+                          Text(
+                            j.plateNo.isEmpty ? '—' : j.plateNo,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textDirection: TextDirection.rtl,
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w800,
+                              color: appGold(c),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ],
                 ),
-              ),
-              const SizedBox(width: 4),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 82),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
+                const SizedBox(height: 8),
+                Row(
                   children: <Widget>[
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text(
-                        fmtMoney(j.total),
-                        maxLines: 1,
-                        textDirection: TextDirection.ltr,
-                        style: TextStyle(
-                            fontSize: 13, fontWeight: FontWeight.w900, color: appText(c)),
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text(
-                        '${ot('متبقي', 'Reste')} ${fmtMoney(j.remaining)}',
-                        maxLines: 1,
-                        textDirection: TextDirection.ltr,
-                        style: TextStyle(
-                            fontSize: 8.5, fontWeight: FontWeight.w800, color: appMuted(c)),
-                      ),
+                    _tag(c, cageIcon(j.cage), cageLabelAr(j.cage)),
+                    if (j.installation) ...<Widget>[
+                      const SizedBox(width: 5),
+                      _tag(c, Icons.handyman_rounded, ot('تركيب', 'Pose')),
+                    ],
+                    const Spacer(),
+                    Text(
+                      j.date,
+                      textDirection: TextDirection.ltr,
+                      style: TextStyle(fontSize: 9, color: appMuted(c)),
                     ),
                   ],
                 ),
-              ),
-            ],
+                const SizedBox(height: 6),
+                Divider(height: 1, color: appBorder(c)),
+                const SizedBox(height: 6),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: _amountCell(c, OS.total, j.total, appText(c)),
+                    ),
+                    Expanded(
+                      child: _amountCell(c, OS.paidAmount, j.paid, appGood(c)),
+                    ),
+                    Expanded(
+                      child: _amountCell(c, OS.remaining, j.remaining, appBad(c)),
+                    ),
+                    Icon(Icons.chevron_left_rounded, size: 18, color: appMuted(c)),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       ),
+    );
+  }
+
+  Widget _amountCell(BuildContext c, String label, double value, Color color) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Text(label, style: TextStyle(fontSize: 8.5, color: appMuted(c))),
+        const SizedBox(height: 1),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: AlignmentDirectional.centerStart,
+          child: Text(
+            fmtMoney(value),
+            textDirection: TextDirection.ltr,
+            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w900, color: color),
+          ),
+        ),
+      ],
     );
   }
 
@@ -505,7 +627,9 @@ class OwnerPlatesScreenState extends State<OwnerPlatesScreen> {
 class _PlateDetailsSheet extends StatefulWidget {
   final PlatesRepository repo;
   final PlateJob job;
-  const _PlateDetailsSheet({required this.repo, required this.job});
+  final Future<void> Function()? onEdit;
+
+  const _PlateDetailsSheet({required this.repo, required this.job, this.onEdit});
 
   @override
   State<_PlateDetailsSheet> createState() => _PlateDetailsSheetState();
@@ -522,121 +646,73 @@ class _PlateDetailsSheetState extends State<_PlateDetailsSheet> {
   void initState() {
     super.initState();
     _loadPayments();
+    _loadLogo();
+  }
+
+  Future<void> _loadLogo() async {
+    if (_job.logoUuid.isEmpty) return;
+    final logo = await widget.repo.logo(_job.logoUuid);
+    if (!mounted) return;
+    setState(() => _logo = logo);
   }
 
   Future<void> _loadPayments() async {
-    final list = await widget.repo.payments(_job.uuid);
+    final pays = await widget.repo.payments(_job.uuid);
+    final mats = await widget.repo.materials(_job.uuid);
     final fresh = await widget.repo.get(_job.uuid);
-    final materials = await widget.repo.materials(_job.uuid);
-    final logo = _job.logoUuid.isEmpty ? null : await widget.repo.logo(_job.logoUuid);
     if (!mounted) return;
     setState(() {
-      _payments = list;
-      _materials = materials;
-      _logo = logo;
+      _payments = pays;
+      _materials = mats;
       if (fresh != null) _job = fresh;
     });
   }
 
   Future<void> _addPayment() async {
-    final controller = TextEditingController();
-    final noteCtrl = TextEditingController();
-    var method = 'نقداً';
-    final saved = await showDialog<bool>(
+    final amount = TextEditingController();
+    final date = DateTime.now();
+    final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) => AlertDialog(
-          title: Text(OS.addPayment,
-              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                TextField(
-                  controller: controller,
-                  autofocus: true,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  inputFormatters: <TextInputFormatter>[westernDigitsInputFormatter],
-                  textDirection: TextDirection.ltr,
-                  decoration: InputDecoration(labelText: OS.paymentAmount, suffixText: 'DH'),
-                ),
-                const SizedBox(height: 10),
-                Text(ot('طريقة الدفع', 'Mode de paiement'),
-                    style: TextStyle(
-                        fontSize: 11.5, fontWeight: FontWeight.w700, color: appMuted(ctx))),
-                const SizedBox(height: 6),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: <Widget>[
-                    for (final m in <String>['نقداً', 'تحويل بنكي', 'شيك'])
-                      GestureDetector(
-                        onTap: () => setLocal(() => method = m),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                          decoration: BoxDecoration(
-                            color: method == m ? appEmerald(ctx) : appSurface(ctx),
-                            borderRadius: BorderRadius.circular(999),
-                            border:
-                                Border.all(color: method == m ? appGold(ctx) : appBorder(ctx)),
-                          ),
-                          child: Text(
-                            m,
-                            style: TextStyle(
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w800,
-                              color: method == m ? kGoldLight : appText(ctx),
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: noteCtrl,
-                  decoration: InputDecoration(labelText: ot('ملاحظة (اختياري)', 'Remarque')),
-                ),
-              ],
-            ),
+          title: Text(OS.addPayment),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              TextField(
+                controller: amount,
+                autofocus: true,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                textDirection: TextDirection.ltr,
+                decoration: InputDecoration(labelText: OS.paidAmount, isDense: true),
+              ),
+              const SizedBox(height: 8),
+              OwnerDateField(date: date, onChanged: (d) => setLocal(() {})),
+            ],
           ),
           actions: <Widget>[
-            TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
-                child: Text(ot('إلغاء', 'Annuler'))),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: Text(ot('إضافة', 'Ajouter')),
-            ),
+            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('إلغاء')),
+            TextButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('حفظ')),
           ],
         ),
       ),
     );
-    if (saved != true) return;
-    final amount = parseAmount(controller.text) ?? 0;
-    if (amount <= 0) return;
-    final note = <String>[
-      'طريقة الدفع: $method',
-      if (noteCtrl.text.trim().isNotEmpty) noteCtrl.text.trim(),
-    ].join(' · ');
-    try {
-      await widget.repo.addPayment(
-        jobUuid: _job.uuid,
-        amount: amount,
-        date: isoDate(DateTime.now()),
-        note: note,
-      );
-      _changed = true;
-      await _loadPayments();
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
-    }
+    if (ok != true) return;
+    final value = double.tryParse(amount.text.replaceAll(',', '.')) ?? 0;
+    if (value <= 0) return;
+    await widget.repo.addPayment(
+      jobUuid: _job.uuid,
+      amount: value,
+      date: '${date.year.toString().padLeft(4, '0')}-'
+          '${date.month.toString().padLeft(2, '0')}-'
+          '${date.day.toString().padLeft(2, '0')}',
+    );
+    _changed = true;
+    await _loadPayments();
   }
 
   Future<void> _deletePayment(PlatePayment p) async {
-    final ok = await ownerConfirm(context, OS.deleteConfirm);
+    final ok = await ownerConfirm(context, '${ot('حذف الدفعة', 'Supprimer le paiement')}؟');
     if (!ok) return;
     await widget.repo.deletePayment(p.uuid);
     _changed = true;
@@ -651,55 +727,6 @@ class _PlateDetailsSheetState extends State<_PlateDetailsSheet> {
     Navigator.of(context).pop(true);
   }
 
-  Future<void> _edit() async {
-    final saved = await showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => Container(
-        constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.94),
-        decoration: BoxDecoration(
-          color: appSurface(context),
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-        ),
-        child: SafeArea(
-          child: ListView(
-            padding: const EdgeInsets.all(16),
-            children: <Widget>[
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: Text(
-                      OS.editOperation,
-                      style: TextStyle(
-                          fontSize: 14.5,
-                          fontWeight: FontWeight.w900,
-                          color: appText(context)),
-                    ),
-                  ),
-                  IconButton(
-                    onPressed: () => Navigator.of(context).pop(false),
-                    icon: const Icon(Icons.close_rounded, size: 20),
-                  ),
-                ],
-              ),
-              PlateJobEditor(
-                repo: widget.repo,
-                job: _job,
-                embedded: false,
-                onSaved: () => Navigator.of(context).pop(true),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-    if (saved == true) {
-      _changed = true;
-      await _loadPayments();
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final c = context;
@@ -710,7 +737,12 @@ class _PlateDetailsSheetState extends State<_PlateDetailsSheet> {
         children: <Widget>[
           IconButton(
             tooltip: OS.editOperation,
-            onPressed: _edit,
+            onPressed: () async {
+              final edit = widget.onEdit;
+              if (edit != null) {
+                await edit();
+              }
+            },
             icon: const Icon(Icons.edit_rounded, size: 20),
           ),
           IconButton(
@@ -744,12 +776,24 @@ class _PlateDetailsSheetState extends State<_PlateDetailsSheet> {
               Expanded(child: _kv(c, OS.cin, _job.cin.isEmpty ? '—' : _job.cin)),
             ],
           ),
+          if (_job.phone.trim().isNotEmpty) ...<Widget>[
+            const SizedBox(height: 10),
+            _kv(c, ot('الهاتف', 'Téléphone'), _job.phone),
+          ],
           const SizedBox(height: 10),
           Row(
             children: <Widget>[
+              Expanded(child: _kv(c, ot('نوع المركبة', 'Véhicule'), vehicleLabelAr(_job.vehicle))),
               Expanded(
-                  child: _kv(c, ot('نوع المركبة', 'Véhicule'), vehicleLabelAr(_job.vehicle))),
-              Expanded(child: _kv(c, ot('نوع اللوحة', 'Type'), _kindLabel(_job.plateKind))),
+                child: _kv(
+                  c,
+                  ot('الماركة / الموديل', 'Marque / Modèle'),
+                  <String>[
+                    if (_job.brand.trim().isNotEmpty) _job.brand.trim(),
+                    if (_job.model.trim().isNotEmpty) _job.model.trim(),
+                  ].join(' · ').ifEmpty('—'),
+                ),
+              ),
             ],
           ),
           const SizedBox(height: 10),
@@ -766,9 +810,20 @@ class _PlateDetailsSheetState extends State<_PlateDetailsSheet> {
                 child: _kv(
                   c,
                   ot('خدمة التركيب', 'Pose'),
-                  _job.installation ? ot('نعم', 'Oui') : ot('لا', 'Non'),
+                  _job.installation
+                      ? '${ot('نعم', 'Oui')} · ${ownerLtr(fmtMoney(_job.installationPrice))}'
+                      : ot('لا', 'Non'),
                 ),
               ),
+              Expanded(
+                child: _kv(c, ot('عدد اللوحات', 'Plaques'), '${_job.plateCount}'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: <Widget>[
+              Expanded(child: _kv(c, ot('رقم اللوحة', 'N° plaque'), _job.plateNo.ifEmpty('—'))),
               Expanded(child: _kv(c, OS.date, _job.date)),
             ],
           ),
@@ -790,8 +845,10 @@ class _PlateDetailsSheetState extends State<_PlateDetailsSheet> {
           ),
           if (_materials.isNotEmpty) ...<Widget>[
             const SizedBox(height: 14),
-            SectionHeader(icon: Icons.inventory_2_rounded,
-                title: ot('مواد مستعملة من المخزون', 'Matériaux du stock')),
+            SectionHeader(
+              icon: Icons.inventory_2_rounded,
+              title: ot('مواد مستعملة من المخزون', 'Matériaux du stock'),
+            ),
             const SizedBox(height: 6),
             for (final m in _materials)
               Padding(
@@ -802,7 +859,8 @@ class _PlateDetailsSheetState extends State<_PlateDetailsSheet> {
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        '${m.name} · ${fmtNumber(m.qty)}',
+                        '${m.name} · ${fmtNumber(m.qty)}'
+                        '${m.role == PlateMaterialRole.extra ? '' : ' (${PlateMaterialRole.label(m.role)})'}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(fontSize: 11, color: appText(c)),
@@ -811,8 +869,11 @@ class _PlateDetailsSheetState extends State<_PlateDetailsSheet> {
                     Text(
                       fmtMoney(m.cost),
                       textDirection: TextDirection.ltr,
-                      style:
-                          TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: appEmerald(c)),
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        color: appEmerald(c),
+                      ),
                     ),
                   ],
                 ),
@@ -840,7 +901,8 @@ class _PlateDetailsSheetState extends State<_PlateDetailsSheet> {
               leading: Icon(Icons.check_circle_outline_rounded, size: 18, color: appGood(c)),
               title: Text(fmtMoney(p.amount),
                   textDirection: TextDirection.ltr,
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: appText(c))),
+                  style: TextStyle(
+                      fontSize: 13, fontWeight: FontWeight.w800, color: appText(c))),
               subtitle: Text('${p.date}${p.note == null ? '' : ' · ${p.note}'}',
                   style: TextStyle(fontSize: 10.5, color: appMuted(c))),
               trailing: IconButton(
@@ -856,10 +918,6 @@ class _PlateDetailsSheetState extends State<_PlateDetailsSheet> {
     );
   }
 
-  String _kindLabel(PlateKind kind) => kind == PlateKind.logo
-      ? ot('بلوغو', 'Logo')
-      : ot('عادية', 'Normale');
-
   Widget _kv(BuildContext c, String label, String value) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -874,4 +932,8 @@ class _PlateDetailsSheetState extends State<_PlateDetailsSheet> {
       ],
     );
   }
+}
+
+extension on String {
+  String ifEmpty(String fallback) => trim().isEmpty ? fallback : this;
 }

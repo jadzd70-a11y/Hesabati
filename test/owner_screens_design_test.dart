@@ -104,7 +104,7 @@ void main() {
     await tester.pump();
   }
 
-  testWidgets('لوحة الترقيم: المحرّر المرجعي + معاينة اللوحة + سجل العمليات', (tester) async {
+  testWidgets('لوحة الترقيم: دفتر العمليات + بحث وفلاتر + زر عملية جديدة', (tester) async {
     await tester.runAsync(seedPlates);
     await pumpScreen(tester, OwnerPlatesScreen(service: service, ownerUid: 'owner-uid'));
 
@@ -112,25 +112,54 @@ void main() {
     expect(find.text('لوحة الترقيم'), findsOneWidget);
     // أيقونة الإعدادات ظاهرة في الترويسة.
     expect(find.byIcon(Icons.settings_rounded), findsOneWidget);
-    // تبويبا المركبة وشكل معاينة اللوحة.
-    expect(find.text('لوحة سيارة'), findsOneWidget);
-    expect(find.text('لوحة دراجة نارية'), findsOneWidget);
-    expect(find.text('معاينة اللوحة'), findsOneWidget);
+    // زر واضح وكبير لإضافة عملية.
+    expect(find.textContaining('عملية جديدة'), findsWidgets);
+    // البحث والفلاتر.
+    expect(find.textContaining('ابحث بالاسم'), findsOneWidget);
+    expect(find.text('سيارات'), findsOneWidget);
+    expect(find.text('دراجات'), findsOneWidget);
+    // بطاقات العمليات مع اللوحة المرسومة.
     expect(find.byType(MoroccanPlateBadge), findsWidgets);
-    expect(find.text('نوع اللوحة'), findsOneWidget);
-    expect(find.text('الكاج'), findsOneWidget);
-    expect(find.text('كاج بلوغو'), findsWidgets);
-    expect(find.text('خدمة التركيب'), findsOneWidget);
-    expect(find.textContaining('مواد مستعملة من المخزون'), findsWidgets);
-    expect(find.text('حساب السعر'), findsOneWidget);
-    // سجل العمليات أسفل المحرّر (تحتاج تمريراً لأن القائمة كسولة).
-    await tester.scrollUntilVisible(find.text('العمليات المسجّلة'), 300,
-        scrollable: find.byType(Scrollable).first);
-    await tester.pump();
-    expect(find.text('العمليات المسجّلة'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('أحمد الزهراوي'), 300,
-        scrollable: find.byType(Scrollable).first);
     expect(find.text('أحمد الزهراوي'), findsOneWidget);
+    expect(find.textContaining('BJ123456'), findsWidgets);
+    expect(find.text('العمليات المسجّلة'), findsOneWidget);
+    // لا استمارة داخل الصفحة الرئيسية.
+    expect(find.text('نوع المركبة'), findsNothing);
+    expect(find.text('كاج بلوغو'), findsNothing);
+
+    await closeScreen(tester);
+  });
+
+  testWidgets('استمارة عملية جديدة: أقسام واضحة ومعاينة وعدد اللوحات', (tester) async {
+    await tester.runAsync(seedPlates);
+    await pumpScreen(tester, OwnerPlatesScreen(service: service, ownerUid: 'owner-uid'));
+
+    await tester.tap(find.textContaining('عملية جديدة').first);
+    await tester.pump();
+    for (var i = 0; i < 6; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 140)));
+      await tester.pump(const Duration(milliseconds: 80));
+    }
+
+    expect(find.text('نوع المركبة'), findsOneWidget);
+    expect(find.text('معلومات الزبون'), findsOneWidget);
+    expect(find.text('معلومات اللوحة'), findsOneWidget);
+    expect(find.byType(MoroccanPlateBadge), findsWidgets);
+    expect(find.textContaining('عدد اللوحات: 2'), findsWidgets);
+
+    final scrollable = find.byType(Scrollable).last;
+    await tester.scrollUntilVisible(find.text('الكاج واللوغو'), 250, scrollable: scrollable);
+    await tester.pump();
+    expect(find.text('الكاج واللوغو'), findsOneWidget);
+    expect(find.text('كاج بلوغو'), findsWidgets);
+
+    await tester.scrollUntilVisible(find.text('مواد من المخزون'), 250, scrollable: scrollable);
+    await tester.pump();
+    expect(find.text('مواد من المخزون'), findsOneWidget);
+
+    await tester.scrollUntilVisible(find.text('الحساب والأداءات'), 250, scrollable: scrollable);
+    await tester.pump();
+    expect(find.text('الحساب والأداءات'), findsOneWidget);
 
     await closeScreen(tester);
   });

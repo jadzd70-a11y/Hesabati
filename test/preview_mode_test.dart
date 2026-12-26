@@ -148,7 +148,7 @@ void main() {
 
     await pumpScreen(OwnerPlatesScreen(service: s.service, ownerUid: ownerUid));
     expect(find.text('لوحة الترقيم'), findsOneWidget);
-    expect(find.text('معاينة اللوحة'), findsOneWidget);
+    expect(find.textContaining('عملية جديدة'), findsWidgets);
 
     await pumpScreen(OwnerGoodsScreen(service: s.service, ownerUid: ownerUid));
     expect(find.textContaining('إدارة الأصناف'), findsWidgets);
