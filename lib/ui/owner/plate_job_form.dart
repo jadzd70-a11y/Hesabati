@@ -484,7 +484,7 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
           const SizedBox(height: 10),
           Row(
             children: <Widget>[
-              Expanded(child: _field(_cin, 'رقم البطاقة الوطنية CIN', required: true, ltr: true)),
+              Expanded(child: _field(_cin, 'رقم CIN', required: true, ltr: true)),
               const SizedBox(width: 8),
               Expanded(
                 child: _field(_phone, 'الهاتف (اختياري)', keyboard: TextInputType.phone, ltr: true),
@@ -1399,7 +1399,7 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
                 Text(
-                  '$_count ${_vehicle == PlateVehicle.car ? 'لوحتان' : 'لوحة'} · ${_cage == PlateCage.none ? 'بدون كاج' : (_cage == PlateCage.logo ? 'كاج بلوغو' : 'كاج عادي')}',
+                  '$_count ${_count == 2 ? 'لوحتان' : 'لوحة'} · ${_cage == PlateCage.none ? 'بدون كاج' : (_cage == PlateCage.logo ? 'كاج بلوغو' : 'كاج عادي')}',
                   style: TextStyle(fontSize: 9.5, color: appMuted(c), fontWeight: FontWeight.w700),
                 ),
                 const SizedBox(height: 2),

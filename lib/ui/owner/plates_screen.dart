@@ -263,7 +263,7 @@ class OwnerPlatesScreenState extends State<OwnerPlatesScreen> {
         onPressed: () => _openForm(),
         icon: const Icon(Icons.add_rounded, size: 22),
         label: Text(
-          ot('+ عملية جديدة', '+ Nouvelle opération'),
+          ot('عملية جديدة', 'Nouvelle opération'),
           style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w900),
         ),
         style: FilledButton.styleFrom(
