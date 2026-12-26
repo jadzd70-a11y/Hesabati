@@ -354,6 +354,64 @@ class ShopRepository {
     });
   }
 
+  /// إضافة مبلغ **مقبوض نقداً** (مثل أداء عملية ترقيم) إلى صندوق المحل.
+  ///
+  /// * يزيد «لاكيس اليوم» بالمبلغ فقط — لا يلمس «الكاش اليوم» ولا التحويل
+  ///   الداخلي ولا الأيام الأخرى.
+  /// * إن لم يكن لليوم سجل: يُنشأ بلاكيس اليوم السابق + المبلغ.
+  /// * تُستعمل من وضع التجربة فقط (قاعدة في الذاكرة) — لا تُستدعى في الإنتاج.
+  Future<void> addCashIncome({
+    required String date,
+    required num amount,
+    String? note,
+  }) async {
+    final value = amount.toDouble();
+    if (!value.isFinite || value == 0) {
+      throw const HesabatiException('المبلغ غير صالح');
+    }
+    final db = await _service.database;
+    await db.transaction((txn) async {
+      final existing = await txn.query('shop_days',
+          where: 'date = ?', whereArgs: <Object?>[date], limit: 1);
+      final now = DateTime.now().toIso8601String();
+      final cleanNote = note == null || note.trim().isEmpty ? null : note.trim();
+      if (existing.isEmpty) {
+        final base = await _prevLacisBeforeEx(txn, date);
+        final row = <String, Object?>{
+          'date': date,
+          'lacis': base + value,
+          'worker': 0.0,
+          'daily_profit': 0.0,
+          'created_at': now,
+          'updated_at': now,
+        };
+        await txn.insert('shop_days', row);
+        await _service.audit(txn, 'shop_days', 'create', 'plate cash $date amount=$value');
+        await _recorder.record(txn,
+            entity: 'shop_days', entityKey: date, type: OpType.insert, after: row);
+      } else {
+        final before = existing.first;
+        final lacis = ((before['lacis'] as num?) ?? 0).toDouble() + value;
+        await txn.update(
+          'shop_days',
+          <String, Object?>{'lacis': lacis, 'updated_at': now},
+          where: 'date = ?',
+          whereArgs: <Object?>[date],
+        );
+        await _service.audit(txn, 'shop_days', 'update', 'plate cash $date amount=$value');
+        await _recorder.record(
+          txn,
+          entity: 'shop_days',
+          entityKey: date,
+          type: OpType.update,
+          before: before,
+          after: <String, Object?>{...before, 'lacis': lacis, 'updated_at': now},
+        );
+      }
+      await _service.audit(txn, 'shop_days', 'note', cleanNote ?? '');
+    });
+  }
+
   /// حفظ أو تعديل «مجموع الكاش اليوم» — **النموذج B المعتمد**.
   ///
   /// طريقة العمل المعتمدة: يُخرج التاجر الكاش من المحل ويحوّله للبيت **أولاً**،

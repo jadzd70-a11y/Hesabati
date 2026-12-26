@@ -101,8 +101,8 @@ class _MainShellState extends State<MainShell> {
   DatabaseService get _svc =>
       _demo.active.value ? _demo.service! : widget.service;
 
-  late final LedgerRepository _ledger;
-  late final ShopRepository _shop;
+  late LedgerRepository _ledger;
+  late ShopRepository _shop;
   Future<_DashboardData>? _dashboardFuture;
   bool _backingUp = false;
 
@@ -171,6 +171,9 @@ class _MainShellState extends State<MainShell> {
 
   void _onDemoChanged() {
     if (!mounted) return;
+    // تبديل مصادر القراءة مع تبديل الوضع: التجربة في الذاكرة، والإنتاج كما هو.
+    _ledger = LedgerRepository(_svc);
+    _shop = ShopRepository(_svc);
     setState(() {});
     _reloadAllTabs();
   }
@@ -274,7 +277,7 @@ class _MainShellState extends State<MainShell> {
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => SettingsScreen(
-          service: widget.service,
+          service: _svc,
           auth: widget.auth,
           account: widget.account,
           onLoggedOut: widget.onLoggedOut,
@@ -293,7 +296,7 @@ class _MainShellState extends State<MainShell> {
   Future<void> _openQuickTransfer() async {
     final ok = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
-        builder: (_) => ShopHomeTransferScreen(service: widget.service),
+        builder: (_) => ShopHomeTransferScreen(service: _svc),
       ),
     );
     if (ok == true && mounted) {
@@ -316,21 +319,21 @@ class _MainShellState extends State<MainShell> {
       _buildDashboard(),
       ShopScreen(
         key: _shopKey,
-        service: widget.service,
+        service: _svc,
         onDashboard: _goDashboard,
         onOpenSettings: _openSettings,
         onDataChanged: _reloadAllTabs,
       ),
       HomeBoxScreen(
         key: _homeKey,
-        service: widget.service,
+        service: _svc,
         onDashboard: _goDashboard,
         onOpenSettings: _openSettings,
         onDataChanged: _reloadAllTabs,
       ),
       BankScreen(
         key: _bankKey,
-        service: widget.service,
+        service: _svc,
         onDashboard: _goDashboard,
         onOpenSettings: _openSettings,
         onDataChanged: _reloadAllTabs,

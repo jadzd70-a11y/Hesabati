@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../../core/formatters.dart';
 import '../../core/theme.dart';
 import '../../data/demo_session.dart';
+import '../../data/plate_ledger_link.dart';
 import '../../data/goods_repository.dart';
 import '../../data/plates_repository.dart';
 import '../design/adaptive.dart';
@@ -313,10 +314,19 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
       paymentMethod: _method,
     );
     try {
+      final String jobUuid;
       if (_job == null) {
-        await widget.repo.createJob(draft);
+        jobUuid = await widget.repo.createJob(draft);
       } else {
         await widget.repo.updateJob(_job!.uuid, draft);
+        jobUuid = _job!.uuid;
+      }
+      // وضع التجربة فقط: المقبوض يدخل المحل (نقدي) أو البنك (تحويل) بلا تكرار.
+      if (DemoSession.instance.active.value) {
+        final saved = await widget.repo.get(jobUuid);
+        if (saved != null) {
+          await PlateLedgerLink.sync(service: widget.repo.service, job: saved);
+        }
       }
       if (!mounted) return;
       Navigator.of(context).pop(true);
@@ -1574,11 +1584,29 @@ class _BrandSheetState extends State<_BrandSheet> {
     }
   }
 
+  /// تطبيع البحث: تجاهل حالة الأحرف والعلامات (Citroën / citroen / ستروين).
+  static String _norm(String v) => v
+      .toLowerCase()
+      .replaceAll('ë', 'e')
+      .replaceAll('é', 'e')
+      .replaceAll('è', 'e')
+      .replaceAll('ï', 'i')
+      .replaceAll('ü', 'u')
+      .replaceAll('ö', 'o')
+      .replaceAll('ç', 'c')
+      .replaceAll('à', 'a')
+      .trim();
+
   @override
   Widget build(BuildContext context) {
     final c = context;
-    final q = _q.text.trim().toLowerCase();
-    final list = _brands.where((b) => q.isEmpty || b.toLowerCase().contains(q)).toList();
+    final typed = _q.text.trim();
+    final q = _norm(typed);
+    final list = _brands
+        .where((b) => q.isEmpty || _norm(b).contains(q))
+        .toList(growable: false);
+    final canAdd = typed.isNotEmpty &&
+        !_brands.any((b) => _norm(b) == q);
     return _SheetFrame(
       title: widget.vehicle == PlateVehicle.car ? 'ماركة السيارة' : 'ماركة الدراجة',
       onClose: () => Navigator.of(context).pop(),
@@ -1593,16 +1621,36 @@ class _BrandSheetState extends State<_BrandSheet> {
               prefixIcon: Icon(Icons.search_rounded, size: 18),
             ),
           ),
-          if (q.isNotEmpty)
+          if (typed.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 6),
-              child: Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: TextButton.icon(
-                  onPressed: () => _add(_q.text.trim()),
-                  icon: const Icon(Icons.add_rounded, size: 18),
-                  label: Text('إضافة «${_q.text.trim()}» كماركة جديدة'),
-                ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  OutlinedButton.icon(
+                    key: const Key('brand_use_typed'),
+                    onPressed: () => Navigator.of(context).pop(typed),
+                    icon: const Icon(Icons.check_rounded, size: 18),
+                    label: Text(
+                      'استخدام «$typed»',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w900),
+                    ),
+                  ),
+                  if (canAdd)
+                    TextButton.icon(
+                      key: const Key('brand_add_new'),
+                      onPressed: () => _add(typed),
+                      icon: const Icon(Icons.add_rounded, size: 18),
+                      label: Text(
+                        'إضافة «$typed» إلى الماركات',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 11.5),
+                      ),
+                    ),
+                ],
               ),
             ),
           const SizedBox(height: 6),
@@ -1616,7 +1664,7 @@ class _BrandSheetState extends State<_BrandSheet> {
               child: list.isEmpty
                   ? Center(
                       child: Text(
-                        'لا توجد ماركة مطابقة',
+                        'لا توجد ماركة مطابقة — استخدم النص المكتوب أعلاه',
                         style: TextStyle(fontSize: 12, color: appMuted(c)),
                       ),
                     )

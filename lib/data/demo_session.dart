@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import 'app_database.dart';
 import 'goods_repository.dart';
+import 'plate_ledger_link.dart';
 import 'plates_repository.dart';
 
 /// جلسة «وضع التجربة» (Demo) — **كل شيء في الذاكرة فقط**.
@@ -54,6 +55,8 @@ class DemoSession {
     final svc = _service;
     _service = null;
     active.value = false;
+    // لا يبقى أي أثر محاسبي للتجربة بعد إيقافها.
+    PlateLedgerLink.reset();
     if (svc != null) {
       try {
         await svc.close();
@@ -241,6 +244,11 @@ class DemoSession {
       paymentMethod: 'شيك',
       materials: carNormal,
     ));
+
+    // ترحيل المقبوض من عمليات التجربة إلى المحل (نقدي) والبنك (تحويل):
+    // المقبوض فقط، والمتبقي يبقى مستحقّاً. لا تكرار لأنه يُرحَّل مرة واحدة.
+    PlateLedgerLink.reset();
+    await PlateLedgerLink.syncAll(service: svc, jobs: await plates.list());
 
     // صنف بلا سلع لاختبار الإدارة.
     await goods.createCategory('أقفال وحدادة');

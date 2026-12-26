@@ -4,6 +4,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hesabati/data/app_database.dart';
 import 'package:hesabati/data/demo_session.dart';
 import 'package:hesabati/data/goods_repository.dart';
+import 'package:hesabati/data/ledger_repository.dart';
+import 'package:hesabati/data/shop_repository.dart';
+import 'package:hesabati/data/plate_ledger_link.dart';
 import 'package:hesabati/data/plates_repository.dart';
 import 'package:hesabati/ui/owner/plate_ref.dart';
 import 'package:path/path.dart' as p;
@@ -1147,5 +1150,130 @@ void main() {
     } finally {
       await DemoSession.instance.stop();
     }
+  });
+
+  test('33) الربط المحاسبي (تجربة): نقدي→المحل، بنكي→البنك، بلا تكرار ولا مستحقات', () async {
+    await DemoSession.instance.start();
+    try {
+      final demo = DemoSession.instance;
+      final svc = demo.service!;
+      final plates = demo.plates!;
+      final shop = ShopRepository(svc);
+      final ledger = LedgerRepository(svc);
+
+      // الأساس بعد بيانات التجربة النموذجية (المقبوض فقط دخل الأرصدة).
+      final shop0 = await shop.shopBalance();
+      final bank0 = await ledger.bankBalance();
+      expect(shop0, greaterThan(0));
+      expect(bank0, greaterThan(0));
+      // الدخل البنكي مرّ عبر البيت ثم نُقل داخلياً ⇒ رصيد البيت صفر (لا دخل مزدوج).
+      expect(await ledger.homeBalance(), 0.0);
+
+      final id = await plates.createJob(const PlateJobDraft(
+        date: '2027-06-02',
+        customerName: 'زبون نقدي',
+        cin: 'N1',
+        plateNo: '',
+        quality: PlateQuality.frenchLayer,
+        total: 500,
+        paid: 100,
+        plateDigits: '11111',
+        plateLetters: 'أ',
+        plateLatin: 'A',
+        platePrefecture: '6',
+        cage: PlateCage.none,
+        paymentMethod: 'نقدي',
+      ));
+      var job = (await plates.get(id))!;
+      await PlateLedgerLink.sync(service: svc, job: job);
+      expect(await shop.shopBalance(), shop0 + 100);
+      // المتبقي (400) مستحقّ لا يدخل أي رصيد.
+      expect(await ledger.bankBalance(), bank0);
+
+      // تعديل المقبوض 100 ← 150: يُضاف الفرق 50 مرة واحدة فقط.
+      await plates.updateJob(
+        id,
+        const PlateJobDraft(
+          date: '2027-06-02',
+          customerName: 'زبون نقدي',
+          cin: 'N1',
+          plateNo: '',
+          quality: PlateQuality.frenchLayer,
+          total: 500,
+          paid: 150,
+          plateDigits: '11111',
+          plateLetters: 'أ',
+          plateLatin: 'A',
+          platePrefecture: '6',
+          cage: PlateCage.none,
+          paymentMethod: 'نقدي',
+        ),
+      );
+      job = (await plates.get(id))!;
+      await PlateLedgerLink.sync(service: svc, job: job);
+      await PlateLedgerLink.sync(service: svc, job: job); // نداء مكرر بلا أثر
+      expect(await shop.shopBalance(), shop0 + 150);
+
+      // تخفيض المقبوض 150 ← 120 يُرجع الفرق فقط.
+      await PlateLedgerLink.sync(service: svc, job: job, collectedOverride: 120);
+      expect(await shop.shopBalance(), shop0 + 120);
+
+      // عملية بنكية جديدة: البنك يرتفع، والبيت يبقى صفراً، والمحل لا يتغيّر.
+      final id2 = await plates.createJob(const PlateJobDraft(
+        date: '2027-06-03',
+        customerName: 'زبون بنكي',
+        cin: 'N2',
+        plateNo: '',
+        quality: PlateQuality.frenchLayer,
+        total: 800,
+        paid: 300,
+        plateDigits: '22222',
+        plateLetters: 'ب',
+        plateLatin: 'B',
+        platePrefecture: '1',
+        cage: PlateCage.none,
+        paymentMethod: 'تحويل',
+      ));
+      job = (await plates.get(id2))!;
+      await PlateLedgerLink.sync(service: svc, job: job);
+      expect(await ledger.bankBalance(), bank0 + 300);
+      expect(await ledger.homeBalance(), 0.0);
+      expect(await shop.shopBalance(), shop0 + 120);
+
+      // تكلفة المواد لا تُسجَّل مصروفاً ثانياً في المحل.
+      final day = await shop.getDay('2027-06-02');
+      expect(day.expensesTotal, 0.0);
+      expect(day.goodsTotal, 0.0);
+
+      // المتبقي الكلي مستحقّ وغير محتسب في الأرصدة.
+      final all = await plates.list();
+      final remaining = all.fold<double>(0, (a, j) => a + j.remaining);
+      expect(remaining, greaterThan(0));
+    } finally {
+      await DemoSession.instance.stop();
+    }
+    // إيقاف التجربة يمحو الترحيل والبيانات معاً.
+    expect(PlateLedgerLink.log, isEmpty);
+    expect(DemoSession.instance.service, isNull);
+  });
+
+  test('34) حذف صنف فيه سلع: يُطلب النقل ولا تُحذف أي سلعة', () async {
+    final goods = GoodsRepository(service, ownerUid: ownerUid);
+    final src = await goods.createCategory('صنف مؤقت');
+    final dst = await goods.createCategory('صنف بديل');
+    final item = await goods.createItem(GoodsDraft(
+      name: 'سلعة تنتقل',
+      category: 'صنف مؤقت',
+      categoryUuid: src,
+      purchasePrice: 10,
+      salePrice: 20,
+      qty: 1,
+    ));
+    await goods.deleteCategory(src, moveItemsTo: dst);
+    final moved = await goods.get(item);
+    expect(moved, isNotNull);
+    expect(moved!.categoryUuid, dst);
+    expect(moved.category, 'صنف بديل');
+    expect(moved.qty, 1);
   });
 }

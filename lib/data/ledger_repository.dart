@@ -484,6 +484,37 @@ class LedgerRepository {
     });
   }
 
+  /// إيداع مدخول جديد **مباشرة في البنك** (مثال: أداء بنكي لعملية ترقيم).
+  ///
+  /// يُسجَّل الدخل مرة واحدة في البيت، ثم يُنقل داخلياً إلى البنك — فالتحويل
+  /// ليس دخلاً جديداً، والبنك يرتفع بالمبلغ، والدخل لا يُحتسب مرتين.
+  /// تُستعمل من وضع التجربة فقط.
+  Future<void> depositIncomeToBank({
+    required String date,
+    required num amount,
+    String? note,
+  }) async {
+    _checkAmount(amount);
+    final value = amount.toDouble();
+    final db = await _service.database;
+    await db.transaction((txn) async {
+      final uid = uuidV4();
+      final cleanNote = note == null || note.trim().isEmpty ? null : note.trim();
+      final row = <String, Object?>{
+        'uuid': uid,
+        'date': date,
+        'amount': value,
+        'note': cleanNote,
+        'created_at': DateTime.now().toIso8601String(),
+      };
+      await txn.insert('home_income', row);
+      await _service.audit(txn, 'home_income', 'insert', 'plate bank $date amount=$value');
+      await _recorder.record(txn,
+          entity: 'home_income', entityKey: uid, type: OpType.insert, after: row);
+      await _insertTransfer(txn, 'home_to_bank', date, value, cleanNote);
+    });
+  }
+
   Future<void> bankWithdrawal({
     required String date,
     required num amount,

@@ -236,7 +236,7 @@ void main() {
     await closeScreen(tester);
   });
 
-  testWidgets('السلع (وضع التجربة): صنف ← فرع ← فرع فرعي ظاهرة في الصفحة الرئيسية', (tester) async {
+  testWidgets('السلع (وضع التجربة): الفروع والتفرّعات ظاهرة في الصفحة الرئيسية وتُفتح وتُغلق', (tester) async {
     await tester.runAsync(DemoSession.instance.start);
     addTearDown(() async {
       await DemoSession.instance.stop();
@@ -248,25 +248,35 @@ void main() {
       OwnerGoodsScreen(service: demoService, ownerUid: DemoSession.demoOwnerUid),
     );
 
-    // الصنف الأم ظاهر ببطاقة تجمع عدد سلع فروعه.
+    // الصنف الأم ظاهر.
     expect(find.text('المواد الاستهلاكية'), findsWidgets);
 
-    // دخول الصنف يكشف الفروع.
-    await tester.tap(find.text('المواد الاستهلاكية').first);
-    for (var i = 0; i < 6; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 140)));
-      await tester.pump(const Duration(milliseconds: 80));
-    }
+    // ✅ الفروع ظاهرة مباشرة في الصفحة الرئيسية بلا دخول.
     expect(find.text('لوحات ترقيم'), findsWidgets);
     expect(find.text('كاجات'), findsWidgets);
 
-    // الفروع الفرعية داخل «كاجات».
+    // ✅ الفروع الفرعية تحتاج فقط فتح فرع «كاجات» في نفس الصفحة.
     await tester.tap(find.text('كاجات').first);
     for (var i = 0; i < 6; i++) {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 140)));
       await tester.pump(const Duration(milliseconds: 80));
     }
+    // الدخول إلى «كاجات» يعرض «كاج لوغو» كفرع فرعي داخل نفس القائمة.
     expect(find.text('كاج لوغو'), findsWidgets);
+
+    // ✅ الإغلاق: رجوع للجذر ثم إغلاق فروع «المواد الاستهلاكية».
+    await tester.pageBack();
+    for (var i = 0; i < 6; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 140)));
+      await tester.pump(const Duration(milliseconds: 80));
+    }
+    await tester.tap(find.byIcon(Icons.expand_less_rounded).first);
+    await tester.pump();
+    expect(find.text('لوحات ترقيم'), findsNothing);
+    // وإعادة الفتح.
+    await tester.tap(find.byIcon(Icons.expand_more_rounded).first);
+    await tester.pump();
+    expect(find.text('لوحات ترقيم'), findsWidgets);
 
     await closeScreen(tester);
   });

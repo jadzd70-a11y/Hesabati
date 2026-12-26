@@ -52,6 +52,10 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
   String? _error;
   int _seq = 0;
 
+  /// الأصناف المفتوحة في شجرة الصفحة الرئيسية (فتح/إغلاق الفروع بلا دخول).
+  final Set<String> _expanded = <String>{};
+  bool _autoExpanded = false;
+
   bool get _allowed => widget.ownerUid != null && widget.ownerUid!.isNotEmpty;
 
   @override
@@ -245,6 +249,20 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
   @override
   Widget build(BuildContext context) {
     final c = context;
+    // زر الرجوع في النظام يعود درجة واحدة داخل شجرة الأصناف قبل إغلاق الشاشة.
+    return PopScope(
+      canPop: _path.isEmpty,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        if (_path.isNotEmpty) {
+          _jumpTo(_path.length - 1);
+        }
+      },
+      child: _buildBody(c),
+    );
+  }
+
+  Widget _buildBody(BuildContext c) {
     return Scaffold(
       backgroundColor: appBg(c),
       body: Column(
@@ -305,7 +323,7 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
                               ],
                             ),
                             const SizedBox(height: 8),
-                            _categoriesGrid(c),
+                            _categoriesTree(c),
                             const SizedBox(height: 12),
                           ],
                           if (_items.isEmpty)
@@ -570,21 +588,31 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
     );
   }
 
-  Widget _categoriesGrid(BuildContext c) {
-    final nodes = _visibleCategories;
-    return GridView.builder(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      padding: EdgeInsets.zero,
-      itemCount: nodes.length,
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 3,
-        mainAxisSpacing: 8,
-        crossAxisSpacing: 8,
-        childAspectRatio: 0.82,
-      ),
-      itemBuilder: (_, i) => _categoryCard(c, nodes[i]),
-    );
+  /// شجرة الأصناف في الصفحة الرئيسية: الصنف الرئيسي ثم فروعه وتفرّعاته،
+  /// مع فتح/إغلاق مباشر بلا حاجة للدخول إلى الصنف.
+  Widget _categoriesTree(BuildContext c) {
+    final roots = _visibleCategories;
+    if (roots.isEmpty) return const SizedBox.shrink();
+    if (!_autoExpanded) {
+      _autoExpanded = true;
+      for (final root in roots) {
+        if (root.children.isNotEmpty) _expanded.add(root.uuid);
+      }
+    }
+    final rows = <Widget>[];
+    void walk(GoodsCategoryNode node, int depth) {
+      rows.add(_categoryRow(c, node, depth));
+      if (_expanded.contains(node.uuid)) {
+        for (final child in node.children) {
+          walk(child, depth + 1);
+        }
+      }
+    }
+
+    for (final root in roots) {
+      walk(root, 0);
+    }
+    return Column(children: rows);
   }
 
   /// عدد السلع في الصنف وكل فروعه الفرعية (بلا تكرار).
@@ -596,83 +624,275 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
     return total;
   }
 
-  Widget _categoryCard(BuildContext c, GoodsCategoryNode node) {
-    final direct = _counts[node.uuid] ?? 0;
-    final total = node.children.isEmpty ? direct : _nodeTotal(node);
-    return GestureDetector(
-      onTap: () => _enter(node),
+  int _branchCount(GoodsCategoryNode node) {
+    var total = node.children.length;
+    for (final child in node.children) {
+      total += _branchCount(child);
+    }
+    return total;
+  }
+
+  Widget _categoryRow(BuildContext c, GoodsCategoryNode node, int depth) {
+    final total = _nodeTotal(node);
+    final branches = _branchCount(node);
+    final open = _expanded.contains(node.uuid);
+    return Padding(
+      padding: EdgeInsetsDirectional.only(start: 8.0 * depth, bottom: 6),
       child: Container(
+        key: Key('cat_row_${node.uuid}'),
         clipBehavior: Clip.antiAlias,
         decoration: BoxDecoration(
-          color: appSurface(c),
+          color: depth == 0 ? appSurface(c) : appSurfaceHigh(c),
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: appBorder(c)),
-          boxShadow: appShadowList(c),
+          border: Border.all(color: depth == 0 ? appBorder(c) : appDivider(c)),
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+        child: Row(
           children: <Widget>[
+            SizedBox(
+              width: 44,
+              height: 44,
+              child: node.imageB64.isEmpty
+                  ? Icon(
+                      node.isRoot
+                          ? Icons.folder_rounded
+                          : Icons.subdirectory_arrow_left_rounded,
+                      size: 22,
+                      color: appGold(c),
+                    )
+                  : ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: _image(node.imageB64),
+                    ),
+            ),
             Expanded(
-              child: Container(
-                color: appSurfaceHigh(c),
-                padding: const EdgeInsets.all(8),
-                child: Center(
-                  child: node.imageB64.isEmpty
-                      ? Icon(
-                          node.isRoot ? Icons.folder_rounded : Icons.subdirectory_arrow_left_rounded,
-                          size: 30,
-                          color: appGold(c),
-                        )
-                      : _image(node.imageB64),
+              child: InkWell(
+                onTap: () => _enter(node),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        node.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: depth == 0 ? 12.5 : 11.5,
+                          fontWeight: FontWeight.w900,
+                          color: appText(c),
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Row(
+                        children: <Widget>[
+                          Text(
+                            '$total ${ot('سلعة', 'art.')}',
+                            style: TextStyle(fontSize: 9, color: appMuted(c)),
+                          ),
+                          if (branches > 0) ...<Widget>[
+                            Text(' · ',
+                                style: TextStyle(fontSize: 9, color: appMuted(c))),
+                            Icon(Icons.account_tree_rounded, size: 9, color: appGold(c)),
+                            const SizedBox(width: 2),
+                            Text(
+                              '$branches',
+                              style: TextStyle(
+                                  fontSize: 9,
+                                  fontWeight: FontWeight.w900,
+                                  color: appGold(c)),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
-            Container(
-              color: nightOf(c) ? const Color(0xFF0B3A2C) : appEmerald(c),
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Text(
-                    node.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                        fontSize: 9.5, fontWeight: FontWeight.w900, color: kGoldLight),
-                  ),
-                  const SizedBox(height: 2),
-                  Row(
-                    children: <Widget>[
-                      Flexible(
-                        child: Text(
-                          '$total ${ot('سلعة', 'art.')}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                              fontSize: 8, fontWeight: FontWeight.w700, color: kWhite),
-                        ),
-                      ),
-                      if (node.children.isNotEmpty) ...<Widget>[
-                        const SizedBox(width: 3),
-                        const Icon(Icons.account_tree_rounded, size: 8, color: kGoldLight),
-                        const SizedBox(width: 2),
-                        Text(
-                          '${node.children.length}',
-                          style: const TextStyle(
-                              fontSize: 8, fontWeight: FontWeight.w900, color: kGoldLight),
-                        ),
-                      ],
-                      const Spacer(),
-                      const Icon(Icons.chevron_left_rounded, size: 12, color: kGoldLight),
-                    ],
-                  ),
-                ],
+            if (node.children.isNotEmpty)
+              IconButton(
+                key: Key('cat_toggle_${node.uuid}'),
+                tooltip: open ? 'إغلاق الفروع' : 'فتح الفروع',
+                onPressed: () => setState(() {
+                  if (open) {
+                    _expanded.remove(node.uuid);
+                  } else {
+                    _expanded.add(node.uuid);
+                  }
+                }),
+                icon: Icon(
+                  open ? Icons.expand_less_rounded : Icons.expand_more_rounded,
+                  size: 20,
+                  color: appEmerald(c),
+                ),
               ),
+            IconButton(
+              key: Key('cat_menu_${node.uuid}'),
+              tooltip: 'خيارات الصنف',
+              onPressed: () => _categoryMenu(node),
+              icon: Icon(Icons.more_vert_rounded, size: 18, color: appMuted(c)),
             ),
           ],
         ),
       ),
     );
+  }
+
+  Future<String?> _promptCategoryName(String title, {String initial = ''}) async {
+    final ctrl = TextEditingController(text: initial);
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w900)),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: InputDecoration(hintText: ot('اسم الصنف', 'Nom')),
+        ),
+        actions: <Widget>[
+          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: Text(OS.cancel)),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
+            child: Text(ot('حفظ', 'Enregistrer')),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    return (name == null || name.isEmpty) ? null : name;
+  }
+
+  Future<void> _categoryMenu(GoodsCategoryNode node) async {
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: appSurface(context),
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            ListTile(
+              leading: const Icon(Icons.create_new_folder_rounded, size: 20),
+              title: Text(ot('إضافة فرع داخل هذا الصنف', 'Ajouter un sous-catégorie')),
+              onTap: () => Navigator.of(ctx).pop('add'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.drive_file_rename_outline_rounded, size: 20),
+              title: Text(ot('تعديل الاسم', 'Renommer')),
+              onTap: () => Navigator.of(ctx).pop('rename'),
+            ),
+            ListTile(
+              leading: Icon(Icons.delete_outline_rounded, size: 20, color: appBad(ctx)),
+              title: Text(ot('حذف الصنف (بنقل السلع)', 'Supprimer'),
+                  style: TextStyle(color: appBad(ctx))),
+              onTap: () => Navigator.of(ctx).pop('delete'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || action == null) return;
+    switch (action) {
+      case 'add':
+        final name = await _promptCategoryName(ot('فرع جديد', 'Nouveau sous-catégorie'));
+        if (name == null) return;
+        await _repo.createCategory(name, parentUuid: node.uuid);
+        setState(() => _expanded.add(node.uuid));
+        await _load();
+        widget.onDataChanged?.call();
+        break;
+      case 'rename':
+        final name = await _promptCategoryName(ot('تعديل اسم الصنف', 'Renommer'),
+            initial: node.name);
+        if (name == null || name == node.name) return;
+        await _repo.renameCategory(node.uuid, name);
+        await _load();
+        widget.onDataChanged?.call();
+        break;
+      case 'delete':
+        await _deleteCategorySafely(node);
+        break;
+    }
+  }
+
+  /// حذف آمن: لا تُحذف أي سلعة. تُنقل سلع الصنف وفروعه إلى صنف آخر يختاره المستخدم.
+  Future<void> _deleteCategorySafely(GoodsCategoryNode node) async {
+    final ids = await _repo.descendantIds(node.uuid);
+    final counts = await _repo.itemCounts();
+    var count = 0;
+    for (final id in ids) {
+      count += counts[id] ?? 0;
+    }
+    if (!mounted) return;
+    String? moveTo;
+    if (count > 0) {
+      final targets = <GoodsCategoryNode>[
+        for (final n in flattenCategories(_tree))
+          if (!ids.contains(n.uuid)) n,
+      ];
+      moveTo = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(ot('نقل السلع ثم الحذف', 'Déplacer puis supprimer'),
+              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w900)),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  ot(
+                    'الصنف «${node.name}» وفروعه يحوي $count سلعة. لن تُحذف أي سلعة: اختر الصنف الذي تنتقل إليه.',
+                    '$count article(s) — aucun ne sera supprimé.',
+                  ),
+                  style: const TextStyle(fontSize: 11.5, height: 1.5),
+                ),
+                const SizedBox(height: 8),
+                Flexible(
+                  child: ListView(
+                    shrinkWrap: true,
+                    children: <Widget>[
+                      for (final t in targets)
+                        ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(t.name, style: const TextStyle(fontSize: 12)),
+                          onTap: () => Navigator.of(ctx).pop(t.uuid),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: Text(OS.cancel),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop('__none__'),
+              child: Text(ot('تركها بلا صنف', 'Sans catégorie')),
+            ),
+          ],
+        ),
+      );
+      if (moveTo == null) return;
+      if (moveTo == '__none__') moveTo = '';
+    } else {
+      final ok = await ownerConfirm(context, '${ot('حذف الصنف', 'Supprimer')}: ${node.name}؟');
+      if (!ok) return;
+      moveTo = '';
+    }
+    try {
+      await _repo.deleteCategory(node.uuid, moveItemsTo: moveTo);
+      setState(() => _expanded.remove(node.uuid));
+      await _load();
+      widget.onDataChanged?.call();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = '$e');
+    }
   }
 
   Widget _image(String b64) {

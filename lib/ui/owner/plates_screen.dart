@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../../core/formatters.dart';
 import '../../core/theme.dart';
 import '../../data/app_database.dart';
+import '../../data/demo_session.dart';
+import '../../data/plate_ledger_link.dart';
 import '../../data/plates_repository.dart';
 import '../design/adaptive.dart';
 import '../widgets.dart';
@@ -708,7 +710,16 @@ class _PlateDetailsSheetState extends State<_PlateDetailsSheet> {
           '${date.day.toString().padLeft(2, '0')}',
     );
     _changed = true;
+    await _syncDemoLedger();
     await _loadPayments();
+  }
+
+  /// وضع التجربة: مزامنة المقبوض مع المحل/البنك (الفرق فقط).
+  Future<void> _syncDemoLedger() async {
+    if (!DemoSession.instance.active.value) return;
+    final fresh = await widget.repo.get(_job.uuid);
+    if (fresh == null) return;
+    await PlateLedgerLink.sync(service: widget.repo.service, job: fresh);
   }
 
   Future<void> _deletePayment(PlatePayment p) async {
@@ -716,12 +727,16 @@ class _PlateDetailsSheetState extends State<_PlateDetailsSheet> {
     if (!ok) return;
     await widget.repo.deletePayment(p.uuid);
     _changed = true;
+    await _syncDemoLedger();
     await _loadPayments();
   }
 
   Future<void> _deleteJob() async {
     final ok = await ownerConfirm(context, '${OS.deleteOperation}؟\n${OS.deleteConfirm}');
     if (!ok) return;
+    if (DemoSession.instance.active.value) {
+      await PlateLedgerLink.unpost(service: widget.repo.service, job: _job);
+    }
     await widget.repo.deleteJob(_job.uuid);
     if (!mounted) return;
     Navigator.of(context).pop(true);
