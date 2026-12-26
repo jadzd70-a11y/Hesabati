@@ -51,6 +51,6 @@ jobs:
           rc=$?
           tail -n 30 /tmp/ui.log
           if [ $rc -ne 0 ]; then
-            echo "::error title=OwnerUiFailed::$(grep -m30 -B6 -A4 -E '\[E\]|Expected:|Actual:|The following|Exception|pending' /tmp/ui.log | tr '\n' '|' | cut -c1-3500)"
+            echo "::error title=OwnerUiFailed::$(grep -m30 -B6 -A4 -E '\[E\]|Expected:|Actual:|The following|Exception|pending' /tmp/ui.log | tr '\n' '|' | cut -c1-9000)"
           fi
           exit $rc

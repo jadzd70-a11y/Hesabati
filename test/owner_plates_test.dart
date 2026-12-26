@@ -757,12 +757,10 @@ void main() {
     expect((await goods.get(plateItem))!.qty, 3);
     expect((await goods.get(cageItem))!.qty, 5);
 
-    // نقص واضح في رسالة الرفض.
-    final tooMany = PlatesRepository.autoMaterials(
-      vehicle: PlateVehicle.car,
-      cage: PlateCage.none,
-      plateGoods: plateItem,
-    );
+    // نقص واضح في رسالة الرفض (المطلوب 10 والمتوفر 3).
+    final tooMany = <PlateMaterialDraft>[
+      PlateMaterialDraft(goodsUuid: plateItem, qty: 10, role: PlateMaterialRole.plate),
+    ];
     late String message;
     try {
       await repo.createJob(PlateJobDraft(

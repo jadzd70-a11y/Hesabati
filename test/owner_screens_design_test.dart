@@ -9,6 +9,7 @@ import 'package:hesabati/data/goods_repository.dart';
 import 'package:hesabati/data/plates_repository.dart';
 import 'package:hesabati/ui/owner/goods_screen.dart';
 import 'package:hesabati/ui/owner/owner_widgets.dart';
+import 'package:hesabati/ui/owner/plate_job_form.dart';
 import 'package:hesabati/ui/owner/plates_screen.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -147,7 +148,12 @@ void main() {
     expect(find.byType(MoroccanPlateBadge), findsWidgets);
     expect(find.textContaining('عدد اللوحات: 2'), findsWidgets);
 
-    final scrollable = find.byType(Scrollable).last;
+    final scrollable = find
+        .descendant(
+          of: find.byType(PlateJobFormScreen),
+          matching: find.byType(Scrollable),
+        )
+        .first;
     await tester.scrollUntilVisible(find.text('الكاج واللوغو'), 250, scrollable: scrollable);
     await tester.pump();
     expect(find.text('الكاج واللوغو'), findsOneWidget);
