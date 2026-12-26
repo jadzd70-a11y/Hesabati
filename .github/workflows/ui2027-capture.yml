@@ -525,7 +525,7 @@ jobs:
             for theme in light dark; do
               HS_SCREEN="$screen" HS_THEME="$theme" ./build/linux/x64/debug/bundle/hesabati &
               APP_PID=$!
-              sleep 9
+              sleep 12
               import -display :99 -window root "screenshots/ui-2027/${screen}-${theme}.png" || true
               kill "$APP_PID" 2>/dev/null || true
               wait "$APP_PID" 2>/dev/null || true

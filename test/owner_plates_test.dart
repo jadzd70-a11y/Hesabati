@@ -1131,6 +1131,19 @@ void main() {
       // ماركة Dacia موجودة في قائمة الماركات المتاحة.
       final brands = await plates.brands(vehicle: PlateVehicle.car);
       expect(brands, contains('Dacia'));
+
+      // الأصناف المضافة في التجربة تظهر في شجرة السلع (صنف ← فرع ← فرع فرعي).
+      final goods = demo.goods!;
+      final tree = await goods.categoryTree();
+      final materials = tree.firstWhere((n) => n.name == 'المواد الاستهلاكية');
+      final platesSub = materials.children.firstWhere((n) => n.name == 'لوحات ترقيم');
+      final cagesSub = materials.children.firstWhere((n) => n.name == 'كاجات');
+      expect(cagesSub.children.map((n) => n.name), contains('كاج لوغو'));
+      final items = await goods.list();
+      expect(
+        items.any((g) => g.categoryUuid == platesSub.uuid),
+        isTrue,
+      );
     } finally {
       await DemoSession.instance.stop();
     }

@@ -612,9 +612,18 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
     );
   }
 
+  /// عدد السلع في الصنف وكل فروعه الفرعية (بلا تكرار).
+  int _nodeTotal(GoodsCategoryNode node) {
+    var total = _counts[node.uuid] ?? 0;
+    for (final child in node.children) {
+      total += _nodeTotal(child);
+    }
+    return total;
+  }
+
   Widget _categoryCard(BuildContext c, GoodsCategoryNode node) {
     final direct = _counts[node.uuid] ?? 0;
-    final total = node.children.isEmpty ? direct : _subtreeCount(node.uuid);
+    final total = node.children.isEmpty ? direct : _nodeTotal(node);
     return GestureDetector(
       onTap: () => _enter(node),
       child: Container(
