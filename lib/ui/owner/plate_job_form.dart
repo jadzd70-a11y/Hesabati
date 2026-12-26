@@ -649,7 +649,7 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
               const SizedBox(width: 8),
               Expanded(
                 child: InputDecorator(
-                  decoration: const InputDecoration(labelText: OS.quality, isDense: true),
+                  decoration: InputDecoration(labelText: OS.quality, isDense: true),
                   child: DropdownButtonHideUnderline(
                     child: DropdownButton<PlateQuality>(
                       value: _quality,
