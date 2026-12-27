@@ -295,18 +295,26 @@ void main() {
 
     // التبديل إلى «الترقيم» يعرض منتجات الترقيم فقط (نفس القاعدة).
     await tester.tap(find.byKey(const Key('goods_section_plates')));
-    await tester.runAsync(() async {
-      await Future<void>.delayed(const Duration(milliseconds: 250));
-    });
-    await tester.pump(const Duration(milliseconds: 100));
+    for (var i = 0; i < 4; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 200)));
+      await tester.pump(const Duration(milliseconds: 80));
+    }
     expect(find.text('هاتف سامسونغ A55'), findsNothing);
 
     await tester.tap(find.byKey(const Key('goods_section_cages')));
-    await tester.runAsync(() async {
-      await Future<void>.delayed(const Duration(milliseconds: 250));
-    });
-    await tester.pump(const Duration(milliseconds: 100));
+    for (var i = 0; i < 4; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 200)));
+      await tester.pump(const Duration(milliseconds: 80));
+    }
     expect(find.byKey(const Key('goods_section_cages')), findsOneWidget);
+
+    // العودة إلى «السلع» تُرجع المنتجات العامة (نفس المخزون).
+    await tester.tap(find.byKey(const Key('goods_section_goods')));
+    for (var i = 0; i < 4; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 200)));
+      await tester.pump(const Duration(milliseconds: 80));
+    }
+    expect(find.text('هاتف سامسونغ A55'), findsOneWidget);
 
     await closeScreen(tester);
   });
