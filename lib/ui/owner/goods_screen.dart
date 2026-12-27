@@ -23,6 +23,9 @@ class OwnerGoodsScreen extends StatefulWidget {
   final VoidCallback? onOpenSettings;
   final VoidCallback? onDataChanged;
 
+  /// القسم الابتدائي (للعرض/اللقطات): السلع أو الترقيم أو الكاج.
+  final String initialSection;
+
   const OwnerGoodsScreen({
     super.key,
     required this.service,
@@ -30,6 +33,7 @@ class OwnerGoodsScreen extends StatefulWidget {
     this.onDashboard,
     this.onOpenSettings,
     this.onDataChanged,
+    this.initialSection = GoodsSection.goods,
   });
 
   @override
@@ -58,6 +62,7 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
   void initState() {
     super.initState();
     _repo = GoodsRepository(widget.service, ownerUid: widget.ownerUid);
+    _section = widget.initialSection;
     _load();
   }
 

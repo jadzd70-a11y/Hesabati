@@ -642,6 +642,18 @@ jobs:
                   );
                 case 'goods':
                   return OwnerGoodsScreen(service: svc, ownerUid: owner);
+                case 'goods_plates':
+                  return OwnerGoodsScreen(
+                    service: svc,
+                    ownerUid: owner,
+                    initialSection: GoodsSection.plates,
+                  );
+                case 'goods_cages':
+                  return OwnerGoodsScreen(
+                    service: svc,
+                    ownerUid: owner,
+                    initialSection: GoodsSection.cages,
+                  );
                 case 'report':
                   return ReportsScreen(
                     service: svc,
@@ -704,7 +716,7 @@ jobs:
           OB_PID=$!
           sleep 1
 
-          for screen in dashboard shop reports settings login plates plates_new goods preview demo_goods demo_plates demo_plate_form demo_report demo_shop demo_bank; do
+          for screen in dashboard shop reports settings login plates plates_new goods preview demo_goods demo_goods_plates demo_goods_cages demo_plates demo_plate_form demo_report demo_shop demo_bank; do
             for theme in light dark; do
               HS_SCREEN="$screen" HS_THEME="$theme" ./build/linux/x64/debug/bundle/hesabati &
               APP_PID=$!
