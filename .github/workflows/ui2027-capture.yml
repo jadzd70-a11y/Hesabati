@@ -538,6 +538,11 @@ jobs:
                   return PlateJobFormScreen(repo: repo);
                 case 'plates':
                   return OwnerPlatesScreen(service: svc, ownerUid: owner);
+                case 'plate_form':
+                  // استمارة عملية جديدة على بيانات التجربة (مواد بصور من السلع).
+                  return PlateJobFormScreen(
+                    repo: PlatesRepository(svc, ownerUid: owner),
+                  );
                 case 'goods':
                   return OwnerGoodsScreen(service: svc, ownerUid: owner);
                 case 'report':
@@ -602,7 +607,7 @@ jobs:
           OB_PID=$!
           sleep 1
 
-          for screen in dashboard shop reports settings login plates plates_new goods preview demo_goods demo_plates demo_report demo_shop demo_bank; do
+          for screen in dashboard shop reports settings login plates plates_new goods preview demo_goods demo_plates demo_plate_form demo_report demo_shop demo_bank; do
             for theme in light dark; do
               HS_SCREEN="$screen" HS_THEME="$theme" ./build/linux/x64/debug/bundle/hesabati &
               APP_PID=$!
