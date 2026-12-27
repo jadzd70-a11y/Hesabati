@@ -600,7 +600,7 @@ jobs:
         run: |
           set -uo pipefail
           mkdir -p screenshots/ui-2027
-          Xvfb :99 -screen 0 824x2600x24 -ac +extension GLX +render -noreset &
+          Xvfb :99 -screen 0 824x1830x24 -ac +extension GLX +render -noreset &
           XVFB_PID=$!
           sleep 2
           export DISPLAY=:99 GDK_SCALE=2 LIBGL_ALWAYS_SOFTWARE=1
@@ -621,6 +621,21 @@ jobs:
           done
 
           kill "$OB_PID" "$XVFB_PID" 2>/dev/null || true
+          # لقطة أطول لاستمارة الترقيم حتى تظهر صفوف المواد بصور المنتجات كاملة.
+          Xvfb :98 -screen 0 824x3400x24 -ac +extension GLX +render -noreset &
+          XVFB2_PID=$!
+          sleep 2
+          export DISPLAY=:98
+          for theme in light dark; do
+            HS_SCREEN="demo_plate_form" HS_THEME="$theme" ./build/linux/x64/debug/bundle/hesabati &
+            APP_PID=$!
+            sleep 12
+            import -display :98 -window root "screenshots/ui-2027/demo_plate_form-${theme}.png" || true
+            kill "$APP_PID" 2>/dev/null || true
+            wait "$APP_PID" 2>/dev/null || true
+            sleep 1
+          done
+          kill "$XVFB2_PID" 2>/dev/null || true
           rm -rf linux build lib/_ui2027_preview_main.dart test/widget_test.dart
           git checkout -- pubspec.yaml pubspec.lock .metadata 2>/dev/null || true
           ls -lh screenshots/ui-2027/
