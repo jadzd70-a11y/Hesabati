@@ -82,6 +82,8 @@ class DemoSession {
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
   static const String _pngGreen =
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+  static const String _pngGold =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGO4tswCAAQKAbUEkkB3AAAAAElFTkSuQmCC';
 
   List<int> _png(String b64) => base64Decode(b64);
 
@@ -100,26 +102,42 @@ class DemoSession {
 
     // أنواع اللوحات: كل نوع منتج مستقل بمعرّفه وصورته وسعره ومخزونه،
     // ونوع اللوحة يُربط به عبر UUID (لا بالاسم) في استمارة الترقيم.
-    Future<String> plateType(String name, PlateQuality quality, double buy, double sell, double qty) =>
-        goods.createItem(GoodsDraft(
-          name: name,
-          category: 'لوحات الترقيم',
-          categoryUuid: platesSub,
-          purchasePrice: buy,
-          salePrice: sell,
-          qty: qty,
-          lowStock: 4,
-          supplier: 'المورد المركزي',
-          unit: 'لوحة',
-          section: GoodsSection.plates,
-          plateRole: GoodsPlateRole.plate,
-          plateQuality: quality.name,
-        ));
+    Future<String> plateType(
+      String name,
+      PlateQuality quality,
+      double buy,
+      double sell,
+      double qty,
+      String image,
+    ) =>
+        goods.createItem(
+          GoodsDraft(
+            name: name,
+            category: 'لوحات الترقيم',
+            categoryUuid: platesSub,
+            purchasePrice: buy,
+            salePrice: sell,
+            qty: qty,
+            lowStock: 4,
+            supplier: 'المورد المركزي',
+            unit: 'لوحة',
+            section: GoodsSection.plates,
+            plateRole: GoodsPlateRole.plate,
+            plateQuality: quality.name,
+          ),
+          images: <GoodsImageInput>[
+            GoodsImageInput(bytes: _png(image), mime: 'image/png'),
+          ],
+        );
 
-    final frenchLayer = await plateType('طبع قشر فرنسية', PlateQuality.frenchLayer, 45, 70, 24);
-    final germanLayer = await plateType('طبع قشر ألمانية', PlateQuality.germanLayer, 58, 90, 18);
-    final frenchPaint = await plateType('صباغة فرنسية', PlateQuality.frenchPaint, 52, 80, 15);
-    final germanPaint = await plateType('صباغة ألمانية', PlateQuality.germanPaint, 65, 100, 10);
+    final frenchLayer =
+        await plateType('طبع قشر فرنسية', PlateQuality.frenchLayer, 45, 70, 24, _pngGreen);
+    final germanLayer =
+        await plateType('طبع قشر ألمانية', PlateQuality.germanLayer, 58, 90, 18, _pngBlue);
+    final frenchPaint =
+        await plateType('صباغة فرنسية', PlateQuality.frenchPaint, 52, 80, 15, _pngRed);
+    final germanPaint =
+        await plateType('صباغة ألمانية', PlateQuality.germanPaint, 65, 100, 10, _pngGold);
     await goods.createItem(GoodsDraft(
       name: 'كاج سيارة عادي',
       category: 'الكاج',

@@ -824,7 +824,7 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
                   child: Text(
                     _plateName.isEmpty
                         ? 'يُحدَّد من نوع اللوحة'
-                        : '$_plateName · ${qualityLabelAr(_quality)}',
+                        : qualityLabelAr(_quality),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800),
