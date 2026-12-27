@@ -1501,7 +1501,9 @@ void main() {
           qty: plate.qty,
           lowStock: plate.lowStock,
           unit: plate.unit,
+          section: plate.section,
           plateRole: plate.plateRole,
+          plateQuality: plate.plateQuality,
         ),
       );
       final planAfter = await plates.goodsOptions(

@@ -154,10 +154,12 @@ void main() {
           matching: find.byType(Scrollable),
         )
         .first;
-    await tester.scrollUntilVisible(find.text('الكاج واللوغو'), 250, scrollable: scrollable);
+    await tester.scrollUntilVisible(
+        find.text('المنتجات المستعملة (من السلع)'), 250,
+        scrollable: scrollable);
     await tester.pump();
-    expect(find.text('الكاج واللوغو'), findsOneWidget);
-    expect(find.text('كاج بلوغو'), findsWidgets);
+    expect(find.text('المنتجات المستعملة (من السلع)'), findsOneWidget);
+    expect(find.text('بدون كاج'), findsWidgets);
 
     await tester.scrollUntilVisible(
         find.textContaining('المواد التي ستُستهلك من المخزون'), 250,
