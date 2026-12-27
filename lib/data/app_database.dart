@@ -17,6 +17,7 @@ import 'schema_v4.dart';
 import 'schema_v5.dart';
 import 'schema_v6.dart';
 import 'schema_v7.dart';
+import 'schema_v8.dart';
 
 /// خطأ منطقي من طبقة البيانات — الرسالة جاهزة للعرض
 class HesabatiException implements Exception {
@@ -30,7 +31,7 @@ class HesabatiException implements Exception {
 /// المخطط additive-only: لا نحذف ولا نغيّر أي جدول أو عمود موجود، فقط نضيف ما ينقص.
 class DatabaseService {
   /// إصدار المخطط الحالي. الترقية إضافية محضة: لا حذف ولا تعديل لأي جدول أو عمود.
-  static const int schemaVersion = SchemaV7.version;
+  static const int schemaVersion = SchemaV8.version;
 
   /// جداول المزامنة المساعدة (v2) — ليست جداول مالية ولا تدخل في أي حساب أو تقرير،
   /// ولا تُمسح مع `wipeAll` في هذه المرحلة حفاظاً على عدم تغيير السلوك.
@@ -278,6 +279,7 @@ class DatabaseService {
     await SchemaV5.migrate(db);
     await SchemaV6.migrate(db);
     await SchemaV7.migrate(db);
+    await SchemaV8.migrate(db);
   }
 
   /// كاتب سجل التدقيق للمزامنة (ساعة HLC تُهيَّأ عند أول استخدام).

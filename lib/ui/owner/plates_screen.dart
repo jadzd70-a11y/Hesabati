@@ -641,7 +641,7 @@ class _PlateDetailsSheetState extends State<_PlateDetailsSheet> {
   late PlateJob _job = widget.job;
   List<PlatePayment> _payments = const <PlatePayment>[];
   List<PlateMaterial> _materials = const <PlateMaterial>[];
-  PlateLogo? _logo;
+  PlateStock? _logo;
   bool _changed = false;
 
   @override
@@ -653,9 +653,14 @@ class _PlateDetailsSheetState extends State<_PlateDetailsSheet> {
 
   Future<void> _loadLogo() async {
     if (_job.logoUuid.isEmpty) return;
-    final logo = await widget.repo.logo(_job.logoUuid);
+    // اللوغو منتج حقيقي من صفحة السلع (لا مكتبة منفصلة داخل الترقيم).
+    final options = await widget.repo.logoOptions();
     if (!mounted) return;
-    setState(() => _logo = logo);
+    PlateStock? match;
+    for (final o in options) {
+      if (o.goodsUuid == _job.logoUuid) match = o;
+    }
+    setState(() => _logo = match);
   }
 
   Future<void> _loadPayments() async {
@@ -780,7 +785,7 @@ class _PlateDetailsSheetState extends State<_PlateDetailsSheet> {
               prefecture: _job.platePrefecture,
               cage: _job.cage,
               plateLogo: _job.plateKind == PlateKind.logo,
-              logoB64: _logo?.dataB64,
+              logoB64: _logo?.imageB64,
               plateNo: _job.plateNo,
             ),
           ),

@@ -7,14 +7,13 @@ import 'package:flutter/services.dart';
 import '../../core/formatters.dart';
 import '../../core/theme.dart';
 import '../../data/demo_session.dart';
-import '../../data/plate_ledger_link.dart';
 import '../../data/goods_repository.dart';
+import '../../data/plate_ledger_link.dart';
 import '../../data/plates_repository.dart';
 import '../design/adaptive.dart';
 import '../widgets.dart';
 import 'owner_strings.dart';
 import 'owner_widgets.dart';
-import 'plate_editor.dart';
 import 'plate_ref.dart';
 
 /// استمارة عملية ترقيم جديدة/تعديل — شاشة كاملة مقسّمة إلى أقسام:
@@ -56,17 +55,17 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
   late PlateQuality _quality;
   late DateTime _date;
   late bool _installation;
-  late bool _allowNegative;
   String _method = 'نقدي';
 
   String _letters = '';
   String _latin = '';
 
-  List<PlateLogo> _logos = const <PlateLogo>[];
+  /// شعارات صفحة السلع (منتجات حقيقية) — لا مكتبة لوغو منفصلة.
+  List<PlateStock> _logoOptions = const <PlateStock>[];
   String _logoUuid = '';
 
-  /// المواد التي ستُستهلك تلقائياً (من أدوار السلع) — للعرض والتحقق فقط.
-  List<_ResolvedMaterial> _resolved = const <_ResolvedMaterial>[];
+  /// المواد التي ستُستهلك تلقائياً من مخزون السلع (نفس المنتجات والكميات).
+  List<PlateStock> _resolved = const <PlateStock>[];
   bool _materialsLoading = true;
 
   bool _loading = true;
@@ -96,7 +95,6 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
     _quality = j?.quality ?? PlateQuality.frenchLayer;
     _date = DateTime.tryParse(j?.date ?? '') ?? DateTime.now();
     _installation = j?.installation ?? false;
-    _allowNegative = j?.allowNegative ?? false;
     _logoUuid = j?.logoUuid ?? '';
     _letters = j?.plateLetters ?? '';
     _latin = j?.plateLatin ?? '';
@@ -121,17 +119,14 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
 
   Future<void> _load() async {
     try {
-      final logos = await widget.repo.logos();
+      final logos = await widget.repo.logoOptions();
       if (!mounted) return;
       setState(() {
-        _logos = logos;
+        _logoOptions = logos;
         if (_logoUuid.isEmpty && _cage == PlateCage.logo) {
-          _logoUuid = PlatesRepository.suggestLogo(
-                logos: logos,
-                vehicle: _vehicle,
-                brand: _brand.text,
-              )?.uuid ??
-              '';
+          _logoUuid =
+              PlatesRepository.suggestGoodsLogo(options: logos, brand: _brand.text)?.goodsUuid ??
+                  '';
         }
         _loading = false;
       });
@@ -150,23 +145,37 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
     if (!mounted) return;
     setState(() => _materialsLoading = true);
     try {
-      final drafts = await widget.repo.resolveMaterials(vehicle: _vehicle, cage: _cage);
-      final goods =
-          await GoodsRepository(widget.repo.service, ownerUid: widget.repo.ownerUid)
-              .list(limit: 300);
-      final byUuid = <String, GoodsItem>{for (final g in goods) g.uuid: g};
-      final items = <_ResolvedMaterial>[
-        for (final d in drafts) _ResolvedMaterial(draft: d, item: byUuid[d.goodsUuid]),
-      ];
+      final stocks = await widget.repo.planMaterials(vehicle: _vehicle, cage: _cage);
+      // شعار الماركة المختار مادة حقيقية من السلع تُخصم مع الكاج.
+      if (_cage == PlateCage.logo) {
+        final logos = await widget.repo.logoOptions();
+        PlateStock? picked;
+        for (final l in logos) {
+          if (l.goodsUuid == _logoUuid) picked = l;
+        }
+        if (picked != null) {
+          stocks.add(PlateStock(
+            goodsUuid: picked.goodsUuid,
+            name: picked.name,
+            category: picked.category,
+            role: GoodsPlateRole.logo,
+            purchasePrice: picked.purchasePrice,
+            qty: picked.qty,
+            required: _count.toDouble(),
+            imageB64: picked.imageB64,
+            unit: picked.unit,
+          ));
+        }
+      }
       if (!mounted) return;
       setState(() {
-        _resolved = items;
+        _resolved = stocks;
         _materialsLoading = false;
       });
     } catch (_) {
       if (!mounted) return;
       setState(() {
-        _resolved = const <_ResolvedMaterial>[];
+        _resolved = const <PlateStock>[];
         _materialsLoading = false;
       });
     }
@@ -178,17 +187,17 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
   PlateCage _defaultCage(PlateVehicle v) =>
       v == PlateVehicle.car ? PlateCage.carNormal : PlateCage.motorcycleNormal;
 
-  PlateLogo? get _logo {
-    for (final l in _logos) {
-      if (l.uuid == _logoUuid) return l;
+  PlateStock? get _logo {
+    for (final l in _logoOptions) {
+      if (l.goodsUuid == _logoUuid) return l;
     }
     return null;
   }
 
-  Uint8List? _bytesOf(PlateLogo? logo) {
-    if (logo == null || logo.dataB64.isEmpty) return null;
+  Uint8List? _bytesOf(PlateStock? logo) {
+    if (logo == null || logo.imageB64.isEmpty) return null;
     try {
-      return base64Decode(logo.dataB64);
+      return base64Decode(logo.imageB64);
     } catch (_) {
       return null;
     }
@@ -201,13 +210,9 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
   List<String> _shortages() {
     final out = <String>[];
     for (final r in _resolved) {
-      final item = r.item;
-      if (item == null) {
-        out.add('${r.draft.role == PlateMaterialRole.plate ? 'مادة اللوحة' : 'مادة'} غير موجودة في السلع');
-        continue;
-      }
-      if (item.qty + 0.0001 < r.draft.qty) {
-        out.add('${item.name}: المطلوب ${fmtNumber(r.draft.qty)} · المتوفر ${fmtNumber(item.qty)}');
+      if (r.required > 0 && r.insufficient) {
+        out.add('${r.name}: المطلوب ${fmtNumber(r.required)} ${r.unit} · '
+            'المتوفر ${fmtNumber(r.qty)}');
       }
     }
     return out;
@@ -216,9 +221,7 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
   double get _materialsCost {
     var sum = 0.0;
     for (final r in _resolved) {
-      final item = r.item;
-      if (item == null) continue;
-      sum += r.draft.qty * item.purchasePrice;
+      sum += r.lineCost;
     }
     return sum;
   }
@@ -258,7 +261,7 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
       return;
     }
     final shortages = _shortages();
-    if (shortages.isNotEmpty && !_allowNegative) {
+    if (shortages.isNotEmpty) {
       await showDialog<void>(
         context: context,
         builder: (ctx) => AlertDialog(
@@ -305,7 +308,7 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
       plateLatin: _latin.trim(),
       logoUuid: _cage == PlateCage.logo ? _logoUuid : '',
       materials: _materials(),
-      allowNegative: _allowNegative,
+      allowNegative: false,
       phone: _phone.text.trim(),
       brand: _brand.text.trim(),
       model: _model.text.trim(),
@@ -461,11 +464,10 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
             _cage = _defaultCage(v);
           }
           if (_cage == PlateCage.logo) {
-            _logoUuid = PlatesRepository.suggestLogo(
-                  logos: _logos,
-                  vehicle: v,
-                  brand: _brand.text,
-                )?.uuid ??
+            _logoUuid = PlatesRepository.suggestGoodsLogo(
+                      options: _logoOptions,
+                      brand: _brand.text,
+                    )?.goodsUuid ??
                 _logoUuid;
           }
         });
@@ -574,12 +576,11 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
     setState(() {
       _brand.text = picked;
       if (_cage == PlateCage.logo) {
-        final suggested = PlatesRepository.suggestLogo(
-          logos: _logos,
-          vehicle: _vehicle,
+        final suggested = PlatesRepository.suggestGoodsLogo(
+          options: _logoOptions,
           brand: picked,
         );
-        if (suggested != null) _logoUuid = suggested.uuid;
+        if (suggested != null) _logoUuid = suggested.goodsUuid;
       }
     });
   }
@@ -803,30 +804,31 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
           ],
           if (_cage != PlateCage.none) ...<Widget>[
             const SizedBox(height: 10),
-            if (_logos.isEmpty)
+            if (_logoOptions.isEmpty)
               Text(
-                'لا يوجد لوغو محفوظ. أضفه من «إدارة اللوغوهات».',
-                style: TextStyle(fontSize: 11.5, color: appMuted(c)),
+                'لا توجد شعارات في المخزون. أضفها من صفحة «السلع» '
+                '(نوع الاستعمال: لوغو) لتظهر هنا تلقائياً.',
+                style: TextStyle(fontSize: 11.5, color: appMuted(c), height: 1.5),
               )
             else
               SizedBox(
-                height: 78,
+                height: 86,
                 child: ListView.separated(
                   scrollDirection: Axis.horizontal,
-                  itemCount: _logos.length + 1,
+                  itemCount: _logoOptions.length,
                   separatorBuilder: (_, __) => const SizedBox(width: 8),
                   itemBuilder: (_, i) {
-                    if (i == _logos.length) {
-                      return _manageLogosTile(c);
-                    }
-                    final l = _logos[i];
-                    final active = _cage == PlateCage.logo && l.uuid == _logoUuid;
+                    final l = _logoOptions[i];
+                    final active = _cage == PlateCage.logo && l.goodsUuid == _logoUuid;
                     return InkWell(
                       borderRadius: BorderRadius.circular(12),
-                      onTap: () => setState(() {
-                        _cage = PlateCage.logo;
-                        _logoUuid = l.uuid;
-                      }),
+                      onTap: () {
+                        setState(() {
+                          _cage = PlateCage.logo;
+                          _logoUuid = l.goodsUuid;
+                        });
+                        _refreshMaterials();
+                      },
                       child: Container(
                         width: 78,
                         padding: const EdgeInsets.all(6),
@@ -848,6 +850,14 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
                                 fontSize: 8.8,
                                 fontWeight: FontWeight.w800,
                                 color: active ? Colors.white : appText(c),
+                              ),
+                            ),
+                            Text(
+                              'متوفر ${fmtNumber(l.qty)}',
+                              maxLines: 1,
+                              style: TextStyle(
+                                fontSize: 7.6,
+                                color: active ? kGoldLight : appMuted(c),
                               ),
                             ),
                           ],
@@ -894,34 +904,7 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
     );
   }
 
-  Widget _manageLogosTile(BuildContext c) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(12),
-      onTap: _openLogoManager,
-      child: Container(
-        width: 78,
-        decoration: BoxDecoration(
-          color: appSurface(c),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: appBorder(c)),
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: <Widget>[
-            Icon(Icons.settings_rounded, size: 22, color: appGold(c)),
-            const SizedBox(height: 4),
-            Text(
-              'إدارة اللوغوهات',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 8.8, fontWeight: FontWeight.w800, color: appMuted(c)),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _logoThumb(PlateLogo logo, {double size = 32}) {
+  Widget _logoThumb(PlateStock logo, {double size = 32}) {
     final bytes = _bytesOf(logo);
     if (bytes == null) {
       return Icon(Icons.image_not_supported_rounded, size: size, color: appMuted(context));
@@ -929,28 +912,6 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
     return ClipOval(
       child: Image.memory(bytes, width: size, height: size, fit: BoxFit.cover, gaplessPlayback: true),
     );
-  }
-
-  Future<void> _openLogoManager() async {
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => PlateSettingsSheet(repo: widget.repo),
-    );
-    final logos = await widget.repo.logos();
-    if (!mounted) return;
-    setState(() {
-      _logos = logos;
-      if (_logoUuid.isEmpty) {
-        _logoUuid = PlatesRepository.suggestLogo(
-              logos: logos,
-              vehicle: _vehicle,
-              brand: _brand.text,
-            )?.uuid ??
-            '';
-      }
-    });
   }
 
   Widget _cageChip(BuildContext c, PlateCage cage, String label, IconData icon) {
@@ -961,11 +922,10 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
         setState(() {
           _cage = cage;
           if (cage == PlateCage.logo && _logoUuid.isEmpty) {
-            _logoUuid = PlatesRepository.suggestLogo(
-                  logos: _logos,
-                  vehicle: _vehicle,
-                  brand: _brand.text,
-                )?.uuid ??
+            _logoUuid = PlatesRepository.suggestGoodsLogo(
+                      options: _logoOptions,
+                      brand: _brand.text,
+                    )?.goodsUuid ??
                 '';
           }
         });
@@ -1147,62 +1107,96 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
                 ],
               ),
             ),
-            CheckboxListTile(
-              dense: true,
-              contentPadding: EdgeInsets.zero,
-              value: _allowNegative,
-              onChanged: (v) => setState(() => _allowNegative = v ?? false),
-              title: Text(
-                'السماح بمخزون سالب لهذه العملية',
-                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: appText(c)),
-              ),
-              controlAffinity: ListTileControlAffinity.leading,
-            ),
           ],
         ],
       ),
     );
   }
 
-  Widget _resolvedRow(BuildContext c, _ResolvedMaterial r) {
-    final item = r.item;
-    final enough = item != null && item.qty + 0.0001 >= r.draft.qty;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 3),
+  Widget _resolvedRow(BuildContext c, PlateStock r) {
+    final enough = !r.insufficient;
+    Uint8List? bytes;
+    if (r.imageB64.isNotEmpty) {
+      try {
+        bytes = base64Decode(r.imageB64);
+      } catch (_) {
+        bytes = null;
+      }
+    }
+    return Container(
+      key: Key('mat_${r.goodsUuid}'),
+      margin: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: appSurface(c),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: enough ? appBorder(c) : appBad(c).withValues(alpha: 0.5)),
+      ),
       child: Row(
         children: <Widget>[
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+            width: 34,
+            height: 34,
+            clipBehavior: Clip.antiAlias,
             decoration: BoxDecoration(
-              color: appGold(c).withValues(alpha: 0.16),
-              borderRadius: BorderRadius.circular(999),
+              color: appSurfaceHigh(c),
+              borderRadius: BorderRadius.circular(9),
+              border: Border.all(color: appDivider(c)),
             ),
-            child: Text(
-              PlateMaterialRole.label(r.draft.role),
-              style: TextStyle(fontSize: 8.8, fontWeight: FontWeight.w900, color: appGold(c)),
-            ),
+            child: bytes == null
+                ? Icon(Icons.inventory_2_rounded, size: 18, color: appMuted(c))
+                : Image.memory(bytes, fit: BoxFit.cover, gaplessPlayback: true),
           ),
           const SizedBox(width: 8),
           Expanded(
-            child: Text(
-              item == null ? 'مادة محذوفة من السلع' : item.name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w800,
-                color: item == null ? appBad(c) : appText(c),
-              ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Row(
+                  children: <Widget>[
+                    Flexible(
+                      child: Text(
+                        r.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w900,
+                          color: appText(c),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                      decoration: BoxDecoration(
+                        color: appGold(c).withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        PlateMaterialRole.label(r.draft.role),
+                        style: TextStyle(
+                            fontSize: 8.4, fontWeight: FontWeight.w900, color: appGold(c)),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '${r.category} · ${fmtMoney(r.purchasePrice)} / ${r.unit} · '
+                  'المطلوب ${fmtNumber(r.required)} · المتوفر ${fmtNumber(r.qty)} · '
+                  'الباقي بعد العملية ${fmtNumber(r.after)}',
+                  maxLines: 2,
+                  style: TextStyle(fontSize: 9.4, color: appMuted(c), height: 1.35),
+                ),
+              ],
             ),
           ),
-          Text(
-            '${fmtNumber(r.draft.qty)} / ${fmtNumber(item?.qty ?? 0)}',
-            textDirection: TextDirection.ltr,
-            style: TextStyle(
-              fontSize: 10.5,
-              fontWeight: FontWeight.w900,
-              color: enough ? appGood(c) : appBad(c),
-            ),
+          const SizedBox(width: 6),
+          Icon(
+            enough ? Icons.check_circle_rounded : Icons.error_rounded,
+            size: 18,
+            color: enough ? appGood(c) : appBad(c),
           ),
         ],
       ),
@@ -1370,7 +1364,7 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
                     )
                   : const Icon(Icons.save_rounded, size: 18),
               label: Text(
-                shortages.isNotEmpty && !_allowNegative ? 'مراجعة المخزون' : 'حفظ العملية',
+                shortages.isNotEmpty ? 'المخزون غير كافٍ' : 'حفظ العملية',
                 style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 12.5),
               ),
             ),
@@ -1904,8 +1898,3 @@ class _PrefecturePickerState extends State<_PrefecturePicker> {
 }
 
 /// مادة محسوبة تلقائياً من سلع المخزون + بياناتها الحالية.
-class _ResolvedMaterial {
-  final PlateMaterialDraft draft;
-  final GoodsItem? item;
-  const _ResolvedMaterial({required this.draft, required this.item});
-}

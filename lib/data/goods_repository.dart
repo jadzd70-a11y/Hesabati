@@ -42,6 +42,9 @@ class GoodsItem {
   /// extra / '' (بلا).
   final String plateRole;
 
+  /// وحدة القياس كما تُعرض في السلع والترقيم (قطعة/علبة/متر/كغ…).
+  final String unit;
+
   const GoodsItem({
     required this.uuid,
     required this.name,
@@ -59,6 +62,7 @@ class GoodsItem {
     this.categoryUuid = '',
     this.supplier = '',
     this.plateRole = '',
+    this.unit = 'قطعة',
   });
 
   bool get isOut => qty <= 0;
@@ -84,6 +88,9 @@ class GoodsItem {
       categoryUuid: row['category_uuid'] as String? ?? '',
       supplier: row['supplier'] as String? ?? '',
       plateRole: row['plate_role'] as String? ?? '',
+      unit: (row['unit'] as String?)?.trim().isNotEmpty == true
+          ? (row['unit'] as String).trim()
+          : 'قطعة',
     );
   }
 }
@@ -244,6 +251,9 @@ class GoodsDraft {
   final String? description;
   final String? notes;
 
+  /// وحدة القياس (قطعة افتراضياً).
+  final String unit;
+
   /// تاريخ شراء الكمية الافتتاحية (YYYY-MM-DD؛ فارغ = اليوم).
   final String purchaseDate;
 
@@ -261,6 +271,7 @@ class GoodsDraft {
     required this.salePrice,
     required this.qty,
     this.lowStock = 1,
+    this.unit = 'قطعة',
     this.description,
     this.notes,
     this.purchaseDate = '',
@@ -277,16 +288,22 @@ class GoodsPlateRole {
   static const String plate = 'plate';
   static const String cageCar = 'cage_car';
   static const String cageMoto = 'cage_moto';
+
+  /// كاج بلوغو (إطار الشعار) — منتج مستقل عن شعار الماركة.
+  static const String cageLogo = 'cage_logo';
+
+  /// شعار ماركة (Dacia/Renault/Yamaha…) يُستهلك لوحتان منه في كاج بلوغو.
   static const String logo = 'logo';
   static const String extra = 'extra';
 
-  static const List<String> all = <String>[plate, cageCar, cageMoto, logo, extra];
+  static const List<String> all = <String>[plate, cageCar, cageMoto, cageLogo, logo, extra];
 
   static String label(String role) => switch (role) {
         plate => 'مادة لوحة',
         cageCar => 'كاج سيارة',
         cageMoto => 'كاج دراجة',
-        logo => 'لوغو',
+        cageLogo => 'كاج بلوغو',
+        logo => 'شعار ماركة',
         extra => 'مادة إضافية',
         _ => 'غير مخصّصة',
       };
@@ -844,6 +861,7 @@ class GoodsRepository {
       'category_uuid': d.categoryUuid.trim(),
       'supplier': d.supplier.trim().isEmpty ? null : d.supplier.trim(),
       'plate_role': d.plateRole.trim(),
+      'unit': d.unit.trim().isEmpty ? 'قطعة' : d.unit.trim(),
       'created_at': createdAt ?? now,
       'updated_at': now,
     };

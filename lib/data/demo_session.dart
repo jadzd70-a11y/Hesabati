@@ -100,6 +100,8 @@ class DemoSession {
     final platesRoot = await goods.createCategory('الترقيم');
     final platesSub = await goods.createCategory('لوحات الترقيم', parentUuid: platesRoot);
     final cageSub = await goods.createCategory('الكاج', parentUuid: platesRoot);
+    final logosSub = await goods.createCategory('شعارات ولوغوهات', parentUuid: platesRoot);
+    final fixingsSub = await goods.createCategory('براغي ومواد التثبيت', parentUuid: platesRoot);
 
     await goods.createItem(GoodsDraft(
       name: 'لوحة معدنية مرقّمة',
@@ -140,31 +142,68 @@ class DemoSession {
       salePrice: 65,
       qty: 3,
       lowStock: 2,
-      plateRole: GoodsPlateRole.logo,
+      plateRole: GoodsPlateRole.cageLogo,
     ));
     await goods.createItem(GoodsDraft(
       name: 'براغي تثبيت',
-      category: 'المواد الاستهلاكية',
-      categoryUuid: materials.uuid,
+      category: 'براغي ومواد التثبيت',
+      categoryUuid: fixingsSub,
       purchasePrice: 2,
       salePrice: 4,
       qty: 100,
+      lowStock: 20,
+      plateRole: GoodsPlateRole.extra,
+    ));
+    await goods.createItem(GoodsDraft(
+      name: 'حلقات تثبيت',
+      category: 'براغي ومواد التثبيت',
+      categoryUuid: fixingsSub,
+      purchasePrice: 1,
+      salePrice: 2,
+      qty: 150,
+      lowStock: 30,
       plateRole: GoodsPlateRole.extra,
     ));
 
-    // لوغوهات ماركات (تُربط تلقائياً بماركة الزبون عند «كاج بلوغو»).
-    final dacia = await plates.addLogo(
-      name: 'Dacia',
-      bytes: _png(_pngGreen),
-      makeDefault: true,
-      vehicle: PlateVehicle.car,
+    // شعارات الماركات: **منتجات في مخزون السلع** بصورها (لا مكتبة لوغو منفصلة).
+    final dacia = await goods.createItem(
+      GoodsDraft(
+        name: 'شعار Dacia',
+        category: 'شعارات ولوغوهات',
+        categoryUuid: logosSub,
+        purchasePrice: 18,
+        salePrice: 30,
+        qty: 12,
+        lowStock: 3,
+        plateRole: GoodsPlateRole.logo,
+      ),
+      images: <GoodsImageInput>[GoodsImageInput(bytes: _png(_pngGreen), mime: 'image/png')],
     );
-    await plates.addLogo(name: 'Renault', bytes: _png(_pngBlue), vehicle: PlateVehicle.car);
-    await plates.addLogo(
-      name: 'Yamaha',
-      bytes: _png(_pngRed),
-      makeDefault: true,
-      vehicle: PlateVehicle.motorcycle,
+    await goods.createItem(
+      GoodsDraft(
+        name: 'شعار Renault',
+        category: 'شعارات ولوغوهات',
+        categoryUuid: logosSub,
+        purchasePrice: 18,
+        salePrice: 30,
+        qty: 9,
+        lowStock: 3,
+        plateRole: GoodsPlateRole.logo,
+      ),
+      images: <GoodsImageInput>[GoodsImageInput(bytes: _png(_pngBlue), mime: 'image/png')],
+    );
+    await goods.createItem(
+      GoodsDraft(
+        name: 'شعار Yamaha',
+        category: 'شعارات ولوغوهات',
+        categoryUuid: logosSub,
+        purchasePrice: 15,
+        salePrice: 26,
+        qty: 7,
+        lowStock: 2,
+        plateRole: GoodsPlateRole.logo,
+      ),
+      images: <GoodsImageInput>[GoodsImageInput(bytes: _png(_pngRed), mime: 'image/png')],
     );
 
     // عمليات نموذجية (تُخصم من مخزون الذاكرة فقط).
@@ -172,6 +211,12 @@ class DemoSession {
       vehicle: PlateVehicle.car,
       cage: PlateCage.logo,
     );
+    // شعار Dacia مادة حقيقية من السلع مع الكاج (لوحتان).
+    carMats.add(PlateMaterialDraft(
+      goodsUuid: dacia,
+      qty: PlatesRepository.plateCountFor(PlateVehicle.car).toDouble(),
+      role: PlateMaterialRole.logo,
+    ));
     final seededCash1 = await plates.createJob(PlateJobDraft(
       date: _day(DateTime.now()),
       customerName: 'سعيد بناني',

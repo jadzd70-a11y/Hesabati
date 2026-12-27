@@ -527,6 +527,52 @@ class PlateMaterialUsage {
   });
 }
 
+/// منتج من مخزون السلع كما تعرضه صفحة الترقيم (اسم/صورة/سعر/وحدة/متوفر/مطلوب).
+class PlateStock {
+  final String goodsUuid;
+  final String name;
+  final String category;
+  final String role;
+  final double purchasePrice;
+  final double qty;
+  final double required;
+  final String imageB64;
+  final String unit;
+
+  const PlateStock({
+    required this.goodsUuid,
+    required this.name,
+    required this.category,
+    required this.role,
+    required this.purchasePrice,
+    required this.qty,
+    required this.required,
+    this.imageB64 = '',
+    this.unit = 'قطعة',
+  });
+
+  /// الكمية المتبقية بعد العملية (قد تكون سالبة ⇒ نقص).
+  double get after => qty - required;
+  bool get insufficient => after < -0.0001;
+  bool get out => qty <= 0;
+  bool get low => qty > 0 && qty <= required;
+  double get lineCost => purchasePrice * required;
+
+  PlateMaterialDraft get draft => PlateMaterialDraft(
+        goodsUuid: goodsUuid,
+        qty: required,
+        role: switch (role) {
+          GoodsPlateRole.plate => PlateMaterialRole.plate,
+          GoodsPlateRole.cageCar ||
+          GoodsPlateRole.cageMoto ||
+          GoodsPlateRole.cageLogo =>
+            PlateMaterialRole.cage,
+          GoodsPlateRole.logo => PlateMaterialRole.logo,
+          _ => PlateMaterialRole.extra,
+        },
+      );
+}
+
 class PlatesRepository {
   PlatesRepository(this.service, {this.ownerUid, this.recorder});
 
@@ -1070,6 +1116,8 @@ class PlatesRepository {
         allowNegative: true,
         reason: 'إرجاع مواد ترقيم: $jobLabel',
         now: now,
+        refUuid: jobUuid,
+        refLabel: jobLabel,
       );
     }
 
@@ -1078,13 +1126,16 @@ class PlatesRepository {
       final oldQty = ((old[entry.key]?['qty'] as num?) ?? 0).toDouble();
       final add = _round2(entry.value - oldQty);
       if (add <= 0.0001) continue;
+      // لا مخزون سالب إطلاقاً: allowNegative مرفوض ولو طلبه المتصل.
       await _adjustGoods(
         txn,
         goodsUuid: entry.key,
         delta: -add,
-        allowNegative: allowNegative,
+        allowNegative: false,
         reason: 'استهلاك ترقيم: $jobLabel',
         now: now,
+        refUuid: jobUuid,
+        refLabel: jobLabel,
       );
     }
 
@@ -1093,9 +1144,14 @@ class PlatesRepository {
       final item = await _goodsRow(txn, entry.key);
       if (item == null) throw const HesabatiException('المادة المختارة غير موجودة في المخزون');
       final name = item['name'] as String? ?? '';
-      final unit = ((item['purchase_price'] as num?) ?? 0).toDouble();
-      cost += entry.value * unit;
       final row = old[entry.key];
+      // التكلفة التاريخية: للمادة الموجودة سابقاً في العملية يُحتفظ بسعر الشراء
+      // المسجّل وقت الاستهلاك، ويُستعمل سعر المخزون الحالي للمواد الجديدة فقط.
+      final storedUnit = row == null
+          ? null
+          : ((row['unit_cost'] as num?) ?? 0).toDouble();
+      final unit = storedUnit ?? ((item['purchase_price'] as num?) ?? 0).toDouble();
+      cost += entry.value * unit;
       if (row == null) {
         await txn.insert('plate_materials', <String, Object?>{
           'uuid': uuidV4(),
@@ -1114,7 +1170,6 @@ class PlatesRepository {
           <String, Object?>{
             'name': name,
             'qty': _round2(entry.value),
-            'unit_cost': unit,
             'role': nextRole[entry.key] ?? PlateMaterialRole.extra,
           },
           where: 'uuid = ? AND owner_uid = ?',
@@ -1135,6 +1190,18 @@ class PlatesRepository {
     return _round2(cost);
   }
 
+  /// حركات المخزون المرتبطة بعملية ترقيم (المنتج، الفارق، ما بعد، التاريخ).
+  Future<List<Map<String, Object?>>> stockMovesForJob(String jobUuid) async {
+    _requireOwner();
+    final db = await service.database;
+    return db.query(
+      'goods_stock_moves',
+      where: 'owner_uid = ? AND ref_type = ? AND ref_uuid = ?',
+      whereArgs: <Object?>[ownerUid, 'plate_job', jobUuid],
+      orderBy: 'created_at ASC',
+    );
+  }
+
   Future<Map<String, Object?>?> _goodsRow(DatabaseExecutor txn, String uuid) async {
     final rows = await txn.query(
       'goods_items',
@@ -1153,6 +1220,8 @@ class PlatesRepository {
     required bool allowNegative,
     required String reason,
     required String now,
+    String refUuid = '',
+    String refLabel = '',
   }) async {
     final item = await _goodsRow(txn, goodsUuid);
     if (item == null) throw const HesabatiException('المادة غير موجودة في المخزون');
@@ -1183,6 +1252,9 @@ class PlatesRepository {
       'delta': delta,
       'qty_after': clampAfter,
       'reason': reason,
+      'ref_type': refUuid.isEmpty ? '' : 'plate_job',
+      'ref_uuid': refUuid,
+      'ref_label': refLabel,
       'created_at': now,
     };
     await txn.insert('goods_stock_moves', move);
@@ -1323,6 +1395,98 @@ class PlatesRepository {
   }
 
   /// المواد التي ستُستهلك تلقائياً من المخزون حسب **أدوار السلع** المضبوطة في
+  /// خطة المواد الكاملة من مخزون السلع: أصناف بأدوار الترقيم مع الصور والأسعار
+  /// والكميات المطلوبة والمتوفرة — مصدر واحد للبيانات (لا مخزون داخل الترقيم).
+  Future<List<PlateStock>> planMaterials({
+    required PlateVehicle vehicle,
+    required PlateCage cage,
+  }) async {
+    _requireOwner();
+    final roles = <String>[GoodsPlateRole.plate, GoodsPlateRole.extra];
+    switch (cage) {
+      case PlateCage.carNormal:
+        roles.add(GoodsPlateRole.cageCar);
+      case PlateCage.motorcycleNormal:
+        roles.add(GoodsPlateRole.cageMoto);
+      case PlateCage.logo:
+        roles.add(GoodsPlateRole.cageLogo);
+      case PlateCage.none:
+        break;
+    }
+
+    final goods = GoodsRepository(service, ownerUid: ownerUid);
+    final items = await goods.listByPlateRoles(roles);
+    final count = plateCountFor(vehicle).toDouble();
+    final out = <PlateStock>[];
+    for (final item in items) {
+      final required = item.plateRole == GoodsPlateRole.extra ? 1.0 : count;
+      out.add(PlateStock(
+        goodsUuid: item.uuid,
+        name: item.name,
+        category: item.category,
+        role: item.plateRole,
+        purchasePrice: item.purchasePrice,
+        qty: item.qty,
+        required: required,
+        imageB64: await _mainImageB64(goods, item),
+        unit: item.unit,
+      ));
+    }
+    return out;
+  }
+
+  /// منتجات الشعارات من مخزون السلع (بدل مكتبة لوغو منفصلة داخل الترقيم).
+  Future<List<PlateStock>> logoOptions() async {
+    _requireOwner();
+    final goods = GoodsRepository(service, ownerUid: ownerUid);
+    final items = await goods.listByPlateRoles(<String>[GoodsPlateRole.logo]);
+    final out = <PlateStock>[];
+    for (final item in items) {
+      out.add(PlateStock(
+        goodsUuid: item.uuid,
+        name: item.name,
+        category: item.category,
+        role: item.plateRole,
+        purchasePrice: item.purchasePrice,
+        qty: item.qty,
+        required: 0,
+        imageB64: await _mainImageB64(goods, item),
+        unit: item.unit,
+      ));
+    }
+    return out;
+  }
+
+  /// شعار مقترح تلقائياً من منتجات السلع بحسب ماركة الزبون.
+  static PlateStock? suggestGoodsLogo({
+    required List<PlateStock> options,
+    required String brand,
+  }) {
+    if (options.isEmpty) return null;
+    final b = brand.trim().toLowerCase();
+    if (b.isNotEmpty) {
+      for (final o in options) {
+        final n = o.name.toLowerCase();
+        if (n.contains(b) || b.contains(n)) return o;
+      }
+    }
+    return options.first;
+  }
+
+  Future<String> _mainImageB64(GoodsRepository goods, GoodsItem item) async {
+    try {
+      final images = await goods.images(item.uuid);
+      if (images.isEmpty) return '';
+      final main = images.firstWhere(
+        (i) => i.uuid == item.mainImageUuid,
+        orElse: () => images.firstWhere((i) => i.isMain, orElse: () => images.first),
+      );
+      return main.dataB64;
+    } catch (_) {
+      return '';
+    }
+  }
+
   /// صفحة السلع: لوحة + (كاج السيارة أو الدراجة بحسب المركبة) + لوغو عند اختياره
   /// + المواد الإضافية. الكمية = عدد اللوحات (سيارة 2 / دراجة 1).
   Future<List<PlateMaterialDraft>> resolveMaterials({
@@ -1331,10 +1495,16 @@ class PlatesRepository {
   }) async {
     _requireOwner();
     final roles = <String>[GoodsPlateRole.plate, GoodsPlateRole.extra];
-    if (cage != PlateCage.none) {
-      roles.add(vehicle == PlateVehicle.car ? GoodsPlateRole.cageCar : GoodsPlateRole.cageMoto);
+    switch (cage) {
+      case PlateCage.carNormal:
+        roles.add(GoodsPlateRole.cageCar);
+      case PlateCage.motorcycleNormal:
+        roles.add(GoodsPlateRole.cageMoto);
+      case PlateCage.logo:
+        roles.add(GoodsPlateRole.cageLogo);
+      case PlateCage.none:
+        break;
     }
-    if (cage == PlateCage.logo) roles.add(GoodsPlateRole.logo);
 
     final db = await service.database;
     final marks = List<String>.filled(roles.length, '?').join(',');
@@ -1353,7 +1523,10 @@ class PlatesRepository {
       final qty = role == GoodsPlateRole.extra ? 1.0 : count;
       final mapped = switch (role) {
         GoodsPlateRole.plate => PlateMaterialRole.plate,
-        GoodsPlateRole.cageCar || GoodsPlateRole.cageMoto => PlateMaterialRole.cage,
+        GoodsPlateRole.cageCar ||
+        GoodsPlateRole.cageMoto ||
+        GoodsPlateRole.cageLogo =>
+          PlateMaterialRole.cage,
         GoodsPlateRole.logo => PlateMaterialRole.logo,
         _ => PlateMaterialRole.extra,
       };

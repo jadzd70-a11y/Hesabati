@@ -756,7 +756,7 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
                         borderRadius: BorderRadius.circular(999),
                       ),
                       child: Text(
-                        '${OS.qty} ${fmtInt(g.qty)}',
+                        '${OS.qty} ${fmtNumber(g.qty)} ${g.unit}',
                         maxLines: 1,
                         style: TextStyle(
                             fontSize: 9, fontWeight: FontWeight.w900, color: statusColor),

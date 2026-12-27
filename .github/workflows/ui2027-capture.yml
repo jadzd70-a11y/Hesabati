@@ -191,6 +191,10 @@ jobs:
             final platesBranch =
                 await goods.createCategory('لوحات الترقيم', parentUuid: platesRoot);
             final cagesBranch = await goods.createCategory('الكاج', parentUuid: platesRoot);
+            final logosBranch =
+                await goods.createCategory('شعارات ولوغوهات', parentUuid: platesRoot);
+            final fixingsBranch =
+                await goods.createCategory('براغي ومواد التثبيت', parentUuid: platesRoot);
 
             Future<List<int>> tile(List<Color> colors) async {
               final recorder = ui.PictureRecorder();
@@ -284,25 +288,74 @@ jobs:
               ],
             );
 
-            // لوغو افتراضي للسيارات والدراجات + صورة لكل صنف (للعرض الحقيقي).
-            final carLogo = await plates.addLogo(
-              name: 'لوغو الشركة',
-              bytes: await tile(<Color>[
-                const Color(0xFF064B38),
-                const Color(0xFFD6A638),
-              ]),
-              makeDefault: true,
-              vehicle: PlateVehicle.car,
+            // شعارات الماركات = منتجات في السلع بصورها (لا مكتبة لوغو منفصلة).
+            final carLogo = await goods.createItem(
+              GoodsDraft(
+                name: 'شعار Dacia',
+                category: 'شعارات ولوغوهات',
+                categoryUuid: logosBranch,
+                purchasePrice: 18,
+                salePrice: 30,
+                qty: 10,
+                plateRole: GoodsPlateRole.logo,
+              ),
+              images: <GoodsImageInput>[
+                GoodsImageInput(
+                  bytes: await tile(<Color>[
+                    const Color(0xFF064B38),
+                    const Color(0xFFD6A638),
+                  ]),
+                  mime: 'image/png',
+                ),
+              ],
             );
-            await plates.addLogo(
-              name: 'لوغو دراجة',
-              bytes: await tile(<Color>[
-                const Color(0xFF1F6E8C),
-                const Color(0xFFD6A638),
-              ]),
-              makeDefault: true,
-              vehicle: PlateVehicle.motorcycle,
+            await goods.createItem(
+              GoodsDraft(
+                name: 'شعار Renault',
+                category: 'شعارات ولوغوهات',
+                categoryUuid: logosBranch,
+                purchasePrice: 18,
+                salePrice: 30,
+                qty: 8,
+                plateRole: GoodsPlateRole.logo,
+              ),
+              images: <GoodsImageInput>[
+                GoodsImageInput(
+                  bytes: await tile(<Color>[
+                    const Color(0xFF1F6E8C),
+                    const Color(0xFFD6A638),
+                  ]),
+                  mime: 'image/png',
+                ),
+              ],
             );
+            await goods.createItem(GoodsDraft(
+              name: 'كاج بلوغو جاهز',
+              category: 'الكاج',
+              categoryUuid: cagesBranch,
+              purchasePrice: 40,
+              salePrice: 65,
+              qty: 6,
+              plateRole: GoodsPlateRole.cageLogo,
+            ));
+            await goods.createItem(GoodsDraft(
+              name: 'براغي تثبيت',
+              category: 'براغي ومواد التثبيت',
+              categoryUuid: fixingsBranch,
+              purchasePrice: 2,
+              salePrice: 4,
+              qty: 120,
+              plateRole: GoodsPlateRole.extra,
+            ));
+            await goods.createItem(GoodsDraft(
+              name: 'حلقات تثبيت',
+              category: 'براغي ومواد التثبيت',
+              categoryUuid: fixingsBranch,
+              purchasePrice: 1,
+              salePrice: 2,
+              qty: 150,
+              plateRole: GoodsPlateRole.extra,
+            ));
             final catImages = <String, List<Color>>{
               'المفاتيح ولوازمها': <Color>[const Color(0xFFB08D57), const Color(0xFFF3E3C3)],
               'الأقفال والحدادة': <Color>[const Color(0xFF6E7B8B), const Color(0xFFDDE3EA)],
@@ -382,6 +435,11 @@ jobs:
                   goodsUuid: cageStock,
                   qty: 2,
                   role: PlateMaterialRole.cage,
+                ),
+                PlateMaterialDraft(
+                  goodsUuid: carLogo,
+                  qty: 2,
+                  role: PlateMaterialRole.logo,
                 ),
               ],
             ));

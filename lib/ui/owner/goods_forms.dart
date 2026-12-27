@@ -100,6 +100,7 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
   late final TextEditingController _sale;
   late final TextEditingController _qty;
   late final TextEditingController _low;
+  late final TextEditingController _unit;
   late final TextEditingController _purchaseDate;
   late final TextEditingController _desc;
   late final TextEditingController _notes;
@@ -120,6 +121,7 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
     _sale = TextEditingController(text: it == null ? '' : it.salePrice.toStringAsFixed(2));
     _qty = TextEditingController(text: it == null ? '' : fmtNumber(it.qty));
     _low = TextEditingController(text: it == null ? '1' : fmtNumber(it.lowStock));
+    _unit = TextEditingController(text: (it?.unit.trim().isNotEmpty ?? false) ? it!.unit : 'قطعة');
     _purchaseDate = TextEditingController(text: isoDate(DateTime.now()));
     _desc = TextEditingController(text: it?.description ?? '');
     _notes = TextEditingController(text: it?.notes ?? '');
@@ -137,6 +139,7 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
     _sale.dispose();
     _qty.dispose();
     _low.dispose();
+    _unit.dispose();
     _purchaseDate.dispose();
     _desc.dispose();
     _notes.dispose();
@@ -204,6 +207,7 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
         salePrice: parseAmount(_sale.text) ?? 0,
         qty: parseAmount(_qty.text) ?? 0,
         lowStock: parseAmount(_low.text) ?? 0,
+        unit: _unit.text.trim().isEmpty ? 'قطعة' : _unit.text.trim(),
         description: _desc.text,
         notes: _notes.text,
         purchaseDate: widget.item == null ? _purchaseDate.text.trim() : '',
@@ -358,6 +362,37 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
                         suffixText: 'DH',
                         isDense: true),
                     validator: (v) => (parseAmount(v ?? '') ?? -1) < 0 ? OS.requiredField : null,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  flex: 2,
+                  child: TextFormField(
+                    controller: _unit,
+                    textInputAction: TextInputAction.next,
+                    decoration: InputDecoration(
+                        labelText: ot('وحدة القياس', 'Unité'),
+                        hintText: ot('قطعة، علبة، متر…', 'pièce, boîte, m…'),
+                        isDense: true),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  flex: 3,
+                  child: Wrap(
+                    spacing: 6,
+                    children: <Widget>[
+                      for (final u in const <String>['قطعة', 'علبة', 'متر', 'كغ', 'زوج'])
+                        ActionChip(
+                          label: Text(u, style: const TextStyle(fontSize: 10)),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => setState(() => _unit.text = u),
+                        ),
+                    ],
                   ),
                 ),
               ],
