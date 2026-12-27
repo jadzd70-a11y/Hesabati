@@ -408,7 +408,7 @@ class PlateMaterialRole {
   static String label(String role) => switch (role) {
         PlateMaterialRole.plate => 'لوحة',
         PlateMaterialRole.cage => 'كاج',
-        PlateMaterialRole.logo => 'لوغو',
+        PlateMaterialRole.logo => 'شعار',
         _ => 'إضافية',
       };
 }
