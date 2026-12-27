@@ -14,6 +14,7 @@ import '../design/adaptive.dart';
 import '../widgets.dart';
 import 'owner_strings.dart';
 import 'owner_widgets.dart';
+import 'plate_editor.dart';
 import 'plate_ref.dart';
 
 /// استمارة عملية ترقيم جديدة/تعديل — شاشة كاملة مقسّمة إلى أقسام:
@@ -608,7 +609,7 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
                 prefecture: _prefecture.text,
                 cage: _cage,
                 plateLogo: _cage == PlateCage.logo,
-                logoB64: _cage == PlateCage.logo ? logo?.dataB64 : null,
+                logoB64: _cage == PlateCage.logo ? logo?.imageB64 : null,
               ),
             ),
           ),
