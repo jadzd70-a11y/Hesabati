@@ -135,7 +135,7 @@ class DemoSession {
       categoryUuid: cageSub,
       purchasePrice: 40,
       salePrice: 65,
-      qty: 3,
+      qty: 6,
       lowStock: 2,
       plateRole: GoodsPlateRole.cageLogo,
     ));

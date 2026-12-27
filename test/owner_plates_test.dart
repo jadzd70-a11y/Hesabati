@@ -1507,6 +1507,7 @@ void main() {
       );
       final plateDraft = plan.firstWhere((m) => m.role == PlateMaterialRole.plate);
       final before = (await goods.get(plateDraft.goodsUuid))!.qty;
+      final jobsBefore = (await plates.list()).length;
 
       // نطلب أكثر من المتوفر بكثير.
       final tooMuch = <PlateMaterialDraft>[
@@ -1540,7 +1541,7 @@ void main() {
         throwsA(anything),
       );
       expect((await goods.get(plateDraft.goodsUuid))!.qty, before);
-      expect(await plates.list(), isEmpty);
+      expect((await plates.list()).length, jobsBefore);
     } finally {
       await DemoSession.instance.stop();
     }
