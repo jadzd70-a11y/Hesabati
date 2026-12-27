@@ -1248,6 +1248,43 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
     );
   }
 
+  Widget _installSection(BuildContext c) {
+    return _Section(
+      icon: Icons.handyman_rounded,
+      title: 'خدمة التركيب',
+      trailing: Switch.adaptive(
+        value: _installation,
+        onChanged: (v) => setState(() => _installation = v),
+        activeTrackColor: appEmerald(c),
+      ),
+      child: _installation
+          ? Column(
+              children: <Widget>[
+                const SizedBox(height: 4),
+                _field(
+                  _installPrice,
+                  'ثمن خدمة التركيب (DH)',
+                  ltr: true,
+                  keyboard: const TextInputType.numberWithOptions(decimal: true),
+                  onChanged: (_) => setState(() {}),
+                ),
+                const SizedBox(height: 6),
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Text(
+                    'يُضاف إلى المجموع النهائي ويُحفظ في تفاصيل العملية.',
+                    style: TextStyle(fontSize: 10, color: appMuted(c)),
+                  ),
+                ),
+              ],
+            )
+          : Text(
+              'اختيارية — غير مفعّلة لهذه العملية.',
+              style: TextStyle(fontSize: 11, color: appMuted(c)),
+            ),
+    );
+  }
+
   Widget _materialsSection(BuildContext c) {
     final shortages = _shortages();
     return _Section(

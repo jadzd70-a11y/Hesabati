@@ -1544,6 +1544,36 @@ class PlatesRepository {
     return out;
   }
 
+  /// شعار مقترح تلقائياً من منتجات السلع بحسب ماركة الزبون.
+  static PlateStock? suggestGoodsLogo({
+    required List<PlateStock> options,
+    required String brand,
+  }) {
+    if (options.isEmpty) return null;
+    final b = brand.trim().toLowerCase();
+    if (b.isNotEmpty) {
+      for (final o in options) {
+        final n = o.name.toLowerCase();
+        if (n.contains(b) || b.contains(n)) return o;
+      }
+    }
+    return options.first;
+  }
+
+  Future<String> _mainImageB64(GoodsRepository goods, GoodsItem item) async {
+    try {
+      final images = await goods.images(item.uuid);
+      if (images.isEmpty) return '';
+      final main = images.firstWhere(
+        (i) => i.uuid == item.mainImageUuid,
+        orElse: () => images.firstWhere((i) => i.isMain, orElse: () => images.first),
+      );
+      return main.dataB64;
+    } catch (_) {
+      return '';
+    }
+  }
+
   /// اللوغو المقترح: لوغو يحمل اسم الماركة، وإلا الافتراضي للمركبة، وإلا الأول.
   static PlateLogo? suggestLogo({
     required List<PlateLogo> logos,
