@@ -542,6 +542,7 @@ jobs:
                   // استمارة عملية جديدة على بيانات التجربة (مواد بصور من السلع).
                   return PlateJobFormScreen(
                     repo: PlatesRepository(svc, ownerUid: owner),
+                    initialCage: PlateCage.logo,
                   );
                 case 'goods':
                   return OwnerGoodsScreen(service: svc, ownerUid: owner);
@@ -599,7 +600,7 @@ jobs:
         run: |
           set -uo pipefail
           mkdir -p screenshots/ui-2027
-          Xvfb :99 -screen 0 824x1830x24 -ac +extension GLX +render -noreset &
+          Xvfb :99 -screen 0 824x2600x24 -ac +extension GLX +render -noreset &
           XVFB_PID=$!
           sleep 2
           export DISPLAY=:99 GDK_SCALE=2 LIBGL_ALWAYS_SOFTWARE=1

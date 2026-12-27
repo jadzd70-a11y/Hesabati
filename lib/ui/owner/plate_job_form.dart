@@ -25,11 +25,15 @@ class PlateJobFormScreen extends StatefulWidget {
   final PlateJob? job;
   final PlateVehicle initialVehicle;
 
+  /// كاج ابتدائي اختياري (يُستعمل في العروض/اللقطات فقط؛ الافتراضي بلا كاج).
+  final PlateCage? initialCage;
+
   const PlateJobFormScreen({
     super.key,
     required this.repo,
     this.job,
     this.initialVehicle = PlateVehicle.car,
+    this.initialCage,
   });
 
   @override
@@ -92,7 +96,7 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
     _paid = TextEditingController(text: j == null ? '' : fmtNumber(j.paid));
     _notes = TextEditingController(text: j?.notes ?? '');
     _vehicle = j?.vehicle ?? widget.initialVehicle;
-    _cage = j?.cage ?? PlateCage.none;
+    _cage = j?.cage ?? widget.initialCage ?? PlateCage.none;
     _quality = j?.quality ?? PlateQuality.frenchLayer;
     _date = DateTime.tryParse(j?.date ?? '') ?? DateTime.now();
     _installation = j?.installation ?? false;
