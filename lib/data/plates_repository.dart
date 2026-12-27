@@ -1445,7 +1445,7 @@ class PlatesRepository {
       required String uuid,
       required List<String> roles,
       required String label,
-      required PlateMaterialRole role,
+      required String role,
     }) async {
       if (uuid.trim().isEmpty) return;
       final item = await row(uuid);
