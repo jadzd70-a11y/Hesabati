@@ -626,6 +626,9 @@ jobs:
           XVFB2_PID=$!
           sleep 2
           export DISPLAY=:98
+          openbox &
+          OB2_PID=$!
+          sleep 1
           for theme in light dark; do
             HS_SCREEN="demo_plate_form" HS_THEME="$theme" ./build/linux/x64/debug/bundle/hesabati &
             APP_PID=$!
@@ -635,7 +638,7 @@ jobs:
             wait "$APP_PID" 2>/dev/null || true
             sleep 1
           done
-          kill "$XVFB2_PID" 2>/dev/null || true
+          kill "$OB2_PID" "$XVFB2_PID" 2>/dev/null || true
           rm -rf linux build lib/_ui2027_preview_main.dart test/widget_test.dart
           git checkout -- pubspec.yaml pubspec.lock .metadata 2>/dev/null || true
           ls -lh screenshots/ui-2027/
