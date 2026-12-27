@@ -880,13 +880,13 @@ void main() {
     expect(brands.contains('Toyota'), isTrue);
   });
 
-  test('26) v6: أرقام التسجيل خمسة أرقام فقط بلا حروف أو رموز', () {
+  test('26) v6/R62: أرقام التسجيل من 0 إلى 99999 (5 أرقام كحد أقصى)', () {
     expect(sanitizePlateDigits('123456'), '12345');
     expect(sanitizePlateDigits('12a34-56'), '12345');
     expect(sanitizePlateDigits('abc'), '');
     expect(sanitizePlateDigits('١٢٣٤٥'), ''); // أرقام هندية مرفوضة
     expect(isValidPlateDigits('12345'), isTrue);
-    expect(isValidPlateDigits('1234'), isFalse);
+    expect(isValidPlateDigits('1234'), isTrue); // مقبول: أقل من خمسة أرقام
     expect(isValidPlateDigits('123456'), isFalse);
     expect(isValidPlateDigits('12 45'), isFalse);
   });
@@ -967,6 +967,8 @@ void main() {
     final carMats = await repo.resolveMaterials(
       vehicle: PlateVehicle.car,
       cage: PlateCage.carNormal,
+      plateUuid: plateGoods,
+      cageUuid: cageCarGoods,
     );
     expect(carMats, hasLength(2));
     expect(carMats.first.qty, 2);
@@ -993,6 +995,8 @@ void main() {
     final motoMats = await repo.resolveMaterials(
       vehicle: PlateVehicle.motorcycle,
       cage: PlateCage.motorcycleNormal,
+      plateUuid: plateGoods,
+      cageUuid: cageMotoGoods,
     );
     expect(motoMats, hasLength(2));
     expect(motoMats.first.qty, 1);
@@ -1014,7 +1018,11 @@ void main() {
     expect((await goods.get(cageCarGoods))!.qty, 8);
 
     // بدون كاج ⇒ لا استهلاك كاج على الإطلاق.
-    final noCage = await repo.resolveMaterials(vehicle: PlateVehicle.car, cage: PlateCage.none);
+    final noCage = await repo.resolveMaterials(
+      vehicle: PlateVehicle.car,
+      cage: PlateCage.none,
+      plateUuid: plateGoods,
+    );
     expect(noCage, hasLength(1));
 
     // لا مخزون ثانٍ: كل المواد مرتبطة بسلع المخزون نفسها.
@@ -1036,7 +1044,11 @@ void main() {
       qty: 10,
       plateRole: GoodsPlateRole.plate,
     ));
-    final mats = await repo.resolveMaterials(vehicle: PlateVehicle.car, cage: PlateCage.none);
+    final mats = await repo.resolveMaterials(
+      vehicle: PlateVehicle.car,
+      cage: PlateCage.none,
+      plateUuid: plateGoods,
+    );
     expect(mats.single.goodsUuid, plateGoods);
 
     PlateJobDraft draft() => PlateJobDraft(
@@ -1085,10 +1097,13 @@ void main() {
       final demoItems = await demoGoods.list();
       expect(demoItems, isNotEmpty);
       final plateItem = demoItems.firstWhere((g) => g.plateRole == GoodsPlateRole.plate);
+      final cageItem = demoItems.firstWhere((g) => g.plateRole == GoodsPlateRole.cageCar);
 
       final mats = await demoPlates.resolveMaterials(
         vehicle: PlateVehicle.car,
         cage: PlateCage.carNormal,
+        plateUuid: plateItem.uuid,
+        cageUuid: cageItem.uuid,
       );
       final plateMat = mats.firstWhere((m) => m.role == GoodsPlateRole.plate);
       expect(plateMat.qty, 2);
@@ -1137,7 +1152,10 @@ void main() {
       expect(jobs.where((j) => j.vehicle == PlateVehicle.motorcycle).length, greaterThanOrEqualTo(1));
 
       // الشعارات صارت منتجات في السلع (لا مكتبة لوغو منفصلة).
-      final logoOptions = await plates.logoOptions();
+      final logoOptions = await plates.goodsOptions(
+        section: GoodsSection.cages,
+        roles: const <String>[GoodsPlateRole.logo],
+      );
       expect(logoOptions.map((l) => l.name), contains('شعار Dacia'));
       expect(
         PlatesRepository.suggestGoodsLogo(options: logoOptions, brand: 'Dacia')!.name,
@@ -1324,6 +1342,8 @@ void main() {
       final resolved = await plates.resolveMaterials(
         vehicle: PlateVehicle.car,
         cage: PlateCage.carNormal,
+        plateUuid: plate.uuid,
+        cageUuid: cage.uuid,
       );
       final plateDraft = resolved.firstWhere((m) => m.role == PlateMaterialRole.plate);
       expect(plateDraft.goodsUuid, plate.uuid);
@@ -1383,43 +1403,49 @@ void main() {
     }
   });
 
-  test('36) خطة المواد من السلع: صور/وحدات/مطلوب/متوفر لكل نوع كاج', () async {
+  test('36) خيارات الأقسام الثلاثة من نفس المخزون: صور/وحدات/أسعار/أدوار', () async {
     await DemoSession.instance.start();
     try {
       final demo = DemoSession.instance;
       final plates = demo.plates!;
       final goods = demo.goods!;
 
-      final carNormal = await plates.planMaterials(
-        vehicle: PlateVehicle.car,
-        cage: PlateCage.carNormal,
+      final platesSection = await plates.goodsOptions(
+        section: GoodsSection.plates,
+        roles: const <String>[GoodsPlateRole.plate],
       );
-      final plateRow = carNormal.firstWhere((r) => r.role == GoodsPlateRole.plate);
-      expect(plateRow.required, 2);
-      expect(plateRow.unit, 'قطعة');
-      expect(plateRow.qty, (await goods.get(plateRow.goodsUuid))!.qty);
-      final cageRow = carNormal.firstWhere((r) => r.role == GoodsPlateRole.cageCar);
-      expect(cageRow.after, closeTo(cageRow.qty - cageRow.required, 0.001));
-      expect(carNormal.any((r) => r.role == GoodsPlateRole.cageMoto), isFalse);
-      expect(carNormal.any((r) => r.role == GoodsPlateRole.cageLogo), isFalse);
+      expect(platesSection.length, 4);
+      expect(platesSection.map((p) => p.name),
+          containsAll(<String>['طبع قشر فرنسية', 'طبع قشر ألمانية', 'صباغة فرنسية', 'صباغة ألمانية']));
+      final french = platesSection.firstWhere((p) => p.name == 'طبع قشر فرنسية');
+      expect(french.unit, 'لوحة');
+      expect(french.plateQuality, PlateQuality.frenchLayer.name);
+      expect(french.qty, (await goods.get(french.goodsUuid))!.qty);
 
-      final moto = await plates.planMaterials(
-        vehicle: PlateVehicle.motorcycle,
-        cage: PlateCage.motorcycleNormal,
+      final cages = await plates.goodsOptions(
+        section: GoodsSection.cages,
+        roles: const <String>[
+          GoodsPlateRole.cageCar,
+          GoodsPlateRole.cageMoto,
+          GoodsPlateRole.cageLogo,
+        ],
       );
-      expect(moto.firstWhere((r) => r.role == GoodsPlateRole.plate).required, 1);
-      expect(moto.any((r) => r.role == GoodsPlateRole.cageMoto), isTrue);
+      expect(cages.any((c) => c.role == GoodsPlateRole.cageCar), isTrue);
+      expect(cages.any((c) => c.role == GoodsPlateRole.cageMoto), isTrue);
+      expect(cages.any((c) => c.role == GoodsPlateRole.cageLogo), isTrue);
 
-      final logoCage = await plates.planMaterials(
-        vehicle: PlateVehicle.car,
-        cage: PlateCage.logo,
+      final logos = await plates.goodsOptions(
+        section: GoodsSection.cages,
+        roles: const <String>[GoodsPlateRole.logo],
       );
-      expect(logoCage.any((r) => r.role == GoodsPlateRole.cageLogo), isTrue);
-
-      final options = await plates.logoOptions();
-      final dacia = options.firstWhere((o) => o.name == 'شعار Dacia');
-      expect(dacia.imageB64, isNotEmpty); // صورة المنتج من السلع
+      final dacia = logos.firstWhere((o) => o.name == 'شعار Dacia');
+      expect(dacia.imageB64, isNotEmpty);
       expect(dacia.purchasePrice, 18);
+
+      final goodsOnly = await goods.list(section: GoodsSection.goods);
+      expect(goodsOnly.any((g) => g.plateRole == GoodsPlateRole.plate), isFalse);
+      final all = await goods.list();
+      expect(all.length, greaterThan(goodsOnly.length)); // نفس المخزون، عرض مختلف
     } finally {
       await DemoSession.instance.stop();
     }
@@ -1432,12 +1458,15 @@ void main() {
       final plates = demo.plates!;
       final goods = demo.goods!;
       final plate = (await goods.list()).firstWhere((g) => g.plateRole == GoodsPlateRole.plate);
+      final cage = (await goods.list()).firstWhere((g) => g.plateRole == GoodsPlateRole.cageCar);
       final oldPrice = plate.purchasePrice;
 
       // عملية قبل تعديل الثمن.
       final plan = await plates.resolveMaterials(
         vehicle: PlateVehicle.car,
         cage: PlateCage.carNormal,
+        plateUuid: plate.uuid,
+        cageUuid: cage.uuid,
       );
       final id = await plates.createJob(PlateJobDraft(
         date: '2027-08-01',
@@ -1475,9 +1504,9 @@ void main() {
           plateRole: plate.plateRole,
         ),
       );
-      final planAfter = await plates.planMaterials(
-        vehicle: PlateVehicle.car,
-        cage: PlateCage.carNormal,
+      final planAfter = await plates.goodsOptions(
+        section: GoodsSection.plates,
+        roles: const <String>[GoodsPlateRole.plate],
       );
       expect(
         planAfter.firstWhere((r) => r.goodsUuid == plate.uuid).purchasePrice,
@@ -1501,9 +1530,13 @@ void main() {
       final demo = DemoSession.instance;
       final plates = demo.plates!;
       final goods = demo.goods!;
+      final plate = (await goods.list()).firstWhere((g) => g.plateRole == GoodsPlateRole.plate);
+      final cage = (await goods.list()).firstWhere((g) => g.plateRole == GoodsPlateRole.cageCar);
       final plan = await plates.resolveMaterials(
         vehicle: PlateVehicle.car,
         cage: PlateCage.carNormal,
+        plateUuid: plate.uuid,
+        cageUuid: cage.uuid,
       );
       final plateDraft = plan.firstWhere((m) => m.role == PlateMaterialRole.plate);
       final before = (await goods.get(plateDraft.goodsUuid))!.qty;
@@ -1554,6 +1587,7 @@ void main() {
       final plates = demo.plates!;
       final goods = demo.goods!;
       final items = await goods.list();
+      final plate = items.firstWhere((g) => g.plateRole == GoodsPlateRole.plate);
       final cageCar = items.firstWhere((g) => g.plateRole == GoodsPlateRole.cageCar);
       final cageLogo = items.firstWhere((g) => g.plateRole == GoodsPlateRole.cageLogo);
       final logo = items.firstWhere((g) => g.plateRole == GoodsPlateRole.logo);
@@ -1564,6 +1598,8 @@ void main() {
       final plan = await plates.resolveMaterials(
         vehicle: PlateVehicle.car,
         cage: PlateCage.carNormal,
+        plateUuid: plate.uuid,
+        cageUuid: cageCar.uuid,
       );
       final id = await plates.createJob(PlateJobDraft(
         date: '2027-08-03',
@@ -1587,12 +1623,10 @@ void main() {
       final nextPlan = await plates.resolveMaterials(
         vehicle: PlateVehicle.car,
         cage: PlateCage.logo,
+        plateUuid: plate.uuid,
+        cageUuid: cageLogo.uuid,
+        logoUuid: logo.uuid,
       );
-      nextPlan.add(PlateMaterialDraft(
-        goodsUuid: logo.uuid,
-        qty: 2,
-        role: PlateMaterialRole.logo,
-      ));
       await plates.updateJob(
         id,
         PlateJobDraft(
@@ -1645,7 +1679,7 @@ void main() {
     }
   });
 
-  test('40) وحدة القياس تُحفظ في السلع وتظهر في الترقيم والتقرير', () async {
+  test('40) وحدة القياس تُحفظ في السلع وتظهر في خيارات الترقيم', () async {
     await DemoSession.instance.start();
     try {
       final demo = DemoSession.instance;
@@ -1657,17 +1691,18 @@ void main() {
         salePrice: 10,
         qty: 40,
         unit: 'علبة',
+        section: GoodsSection.plates,
         plateRole: GoodsPlateRole.extra,
       ));
       final item = await goods.get(id);
       expect(item!.unit, 'علبة');
-      final plan = await demo.plates!.planMaterials(
-        vehicle: PlateVehicle.motorcycle,
-        cage: PlateCage.none,
+      expect(item.section, GoodsSection.plates);
+      final options = await demo.plates!.goodsOptions(
+        section: GoodsSection.plates,
+        roles: const <String>[GoodsPlateRole.extra],
       );
-      final row = plan.firstWhere((r) => r.goodsUuid == id);
+      final row = options.firstWhere((r) => r.goodsUuid == id);
       expect(row.unit, 'علبة');
-      expect(row.required, 1);
     } finally {
       await DemoSession.instance.stop();
     }
@@ -1679,9 +1714,13 @@ void main() {
       final demo = DemoSession.instance;
       final plates = demo.plates!;
       final goods = demo.goods!;
+      final plate = (await goods.list()).firstWhere((g) => g.plateRole == GoodsPlateRole.plate);
+      final cage = (await goods.list()).firstWhere((g) => g.plateRole == GoodsPlateRole.cageMoto);
       final plan = await plates.resolveMaterials(
         vehicle: PlateVehicle.motorcycle,
         cage: PlateCage.motorcycleNormal,
+        plateUuid: plate.uuid,
+        cageUuid: cage.uuid,
       );
       final plateDraft = plan.firstWhere((m) => m.role == PlateMaterialRole.plate);
       final id = await plates.createJob(PlateJobDraft(
@@ -1722,5 +1761,298 @@ void main() {
     } finally {
       await DemoSession.instance.stop();
     }
+  });
+
+  test('42) استعمال قطعتين من الفرنسية ينقص الفرنسية فقط', () async {
+    await DemoSession.instance.start();
+    try {
+      final demo = DemoSession.instance;
+      final plates = demo.plates!;
+      final goods = demo.goods!;
+      final french = (await goods.list()).firstWhere(
+          (g) => g.plateQuality == PlateQuality.frenchLayer.name);
+      final german = (await goods.list()).firstWhere(
+          (g) => g.plateQuality == PlateQuality.germanLayer.name);
+      final f0 = french.qty, g0 = german.qty;
+
+      final mats = await plates.resolveMaterials(
+        vehicle: PlateVehicle.car,
+        cage: PlateCage.none,
+        plateUuid: french.uuid,
+      );
+      final id = await plates.createJob(PlateJobDraft(
+        date: '2027-09-01',
+        customerName: 'فرنسية',
+        cin: 'F1',
+        plateNo: '',
+        quality: PlateQuality.frenchLayer,
+        total: 500,
+        paid: 0,
+        vehicle: PlateVehicle.car,
+        plateDigits: '01001',
+        plateLetters: 'أ ب',
+        plateLatin: 'A B',
+        platePrefecture: '6',
+        cage: PlateCage.none,
+        materials: mats,
+      ));
+      expect((await goods.get(french.uuid))!.qty, f0 - 2);
+      expect((await goods.get(german.uuid))!.qty, g0);
+      final used = await plates.materials(id);
+      expect(used, hasLength(1));
+      expect(used.single.goodsUuid, french.uuid);
+    } finally {
+      await DemoSession.instance.stop();
+    }
+  });
+
+  test('43) استعمال قطعتين من الألمانية ينقص الألمانية فقط (إصلاح الخصم المتبادل)', () async {
+    await DemoSession.instance.start();
+    try {
+      final demo = DemoSession.instance;
+      final plates = demo.plates!;
+      final goods = demo.goods!;
+      final french = (await goods.list()).firstWhere(
+          (g) => g.plateQuality == PlateQuality.frenchLayer.name);
+      final german = (await goods.list()).firstWhere(
+          (g) => g.plateQuality == PlateQuality.germanLayer.name);
+      final f0 = french.qty, g0 = german.qty;
+
+      final mats = await plates.resolveMaterials(
+        vehicle: PlateVehicle.car,
+        cage: PlateCage.none,
+        plateUuid: german.uuid,
+      );
+      final id = await plates.createJob(PlateJobDraft(
+        date: '2027-09-02',
+        customerName: 'ألمانية',
+        cin: 'F2',
+        plateNo: '',
+        quality: PlateQuality.germanLayer,
+        total: 600,
+        paid: 0,
+        vehicle: PlateVehicle.car,
+        plateDigits: '01002',
+        plateLetters: 'أ ب',
+        plateLatin: 'A B',
+        platePrefecture: '6',
+        cage: PlateCage.none,
+        materials: mats,
+      ));
+      expect((await goods.get(german.uuid))!.qty, g0 - 2);
+      expect((await goods.get(french.uuid))!.qty, f0); // لم تُمس الفرنسية
+      final used = await plates.materials(id);
+      expect(used.single.goodsUuid, german.uuid);
+    } finally {
+      await DemoSession.instance.stop();
+    }
+  });
+
+  test('44) الصباغة الفرنسية لا تمس الصباغة الألمانية', () async {
+    await DemoSession.instance.start();
+    try {
+      final demo = DemoSession.instance;
+      final goods = demo.goods!;
+      final frenchPaint = (await goods.list()).firstWhere(
+          (g) => g.plateQuality == PlateQuality.frenchPaint.name);
+      final germanPaint = (await goods.list()).firstWhere(
+          (g) => g.plateQuality == PlateQuality.germanPaint.name);
+      final fp0 = frenchPaint.qty, gp0 = germanPaint.qty;
+      final mats = await demo.plates!.resolveMaterials(
+        vehicle: PlateVehicle.motorcycle,
+        cage: PlateCage.none,
+        plateUuid: frenchPaint.uuid,
+      );
+      await demo.plates!.createJob(PlateJobDraft(
+        date: '2027-09-03',
+        customerName: 'صباغة',
+        cin: 'F3',
+        plateNo: '',
+        quality: PlateQuality.frenchPaint,
+        total: 400,
+        paid: 0,
+        vehicle: PlateVehicle.motorcycle,
+        plateDigits: '01003',
+        plateLetters: 'ج',
+        plateLatin: 'C',
+        platePrefecture: '12',
+        cage: PlateCage.none,
+        materials: mats,
+      ));
+      expect((await goods.get(frenchPaint.uuid))!.qty, fp0 - 1);
+      expect((await goods.get(germanPaint.uuid))!.qty, gp0);
+    } finally {
+      await DemoSession.instance.stop();
+    }
+  });
+
+  test('45) الكاج العادي لا يمس الكاج باللوغو', () async {
+    await DemoSession.instance.start();
+    try {
+      final demo = DemoSession.instance;
+      final goods = demo.goods!;
+      final items = await goods.list();
+      final plate = items.firstWhere((g) => g.plateQuality == PlateQuality.frenchLayer.name);
+      final normal = items.firstWhere((g) => g.plateRole == GoodsPlateRole.cageCar);
+      final logoCage = items.firstWhere((g) => g.plateRole == GoodsPlateRole.cageLogo);
+      final logo = items.firstWhere((g) => g.plateRole == GoodsPlateRole.logo);
+      final n0 = normal.qty, lc0 = logoCage.qty, l0 = logo.qty;
+
+      final mats = await demo.plates!.resolveMaterials(
+        vehicle: PlateVehicle.car,
+        cage: PlateCage.carNormal,
+        plateUuid: plate.uuid,
+        cageUuid: normal.uuid,
+      );
+      await demo.plates!.createJob(PlateJobDraft(
+        date: '2027-09-04',
+        customerName: 'كاج عادي',
+        cin: 'F4',
+        plateNo: '',
+        quality: PlateQuality.frenchLayer,
+        total: 700,
+        paid: 0,
+        vehicle: PlateVehicle.car,
+        plateDigits: '01004',
+        plateLetters: 'د',
+        plateLatin: 'D',
+        platePrefecture: '6',
+        cage: PlateCage.carNormal,
+        materials: mats,
+      ));
+      expect((await goods.get(normal.uuid))!.qty, n0 - 2);
+      expect((await goods.get(logoCage.uuid))!.qty, lc0);
+      expect((await goods.get(logo.uuid))!.qty, l0);
+    } finally {
+      await DemoSession.instance.stop();
+    }
+  });
+
+  test('46) عمليتان بمنتجين مختلفين لا تؤديان إلى خصم متبادل', () async {
+    await DemoSession.instance.start();
+    try {
+      final demo = DemoSession.instance;
+      final plates = demo.plates!;
+      final goods = demo.goods!;
+      final french = (await goods.list()).firstWhere(
+          (g) => g.plateQuality == PlateQuality.frenchLayer.name);
+      final german = (await goods.list()).firstWhere(
+          (g) => g.plateQuality == PlateQuality.germanLayer.name);
+      final f0 = french.qty, g0 = german.qty;
+
+      final fMats = await plates.resolveMaterials(
+          vehicle: PlateVehicle.car, cage: PlateCage.none, plateUuid: french.uuid);
+      final gMats = await plates.resolveMaterials(
+          vehicle: PlateVehicle.car, cage: PlateCage.none, plateUuid: german.uuid);
+      await plates.createJob(PlateJobDraft(
+        date: '2027-09-05', customerName: 'أ', cin: 'F5', plateNo: '',
+        quality: PlateQuality.frenchLayer, total: 500, paid: 0,
+        vehicle: PlateVehicle.car, plateDigits: '01005', plateLetters: 'أ', plateLatin: 'A',
+        platePrefecture: '6', cage: PlateCage.none, materials: fMats,
+      ));
+      await plates.createJob(PlateJobDraft(
+        date: '2027-09-06', customerName: 'ب', cin: 'F6', plateNo: '',
+        quality: PlateQuality.germanLayer, total: 600, paid: 0,
+        vehicle: PlateVehicle.car, plateDigits: '01006', plateLetters: 'ب', plateLatin: 'B',
+        platePrefecture: '6', cage: PlateCage.none, materials: gMats,
+      ));
+      expect((await goods.get(french.uuid))!.qty, f0 - 2);
+      expect((await goods.get(german.uuid))!.qty, g0 - 2);
+    } finally {
+      await DemoSession.instance.stop();
+    }
+  });
+
+  test('47) تعديل العملية: استرجاع المنتج القديم وخصم الجديد، والحذف يُرجع الكل', () async {
+    await DemoSession.instance.start();
+    try {
+      final demo = DemoSession.instance;
+      final plates = demo.plates!;
+      final goods = demo.goods!;
+      final french = (await goods.list()).firstWhere(
+          (g) => g.plateQuality == PlateQuality.frenchLayer.name);
+      final german = (await goods.list()).firstWhere(
+          (g) => g.plateQuality == PlateQuality.germanLayer.name);
+      final f0 = french.qty, g0 = german.qty;
+
+      final mats = await plates.resolveMaterials(
+          vehicle: PlateVehicle.car, cage: PlateCage.none, plateUuid: french.uuid);
+      final id = await plates.createJob(PlateJobDraft(
+        date: '2027-09-07', customerName: 'تعديل', cin: 'F7', plateNo: '',
+        quality: PlateQuality.frenchLayer, total: 500, paid: 0,
+        vehicle: PlateVehicle.car, plateDigits: '01007', plateLetters: 'ج', plateLatin: 'C',
+        platePrefecture: '6', cage: PlateCage.none, materials: mats,
+      ));
+      expect((await goods.get(french.uuid))!.qty, f0 - 2);
+
+      final switched = await plates.resolveMaterials(
+          vehicle: PlateVehicle.car, cage: PlateCage.none, plateUuid: german.uuid);
+      await plates.updateJob(id, PlateJobDraft(
+        date: '2027-09-07', customerName: 'تعديل', cin: 'F7', plateNo: '',
+        quality: PlateQuality.germanLayer, total: 700, paid: 0,
+        vehicle: PlateVehicle.car, plateDigits: '01007', plateLetters: 'ج', plateLatin: 'C',
+        platePrefecture: '6', cage: PlateCage.none, materials: switched,
+      ));
+      expect((await goods.get(french.uuid))!.qty, f0); // استُرجعت الفرنسية
+      expect((await goods.get(german.uuid))!.qty, g0 - 2);
+      final used = await plates.materials(id);
+      expect(used.single.goodsUuid, german.uuid); // المادة القديمة حُذفت من العملية
+
+      await plates.deleteJob(id);
+      expect((await goods.get(french.uuid))!.qty, f0);
+      expect((await goods.get(german.uuid))!.qty, g0);
+    } finally {
+      await DemoSession.instance.stop();
+    }
+  });
+
+  test('48) لا خصم مكرر عند الحفظ أو إعادة الفتح أو إعادة الحفظ بنفس المواد', () async {
+    await DemoSession.instance.start();
+    try {
+      final demo = DemoSession.instance;
+      final plates = demo.plates!;
+      final goods = demo.goods!;
+      final german = (await goods.list()).firstWhere(
+          (g) => g.plateQuality == PlateQuality.germanPaint.name);
+      final g0 = german.qty;
+      final mats = await plates.resolveMaterials(
+          vehicle: PlateVehicle.motorcycle, cage: PlateCage.none, plateUuid: german.uuid);
+      PlateJobDraft draft() => PlateJobDraft(
+            date: '2027-09-08', customerName: 'تكرار', cin: 'F8', plateNo: '',
+            quality: PlateQuality.germanPaint, total: 800, paid: 0,
+            vehicle: PlateVehicle.motorcycle, plateDigits: '01008',
+            plateLetters: 'د', plateLatin: 'D', platePrefecture: '6',
+            cage: PlateCage.none, materials: mats,
+          );
+      final id = await plates.createJob(draft());
+      expect((await goods.get(german.uuid))!.qty, g0 - 1);
+
+      // إعادة حفظ نفس العملية مرتين: لا خصم إضافي.
+      await plates.updateJob(id, draft());
+      await plates.updateJob(id, draft());
+      expect((await goods.get(german.uuid))!.qty, g0 - 1);
+      expect(await plates.materials(id), hasLength(1));
+
+      // إعادة الفتح لا تغيّر أي كمية.
+      await plates.get(id);
+      expect((await goods.get(german.uuid))!.qty, g0 - 1);
+
+      await plates.deleteJob(id);
+      expect((await goods.get(german.uuid))!.qty, g0);
+    } finally {
+      await DemoSession.instance.stop();
+    }
+  });
+
+  test('49) أرقام اللوحة: 0..99999 مع أصفار بادئة وخمسة أرقام كحد أقصى', () {
+    expect(isValidPlateDigits('0'), isTrue);
+    expect(isValidPlateDigits('00000'), isTrue);
+    expect(isValidPlateDigits('00127'), isTrue);
+    expect(isValidPlateDigits('99999'), isTrue);
+    expect(isValidPlateDigits('100000'), isFalse);
+    expect(isValidPlateDigits('123456'), isFalse);
+    expect(isValidPlateDigits('12a45'), isFalse);
+    expect(sanitizePlateDigits('0012345'), '00123');
+    expect(sanitizePlateDigits('007'), '007');
   });
 }

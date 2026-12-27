@@ -297,6 +297,7 @@ jobs:
                 purchasePrice: 18,
                 salePrice: 30,
                 qty: 10,
+                section: GoodsSection.cages,
                 plateRole: GoodsPlateRole.logo,
               ),
               images: <GoodsImageInput>[
@@ -317,6 +318,7 @@ jobs:
                 purchasePrice: 18,
                 salePrice: 30,
                 qty: 8,
+                section: GoodsSection.cages,
                 plateRole: GoodsPlateRole.logo,
               ),
               images: <GoodsImageInput>[
@@ -329,13 +331,14 @@ jobs:
                 ),
               ],
             );
-            await goods.createItem(GoodsDraft(
+            final cageLogoStock = await goods.createItem(GoodsDraft(
               name: 'كاج بلوغو جاهز',
               category: 'الكاج',
               categoryUuid: cagesBranch,
               purchasePrice: 40,
               salePrice: 65,
               qty: 6,
+              section: GoodsSection.cages,
               plateRole: GoodsPlateRole.cageLogo,
             ));
             await goods.createItem(GoodsDraft(
@@ -345,6 +348,7 @@ jobs:
               purchasePrice: 2,
               salePrice: 4,
               qty: 120,
+              section: GoodsSection.plates,
               plateRole: GoodsPlateRole.extra,
             ));
             await goods.createItem(GoodsDraft(
@@ -354,6 +358,7 @@ jobs:
               purchasePrice: 1,
               salePrice: 2,
               qty: 150,
+              section: GoodsSection.plates,
               plateRole: GoodsPlateRole.extra,
             ));
             final catImages = <String, List<Color>>{
@@ -373,15 +378,54 @@ jobs:
               await goods.setCategoryImage(node.uuid, await tile(entry.value));
             }
 
-            // مواد ترقيم حقيقية في المخزون (لوحة + كاج) لتظهر في الاستمارة.
-            final plateStock = await goods.createItem(GoodsDraft(
-              name: 'لوحة معدنية مرقّمة',
+            // أنواع لوحات مستقلة في نفس المخزون (ربط بالمعرّف لا بالاسم).
+            final frenchLayer = await goods.createItem(GoodsDraft(
+              name: 'طبع قشر فرنسية',
               category: 'لوحات الترقيم',
               categoryUuid: platesBranch,
               purchasePrice: 45,
               salePrice: 70,
               qty: 20,
+              unit: 'لوحة',
+              section: GoodsSection.plates,
               plateRole: GoodsPlateRole.plate,
+              plateQuality: PlateQuality.frenchLayer.name,
+            ));
+            final germanLayer = await goods.createItem(GoodsDraft(
+              name: 'طبع قشر ألمانية',
+              category: 'لوحات الترقيم',
+              categoryUuid: platesBranch,
+              purchasePrice: 58,
+              salePrice: 90,
+              qty: 14,
+              unit: 'لوحة',
+              section: GoodsSection.plates,
+              plateRole: GoodsPlateRole.plate,
+              plateQuality: PlateQuality.germanLayer.name,
+            ));
+            await goods.createItem(GoodsDraft(
+              name: 'صباغة فرنسية',
+              category: 'لوحات الترقيم',
+              categoryUuid: platesBranch,
+              purchasePrice: 52,
+              salePrice: 80,
+              qty: 12,
+              unit: 'لوحة',
+              section: GoodsSection.plates,
+              plateRole: GoodsPlateRole.plate,
+              plateQuality: PlateQuality.frenchPaint.name,
+            ));
+            final germanPaint = await goods.createItem(GoodsDraft(
+              name: 'صباغة ألمانية',
+              category: 'لوحات الترقيم',
+              categoryUuid: platesBranch,
+              purchasePrice: 65,
+              salePrice: 100,
+              qty: 9,
+              unit: 'لوحة',
+              section: GoodsSection.plates,
+              plateRole: GoodsPlateRole.plate,
+              plateQuality: PlateQuality.germanPaint.name,
             ));
             final cageStock = await goods.createItem(GoodsDraft(
               name: 'كاج سيارة عادي',
@@ -390,6 +434,7 @@ jobs:
               purchasePrice: 35,
               salePrice: 55,
               qty: 20,
+              section: GoodsSection.cages,
               plateRole: GoodsPlateRole.cageCar,
             ));
             await goods.createItem(GoodsDraft(
@@ -399,6 +444,7 @@ jobs:
               purchasePrice: 22,
               salePrice: 40,
               qty: 12,
+              section: GoodsSection.cages,
               plateRole: GoodsPlateRole.cageMoto,
             ));
 
@@ -427,12 +473,12 @@ jobs:
               plateCount: 2,
               materials: <PlateMaterialDraft>[
                 PlateMaterialDraft(
-                  goodsUuid: plateStock,
+                  goodsUuid: germanPaint,
                   qty: 2,
                   role: PlateMaterialRole.plate,
                 ),
                 PlateMaterialDraft(
-                  goodsUuid: cageStock,
+                  goodsUuid: cageLogoStock,
                   qty: 2,
                   role: PlateMaterialRole.cage,
                 ),
@@ -440,6 +486,56 @@ jobs:
                   goodsUuid: carLogo,
                   qty: 2,
                   role: PlateMaterialRole.logo,
+                ),
+              ],
+            ));
+
+            // عمليتان إضافيتان بنوعَي لوحة مختلفين (إثبات عدم الخلط بين المنتجات).
+            await plates.createJob(PlateJobDraft(
+              date: '2027-01-09',
+              customerName: 'فاطمة المنصوري',
+              cin: 'CD654321',
+              plateNo: '',
+              quality: PlateQuality.frenchLayer,
+              total: 600,
+              paid: 600,
+              vehicle: PlateVehicle.motorcycle,
+              plateDigits: '00246',
+              plateLetters: 'د هـ',
+              plateLatin: 'D E',
+              platePrefecture: '12',
+              cage: PlateCage.none,
+              brand: 'Yamaha',
+              model: 'NMAX',
+              materials: <PlateMaterialDraft>[
+                PlateMaterialDraft(
+                  goodsUuid: frenchLayer,
+                  qty: 1,
+                  role: PlateMaterialRole.plate,
+                ),
+              ],
+            ));
+            await plates.createJob(PlateJobDraft(
+              date: '2027-01-07',
+              customerName: 'كريم الشرقاوي',
+              cin: 'GH345678',
+              plateNo: '',
+              quality: PlateQuality.germanLayer,
+              total: 700,
+              paid: 0,
+              vehicle: PlateVehicle.car,
+              plateDigits: '00789',
+              plateLetters: 'ك ل',
+              plateLatin: 'K L',
+              platePrefecture: 'فاس',
+              cage: PlateCage.none,
+              brand: 'Peugeot',
+              model: '208',
+              materials: <PlateMaterialDraft>[
+                PlateMaterialDraft(
+                  goodsUuid: germanLayer,
+                  qty: 2,
+                  role: PlateMaterialRole.plate,
                 ),
               ],
             ));

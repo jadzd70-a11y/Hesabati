@@ -45,6 +45,12 @@ class GoodsItem {
   /// وحدة القياس كما تُعرض في السلع والترقيم (قطعة/علبة/متر/كغ…).
   final String unit;
 
+  /// قسم صفحة السلع: goods / plates / cages — عرض لنفس المخزون.
+  final String section;
+
+  /// نوع اللوحة المرتبط (PlateQuality.name) لهذا المنتج.
+  final String plateQuality;
+
   const GoodsItem({
     required this.uuid,
     required this.name,
@@ -63,6 +69,8 @@ class GoodsItem {
     this.supplier = '',
     this.plateRole = '',
     this.unit = 'قطعة',
+    this.section = GoodsSection.goods,
+    this.plateQuality = '',
   });
 
   bool get isOut => qty <= 0;
@@ -91,6 +99,10 @@ class GoodsItem {
       unit: (row['unit'] as String?)?.trim().isNotEmpty == true
           ? (row['unit'] as String).trim()
           : 'قطعة',
+      section: (row['section'] as String?)?.trim().isNotEmpty == true
+          ? (row['section'] as String).trim()
+          : GoodsSection.goods,
+      plateQuality: row['plate_quality'] as String? ?? '',
     );
   }
 }
@@ -264,6 +276,12 @@ class GoodsDraft {
   /// نوع الاستعمال في الترقيم (يُدار من صفحة السلع فقط).
   final String plateRole;
 
+  /// القسم المعروض (السلع / الترقيم / الكاج).
+  final String section;
+
+  /// نوع اللوحة المرتبط بالمنتج (PlateQuality.name) — للربط عبر UUID.
+  final String plateQuality;
+
   const GoodsDraft({
     required this.name,
     required this.category,
@@ -278,7 +296,25 @@ class GoodsDraft {
     this.categoryUuid = '',
     this.supplier = '',
     this.plateRole = '',
+    this.section = GoodsSection.goods,
+    this.plateQuality = '',
   });
+}
+
+/// أقسام صفحة السلع الثلاثة — واجهات عرض وتصنيف لنفس قاعدة المخزون.
+class GoodsSection {
+  const GoodsSection._();
+  static const String goods = 'goods';
+  static const String plates = 'plates';
+  static const String cages = 'cages';
+
+  static const List<String> all = <String>[goods, plates, cages];
+
+  static String label(String section) => switch (section) {
+        plates => 'الترقيم',
+        cages => 'الكاج',
+        _ => 'السلع',
+      };
 }
 
 /// أنواع استعمال السلعة في الترقيم — تُضبط من صفحة السلع فقط.
@@ -437,6 +473,7 @@ class GoodsRepository {
     String? categoryUuid,
     bool onlyLow = false,
     bool onlyOut = false,
+    String section = '',
     int limit = 300,
   }) async {
     _requireOwner();
@@ -461,6 +498,10 @@ class GoodsRepository {
           "OR (category_uuid = '' AND category IN (${List<String>.filled(ids.length, '?').join(',')})))");
       args.addAll(ids);
       args.addAll(ids.map((id) => _legacyNames[id] ?? ''));
+    }
+    if (section.isNotEmpty) {
+      where.add('section = ?');
+      args.add(section);
     }
     if (onlyOut) {
       where.add('qty <= 0');
@@ -862,6 +903,8 @@ class GoodsRepository {
       'supplier': d.supplier.trim().isEmpty ? null : d.supplier.trim(),
       'plate_role': d.plateRole.trim(),
       'unit': d.unit.trim().isEmpty ? 'قطعة' : d.unit.trim(),
+      'section': d.section.trim().isEmpty ? GoodsSection.goods : d.section.trim(),
+      'plate_quality': d.plateQuality.trim(),
       'created_at': createdAt ?? now,
       'updated_at': now,
     };

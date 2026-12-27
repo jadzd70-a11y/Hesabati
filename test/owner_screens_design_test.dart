@@ -275,4 +275,37 @@ void main() {
 
     await closeScreen(tester);
   });
+
+  testWidgets('السلع: ثلاثة أقسام (السلع/الترقيم/الكاج) لنفس المخزون', (tester) async {
+    await tester.runAsync(seedGoods);
+    await pumpScreen(tester, OwnerGoodsScreen(service: service, ownerUid: 'owner-uid'));
+
+    expect(find.byKey(const Key('goods_section_goods')), findsOneWidget);
+    expect(find.byKey(const Key('goods_section_plates')), findsOneWidget);
+    expect(find.byKey(const Key('goods_section_cages')), findsOneWidget);
+
+    // الافتراضي «السلع»: المنتجات العامة ظاهرة.
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    });
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(find.text('هاتف سامسونغ A55'), findsOneWidget);
+
+    // التبديل إلى «الترقيم» يعرض منتجات الترقيم فقط (نفس القاعدة).
+    await tester.tap(find.byKey(const Key('goods_section_plates')));
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+    });
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('هاتف سامسونغ A55'), findsNothing);
+
+    await tester.tap(find.byKey(const Key('goods_section_cages')));
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+    });
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.byKey(const Key('goods_section_cages')), findsOneWidget);
+
+    await closeScreen(tester);
+  });
 }

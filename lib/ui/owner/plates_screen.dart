@@ -5,6 +5,7 @@ import '../../core/theme.dart';
 import '../../data/app_database.dart';
 import '../../data/demo_session.dart';
 import '../../data/plate_ledger_link.dart';
+import '../../data/goods_repository.dart';
 import '../../data/plates_repository.dart';
 import '../design/adaptive.dart';
 import '../widgets.dart';
@@ -654,7 +655,10 @@ class _PlateDetailsSheetState extends State<_PlateDetailsSheet> {
   Future<void> _loadLogo() async {
     if (_job.logoUuid.isEmpty) return;
     // اللوغو منتج حقيقي من صفحة السلع (لا مكتبة منفصلة داخل الترقيم).
-    final options = await widget.repo.logoOptions();
+    final options = await widget.repo.goodsOptions(
+      section: GoodsSection.cages,
+      roles: const <String>[GoodsPlateRole.logo],
+    );
     if (!mounted) return;
     PlateStock? match;
     for (final o in options) {

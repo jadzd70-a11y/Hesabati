@@ -48,6 +48,7 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
   num _salesValue = 0;
   bool _loading = true;
   _StockFilter _filter = _StockFilter.all;
+  String _section = GoodsSection.goods;
   String? _error;
   int _seq = 0;
 
@@ -104,6 +105,7 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
         categoryUuid: _currentCategory,
         onlyLow: _filter == _StockFilter.low,
         onlyOut: _filter == _StockFilter.out,
+        section: _section,
       );
       final stats = await _repo.stats();
       final all = await _repo.list();
@@ -153,7 +155,12 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => GoodsFormSheet(repo: _repo, item: item, tree: _tree),
+      builder: (_) => GoodsFormSheet(
+        repo: _repo,
+        item: item,
+        tree: _tree,
+        initialSection: _section,
+      ),
     );
     if (saved == true) {
       await _load();
@@ -215,6 +222,15 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
     }
   }
 
+  void _switchSection(String section) {
+    if (_section == section) return;
+    setState(() {
+      _section = section;
+      _path = const <String>[];
+    });
+    _load();
+  }
+
   void _jumpTo(int index) {
     setState(() {
       _path = _path.take(index).toList(growable: false);
@@ -270,6 +286,8 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
                           _breadcrumb(c),
                           const SizedBox(height: 8),
                         ],
+                        _sectionBar(c),
+                        const SizedBox(height: 10),
                         _filterChips(c),
                         const SizedBox(height: 10),
                         if (_error != null)
@@ -297,7 +315,7 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
                                 Icon(Icons.inventory_2_rounded, size: 14, color: appGold(c)),
                                 const SizedBox(width: 5),
                                 Text(
-                                  ot('السلع', 'Articles'),
+                                  GoodsSection.label(_section),
                                   style: TextStyle(
                                       fontSize: 11.5,
                                       fontWeight: FontWeight.w900,
@@ -332,7 +350,11 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
                           _statsCard(c),
                           const SizedBox(height: 12),
                           PrimaryButton(
-                            label: OS.addProduct,
+                            label: _section == GoodsSection.plates
+                                ? ot('إضافة نوع لوحة/مادة', 'Ajouter type')
+                                : (_section == GoodsSection.cages
+                                    ? ot('إضافة نوع كاج', 'Ajouter cage')
+                                    : OS.addProduct),
                             icon: Icons.add_box_rounded,
                             onPressed: () => _openForm(),
                           ),
@@ -343,6 +365,55 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _sectionBar(BuildContext c) {
+    const entries = <(String, String, IconData)>[
+      (GoodsSection.goods, 'السلع', Icons.inventory_2_rounded),
+      (GoodsSection.plates, 'الترقيم', Icons.credit_card_rounded),
+      (GoodsSection.cages, 'الكاج', Icons.workspace_premium_rounded),
+    ];
+    return Row(
+      children: <Widget>[
+        for (final e in entries) ...<Widget>[
+          Expanded(
+            child: InkWell(
+              key: Key('goods_section_${e.$1}'),
+              borderRadius: BorderRadius.circular(12),
+              onTap: () => _switchSection(e.$1),
+              child: Container(
+                padding: const EdgeInsets.symmetric(vertical: 9),
+                decoration: BoxDecoration(
+                  color: _section == e.$1 ? appEmerald(c) : appSurface(c),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: _section == e.$1 ? appGold(c) : appBorder(c),
+                    width: _section == e.$1 ? 1.3 : 1,
+                  ),
+                ),
+                child: Column(
+                  children: <Widget>[
+                    Icon(e.$3,
+                        size: 17,
+                        color: _section == e.$1 ? kGoldLight : appMuted(c)),
+                    const SizedBox(height: 3),
+                    Text(
+                      e.$2,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w900,
+                        color: _section == e.$1 ? Colors.white : appText(c),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          if (e.$1 != GoodsSection.cages) const SizedBox(width: 8),
+        ],
+      ],
     );
   }
 

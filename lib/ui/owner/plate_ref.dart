@@ -46,8 +46,9 @@ String sanitizePlateDigits(String raw) {
   return digits.length <= 5 ? digits : digits.substring(0, 5);
 }
 
-/// أرقام اللوحة المغربية: خمسة أرقام بالضبط.
-bool isValidPlateDigits(String raw) => RegExp(r'^[0-9]{5}$').hasMatch(raw.trim());
+/// أرقام اللوحة المغربية: من 0 إلى 99999 — من رقم واحد إلى خمسة أرقام،
+/// والأصفار في البداية مسموحة (مثال: 00127) وتُحفظ كما كُتبت.
+bool isValidPlateDigits(String raw) => RegExp(r'^[0-9]{1,5}$').hasMatch(raw.trim());
 
 /// إيجاد زوج بالحرف العربي أو اللاتيني.
 PlateLetterPair? platePairFor(String value) {

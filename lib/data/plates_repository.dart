@@ -539,6 +539,9 @@ class PlateStock {
   final String imageB64;
   final String unit;
 
+  /// نوع اللوحة المرتبط بهذا المنتج (PlateQuality.name) إن وُجد.
+  final String plateQuality;
+
   const PlateStock({
     required this.goodsUuid,
     required this.name,
@@ -549,7 +552,21 @@ class PlateStock {
     required this.required,
     this.imageB64 = '',
     this.unit = 'قطعة',
+    this.plateQuality = '',
   });
+
+  PlateStock withRequired(double value) => PlateStock(
+        goodsUuid: goodsUuid,
+        name: name,
+        category: category,
+        role: role,
+        purchasePrice: purchasePrice,
+        qty: qty,
+        required: value,
+        imageB64: imageB64,
+        unit: unit,
+        plateQuality: plateQuality,
+      );
 
   /// الكمية المتبقية بعد العملية (قد تكون سالبة ⇒ نقص).
   double get after => qty - required;
@@ -1394,54 +1411,123 @@ class PlatesRepository {
     return out;
   }
 
-  /// المواد التي ستُستهلك تلقائياً من المخزون حسب **أدوار السلع** المضبوطة في
-  /// خطة المواد الكاملة من مخزون السلع: أصناف بأدوار الترقيم مع الصور والأسعار
-  /// والكميات المطلوبة والمتوفرة — مصدر واحد للبيانات (لا مخزون داخل الترقيم).
-  Future<List<PlateStock>> planMaterials({
+  /// المواد التي ستُستهلك **فقط** من المنتجات المختارة صراحةً (UUID).
+  ///
+  /// إصلاح R62: كان الاختيار السابق يتم بجلب **كل** المنتجات التي تحمل الدور
+  /// نفسه (كل منتجات «لوحة» أو كل «كاج»)، فكان اختيار «طبع قشر ألمانية» يخصم
+  /// أيضاً «طبع قشر فرنسية» رغم عدم استعماله. الآن كل خصم مرتبط بمعرّف
+  /// المنتج المختار وحده، وتُرفض أي مادة لا تطابق دورها/CV المطلوب.
+  Future<List<PlateMaterialDraft>> resolveMaterials({
     required PlateVehicle vehicle,
     required PlateCage cage,
+    String plateUuid = '',
+    String cageUuid = '',
+    String logoUuid = '',
+    List<PlateMaterialDraft> extras = const <PlateMaterialDraft>[],
   }) async {
     _requireOwner();
-    final roles = <String>[GoodsPlateRole.plate, GoodsPlateRole.extra];
+    final db = await service.database;
+    final count = plateCountFor(vehicle).toDouble();
+    final out = <PlateMaterialDraft>[];
+
+    Future<Map<String, Object?>?> row(String uuid) async {
+      if (uuid.trim().isEmpty) return null;
+      final rows = await db.query(
+        'goods_items',
+        where: 'uuid = ? AND owner_uid = ?',
+        whereArgs: <Object?>[uuid.trim(), ownerUid],
+        limit: 1,
+      );
+      return rows.isEmpty ? null : rows.first;
+    }
+
+    Future<void> addExact({
+      required String uuid,
+      required List<String> roles,
+      required String label,
+      required PlateMaterialRole role,
+    }) async {
+      if (uuid.trim().isEmpty) return;
+      final item = await row(uuid);
+      if (item == null) {
+        throw HesabatiException('$label المختارة غير موجودة في السلع');
+      }
+      final itemRole = item['plate_role'] as String? ?? '';
+      if (!roles.contains(itemRole)) {
+        throw HesabatiException('«${item['name']}» ليست من نوع $label — تحقّق من إعداد المنتج');
+      }
+      out.add(PlateMaterialDraft(goodsUuid: uuid.trim(), qty: count, role: role));
+    }
+
+    // لوحة واحدة فقط: المنتج المختار (French/German/Paint …) بعدد اللوحات.
+    await addExact(
+      uuid: plateUuid,
+      roles: const <String>[GoodsPlateRole.plate],
+      label: 'مادة اللوحة',
+      role: PlateMaterialRole.plate,
+    );
+
+    // كاج واحد فقط حسب النوع المختار.
     switch (cage) {
       case PlateCage.carNormal:
-        roles.add(GoodsPlateRole.cageCar);
+        await addExact(
+          uuid: cageUuid,
+          roles: const <String>[GoodsPlateRole.cageCar],
+          label: 'كاج السيارة',
+          role: PlateMaterialRole.cage,
+        );
       case PlateCage.motorcycleNormal:
-        roles.add(GoodsPlateRole.cageMoto);
+        await addExact(
+          uuid: cageUuid,
+          roles: const <String>[GoodsPlateRole.cageMoto],
+          label: 'كاج الدراجة',
+          role: PlateMaterialRole.cage,
+        );
       case PlateCage.logo:
-        roles.add(GoodsPlateRole.cageLogo);
+        await addExact(
+          uuid: cageUuid,
+          roles: const <String>[GoodsPlateRole.cageLogo],
+          label: 'كاج بلوغو',
+          role: PlateMaterialRole.cage,
+        );
+        await addExact(
+          uuid: logoUuid,
+          roles: const <String>[GoodsPlateRole.logo],
+          label: 'شعار الماركة',
+          role: PlateMaterialRole.logo,
+        );
       case PlateCage.none:
         break;
     }
 
-    final goods = GoodsRepository(service, ownerUid: ownerUid);
-    final items = await goods.listByPlateRoles(roles);
-    final count = plateCountFor(vehicle).toDouble();
-    final out = <PlateStock>[];
-    for (final item in items) {
-      final required = item.plateRole == GoodsPlateRole.extra ? 1.0 : count;
-      out.add(PlateStock(
-        goodsUuid: item.uuid,
-        name: item.name,
-        category: item.category,
-        role: item.plateRole,
-        purchasePrice: item.purchasePrice,
-        qty: item.qty,
-        required: required,
-        imageB64: await _mainImageB64(goods, item),
-        unit: item.unit,
+    // مواد التثبيت: فقط ما اختاره المستخدم صراحةً.
+    for (final extra in extras) {
+      if (extra.goodsUuid.trim().isEmpty || extra.qty <= 0) continue;
+      final item = await row(extra.goodsUuid);
+      if (item == null) {
+        throw const HesabatiException('مادة التثبيت المختارة غير موجودة في السلع');
+      }
+      out.add(PlateMaterialDraft(
+        goodsUuid: extra.goodsUuid.trim(),
+        qty: extra.qty,
+        role: PlateMaterialRole.extra,
       ));
     }
     return out;
   }
 
-  /// منتجات الشعارات من مخزون السلع (بدل مكتبة لوغو منفصلة داخل الترقيم).
-  Future<List<PlateStock>> logoOptions() async {
+  /// منتجات قسم معيّن (السلع/الترقيم/الكاج) بصورها وأسعارها ووحداتها،
+  /// لاختيارها صراحةً في استمارة الترقيم بالمُعرّف نفسه.
+  Future<List<PlateStock>> goodsOptions({
+    String section = '',
+    List<String> roles = const <String>[],
+  }) async {
     _requireOwner();
     final goods = GoodsRepository(service, ownerUid: ownerUid);
-    final items = await goods.listByPlateRoles(<String>[GoodsPlateRole.logo]);
+    final items = await goods.list(section: section, limit: 500);
     final out = <PlateStock>[];
     for (final item in items) {
+      if (roles.isNotEmpty && !roles.contains(item.plateRole)) continue;
       out.add(PlateStock(
         goodsUuid: item.uuid,
         name: item.name,
@@ -1452,85 +1538,8 @@ class PlatesRepository {
         required: 0,
         imageB64: await _mainImageB64(goods, item),
         unit: item.unit,
+        plateQuality: item.plateQuality,
       ));
-    }
-    return out;
-  }
-
-  /// شعار مقترح تلقائياً من منتجات السلع بحسب ماركة الزبون.
-  static PlateStock? suggestGoodsLogo({
-    required List<PlateStock> options,
-    required String brand,
-  }) {
-    if (options.isEmpty) return null;
-    final b = brand.trim().toLowerCase();
-    if (b.isNotEmpty) {
-      for (final o in options) {
-        final n = o.name.toLowerCase();
-        if (n.contains(b) || b.contains(n)) return o;
-      }
-    }
-    return options.first;
-  }
-
-  Future<String> _mainImageB64(GoodsRepository goods, GoodsItem item) async {
-    try {
-      final images = await goods.images(item.uuid);
-      if (images.isEmpty) return '';
-      final main = images.firstWhere(
-        (i) => i.uuid == item.mainImageUuid,
-        orElse: () => images.firstWhere((i) => i.isMain, orElse: () => images.first),
-      );
-      return main.dataB64;
-    } catch (_) {
-      return '';
-    }
-  }
-
-  /// صفحة السلع: لوحة + (كاج السيارة أو الدراجة بحسب المركبة) + لوغو عند اختياره
-  /// + المواد الإضافية. الكمية = عدد اللوحات (سيارة 2 / دراجة 1).
-  Future<List<PlateMaterialDraft>> resolveMaterials({
-    required PlateVehicle vehicle,
-    required PlateCage cage,
-  }) async {
-    _requireOwner();
-    final roles = <String>[GoodsPlateRole.plate, GoodsPlateRole.extra];
-    switch (cage) {
-      case PlateCage.carNormal:
-        roles.add(GoodsPlateRole.cageCar);
-      case PlateCage.motorcycleNormal:
-        roles.add(GoodsPlateRole.cageMoto);
-      case PlateCage.logo:
-        roles.add(GoodsPlateRole.cageLogo);
-      case PlateCage.none:
-        break;
-    }
-
-    final db = await service.database;
-    final marks = List<String>.filled(roles.length, '?').join(',');
-    final rows = await db.query(
-      'goods_items',
-      where: 'owner_uid = ? AND plate_role IN ($marks)',
-      whereArgs: <Object?>[ownerUid, ...roles],
-      orderBy: 'name COLLATE NOCASE ASC',
-    );
-    final count = plateCountFor(vehicle).toDouble();
-    final out = <PlateMaterialDraft>[];
-    for (final row in rows) {
-      final uuid = row['uuid'] as String? ?? '';
-      final role = row['plate_role'] as String? ?? '';
-      if (uuid.isEmpty) continue;
-      final qty = role == GoodsPlateRole.extra ? 1.0 : count;
-      final mapped = switch (role) {
-        GoodsPlateRole.plate => PlateMaterialRole.plate,
-        GoodsPlateRole.cageCar ||
-        GoodsPlateRole.cageMoto ||
-        GoodsPlateRole.cageLogo =>
-          PlateMaterialRole.cage,
-        GoodsPlateRole.logo => PlateMaterialRole.logo,
-        _ => PlateMaterialRole.extra,
-      };
-      out.add(PlateMaterialDraft(goodsUuid: uuid, qty: qty, role: mapped));
     }
     return out;
   }

@@ -9,10 +9,12 @@ import 'package:flutter/services.dart';
 import '../../core/formatters.dart';
 import '../../data/goods_repository.dart';
 import '../../data/owner_access.dart';
+import '../../data/plates_repository.dart';
 import '../design/adaptive.dart';
 import '../widgets.dart';
 import 'owner_strings.dart';
 import 'owner_widgets.dart';
+import 'plate_editor.dart';
 
 /// قائمة مسطّحة لصنف وكل فروعه (للاختيار والإظهار).
 List<GoodsCategoryNode> flattenCategories(List<GoodsCategoryNode> tree) => <GoodsCategoryNode>[
@@ -81,11 +83,16 @@ class GoodsFormSheet extends StatefulWidget {
   final GoodsRepository repo;
   final GoodsItem? item;
   final List<GoodsCategoryNode> tree;
+
+  /// القسم المفتوح حالياً في صفحة السلع (السلع/الترقيم/الكاج).
+  final String initialSection;
+
   const GoodsFormSheet({
     super.key,
     required this.repo,
     this.item,
     this.tree = const <GoodsCategoryNode>[],
+    this.initialSection = GoodsSection.goods,
   });
 
   @override
@@ -108,6 +115,8 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
   late List<GoodsCategoryNode> _tree;
   String _categoryUuid = '';
   String _plateRole = '';
+  String _section = GoodsSection.goods;
+  String _plateQuality = '';
   bool _saving = false;
   String? _error;
 
@@ -128,6 +137,13 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
     _tree = widget.tree;
     _categoryUuid = it?.categoryUuid ?? '';
     _plateRole = it?.plateRole ?? '';
+    _section = it?.section ?? widget.initialSection;
+    _plateQuality = it?.plateQuality ?? '';
+    if (it == null && _section != GoodsSection.goods && _plateRole.isEmpty) {
+      _plateRole = _section == GoodsSection.cages
+          ? GoodsPlateRole.cageCar
+          : GoodsPlateRole.plate;
+    }
     if (_tree.isEmpty) _loadTree();
   }
 
@@ -294,6 +310,41 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
               ),
             ),
             const SizedBox(height: 10),
+            Text(
+              ot('القسم', 'Section'),
+              style: TextStyle(
+                  fontSize: 11.5, fontWeight: FontWeight.w900, color: appText(context)),
+            ),
+            const SizedBox(height: 4),
+            Wrap(
+              spacing: 6,
+              children: <Widget>[
+                for (final sec in GoodsSection.all)
+                  ChoiceChip(
+                    key: Key('form_section_$sec'),
+                    label: Text(GoodsSection.label(sec),
+                        style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800)),
+                    selected: _section == sec,
+                    onSelected: (_) => setState(() {
+                      _section = sec;
+                      if (sec == GoodsSection.cages &&
+                          !_plateRole.startsWith('cage_') &&
+                          _plateRole != GoodsPlateRole.logo) {
+                        _plateRole = GoodsPlateRole.cageCar;
+                      } else if (sec == GoodsSection.plates &&
+                          (_plateRole.isEmpty ||
+                              _plateRole.startsWith('cage_') ||
+                              _plateRole == GoodsPlateRole.logo)) {
+                        _plateRole = GoodsPlateRole.plate;
+                      } else if (sec == GoodsSection.goods) {
+                        _plateRole = GoodsPlateRole.none;
+                        _plateQuality = '';
+                      }
+                    }),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 10),
             TextFormField(
               controller: _supplier,
               decoration:
@@ -332,10 +383,48 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
                         ),
                       ),
                   ],
-                  onChanged: (v) => setState(() => _plateRole = v ?? GoodsPlateRole.none),
+                  onChanged: (v) => setState(() {
+                    _plateRole = v ?? GoodsPlateRole.none;
+                    if (_plateRole != GoodsPlateRole.plate) _plateQuality = '';
+                  }),
                 ),
               ),
             ),
+            if (_plateRole == GoodsPlateRole.plate) ...<Widget>[
+              const SizedBox(height: 10),
+              InputDecorator(
+                decoration: InputDecoration(
+                  labelText: ot('نوع اللوحة المرتبط', 'Type de plaque'),
+                  isDense: true,
+                  helperText: ot(
+                    'بهذا الربط تُخصم لوحة الفرنسية فقط عند اختيارها في الترقيم.',
+                    'Lie la qualité à ce produit précis.',
+                  ),
+                  helperMaxLines: 2,
+                ),
+                child: DropdownButtonHideUnderline(
+                  child: DropdownButton<String>(
+                    key: const Key('goods_plate_quality'),
+                    value: _plateQuality,
+                    isExpanded: true,
+                    isDense: true,
+                    items: <DropdownMenuItem<String>>[
+                      const DropdownMenuItem<String>(
+                        value: '',
+                        child: Text('بلا نوع محدّد', style: TextStyle(fontSize: 12)),
+                      ),
+                      for (final q in PlateQuality.values)
+                        DropdownMenuItem<String>(
+                          value: q.name,
+                          child: Text(qualityLabelAr(q),
+                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                        ),
+                    ],
+                    onChanged: (v) => setState(() => _plateQuality = v ?? ''),
+                  ),
+                ),
+              ),
+            ],
             const SizedBox(height: 10),
             Row(
               children: <Widget>[

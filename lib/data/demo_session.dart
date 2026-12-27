@@ -98,17 +98,28 @@ class DemoSession {
     final logosSub = await goods.createCategory('شعارات ولوغوهات', parentUuid: platesRoot);
     final fixingsSub = await goods.createCategory('براغي ومواد التثبيت', parentUuid: platesRoot);
 
-    await goods.createItem(GoodsDraft(
-      name: 'لوحة معدنية مرقّمة',
-      category: 'لوحات الترقيم',
-      categoryUuid: platesSub,
-      purchasePrice: 45,
-      salePrice: 70,
-      qty: 24,
-      lowStock: 5,
-      supplier: 'المورد المركزي',
-      plateRole: GoodsPlateRole.plate,
-    ));
+    // أنواع اللوحات: كل نوع منتج مستقل بمعرّفه وصورته وسعره ومخزونه،
+    // ونوع اللوحة يُربط به عبر UUID (لا بالاسم) في استمارة الترقيم.
+    Future<String> plateType(String name, PlateQuality quality, double buy, double sell, double qty) =>
+        goods.createItem(GoodsDraft(
+          name: name,
+          category: 'لوحات الترقيم',
+          categoryUuid: platesSub,
+          purchasePrice: buy,
+          salePrice: sell,
+          qty: qty,
+          lowStock: 4,
+          supplier: 'المورد المركزي',
+          unit: 'لوحة',
+          section: GoodsSection.plates,
+          plateRole: GoodsPlateRole.plate,
+          plateQuality: quality.name,
+        ));
+
+    final frenchLayer = await plateType('طبع قشر فرنسية', PlateQuality.frenchLayer, 45, 70, 24);
+    final germanLayer = await plateType('طبع قشر ألمانية', PlateQuality.germanLayer, 58, 90, 18);
+    final frenchPaint = await plateType('صباغة فرنسية', PlateQuality.frenchPaint, 52, 80, 15);
+    final germanPaint = await plateType('صباغة ألمانية', PlateQuality.germanPaint, 65, 100, 10);
     await goods.createItem(GoodsDraft(
       name: 'كاج سيارة عادي',
       category: 'الكاج',
@@ -117,6 +128,7 @@ class DemoSession {
       salePrice: 50,
       qty: 18,
       lowStock: 4,
+      section: GoodsSection.cages,
       plateRole: GoodsPlateRole.cageCar,
     ));
     await goods.createItem(GoodsDraft(
@@ -127,6 +139,7 @@ class DemoSession {
       salePrice: 40,
       qty: 12,
       lowStock: 3,
+      section: GoodsSection.cages,
       plateRole: GoodsPlateRole.cageMoto,
     ));
     await goods.createItem(GoodsDraft(
@@ -137,6 +150,7 @@ class DemoSession {
       salePrice: 65,
       qty: 6,
       lowStock: 2,
+      section: GoodsSection.cages,
       plateRole: GoodsPlateRole.cageLogo,
     ));
     await goods.createItem(GoodsDraft(
@@ -147,6 +161,7 @@ class DemoSession {
       salePrice: 4,
       qty: 100,
       lowStock: 20,
+      section: GoodsSection.plates,
       plateRole: GoodsPlateRole.extra,
     ));
     await goods.createItem(GoodsDraft(
@@ -157,6 +172,7 @@ class DemoSession {
       salePrice: 2,
       qty: 150,
       lowStock: 30,
+      section: GoodsSection.plates,
       plateRole: GoodsPlateRole.extra,
     ));
 
@@ -170,6 +186,7 @@ class DemoSession {
         salePrice: 30,
         qty: 12,
         lowStock: 3,
+        section: GoodsSection.cages,
         plateRole: GoodsPlateRole.logo,
       ),
       images: <GoodsImageInput>[GoodsImageInput(bytes: _png(_pngGreen), mime: 'image/png')],
@@ -183,6 +200,7 @@ class DemoSession {
         salePrice: 30,
         qty: 9,
         lowStock: 3,
+        section: GoodsSection.cages,
         plateRole: GoodsPlateRole.logo,
       ),
       images: <GoodsImageInput>[GoodsImageInput(bytes: _png(_pngBlue), mime: 'image/png')],
@@ -196,22 +214,31 @@ class DemoSession {
         salePrice: 26,
         qty: 7,
         lowStock: 2,
+        section: GoodsSection.cages,
         plateRole: GoodsPlateRole.logo,
       ),
       images: <GoodsImageInput>[GoodsImageInput(bytes: _png(_pngRed), mime: 'image/png')],
     );
 
     // عمليات نموذجية (تُخصم من مخزون الذاكرة فقط).
+    // كل عملية تختار نوع لوحتها وكاجها وشعارها بمعرّف المنتج نفسه.
     final carMats = await plates.resolveMaterials(
       vehicle: PlateVehicle.car,
       cage: PlateCage.logo,
+      plateUuid: germanPaint,
+      cageUuid: (await goods.list(section: GoodsSection.cages))
+          .firstWhere((g) => g.plateRole == GoodsPlateRole.cageLogo)
+          .uuid,
+      logoUuid: dacia,
+      extras: <PlateMaterialDraft>[
+        PlateMaterialDraft(
+          goodsUuid: (await goods.list(section: GoodsSection.plates))
+              .firstWhere((g) => g.plateRole == GoodsPlateRole.extra)
+              .uuid,
+          qty: 1,
+        ),
+      ],
     );
-    // شعار Dacia مادة حقيقية من السلع مع الكاج (لوحتان).
-    carMats.add(PlateMaterialDraft(
-      goodsUuid: dacia,
-      qty: PlatesRepository.plateCountFor(PlateVehicle.car).toDouble(),
-      role: PlateMaterialRole.logo,
-    ));
     final seededCash1 = await plates.createJob(PlateJobDraft(
       date: _day(DateTime.now()),
       customerName: 'سعيد بناني',
@@ -240,6 +267,10 @@ class DemoSession {
     final motoMats = await plates.resolveMaterials(
       vehicle: PlateVehicle.motorcycle,
       cage: PlateCage.motorcycleNormal,
+      plateUuid: frenchLayer,
+      cageUuid: (await goods.list(section: GoodsSection.cages))
+          .firstWhere((g) => g.plateRole == GoodsPlateRole.cageMoto)
+          .uuid,
     );
     final seededBank = await plates.createJob(PlateJobDraft(
       date: _day(DateTime.now().subtract(const Duration(days: 2))),
@@ -265,6 +296,10 @@ class DemoSession {
     final carNormal = await plates.resolveMaterials(
       vehicle: PlateVehicle.car,
       cage: PlateCage.carNormal,
+      plateUuid: frenchPaint,
+      cageUuid: (await goods.list(section: GoodsSection.cages))
+          .firstWhere((g) => g.plateRole == GoodsPlateRole.cageCar)
+          .uuid,
     );
     final seededCash2 = await plates.createJob(PlateJobDraft(
       date: _day(DateTime.now().subtract(const Duration(days: 5))),
@@ -284,6 +319,33 @@ class DemoSession {
       model: 'Clio',
       paymentMethod: 'شيك',
       materials: carNormal,
+    ));
+
+    // عملية رابعة بلوحة ألمانية مختلفة لإظهار عدم الخلط بين الأنواع.
+    final germanMats = await plates.resolveMaterials(
+      vehicle: PlateVehicle.car,
+      cage: PlateCage.none,
+      plateUuid: germanLayer,
+    );
+    await plates.createJob(PlateJobDraft(
+      date: _day(DateTime.now().subtract(const Duration(days: 8))),
+      customerName: 'كريم الشرقاوي',
+      cin: 'GH345678',
+      phone: '0655443322',
+      plateNo: '',
+      quality: PlateQuality.germanLayer,
+      total: 950,
+      paid: 0,
+      vehicle: PlateVehicle.car,
+      plateDigits: '00127',
+      plateLetters: 'ك ل',
+      plateLatin: 'K L',
+      platePrefecture: 'فاس',
+      cage: PlateCage.none,
+      brand: 'Peugeot',
+      model: '208',
+      paymentMethod: 'نقدي',
+      materials: germanMats,
     ));
 
     // ترحيل المقبوض من عمليات التجربة إلى المحل (نقدي) والبنك (تحويل):
