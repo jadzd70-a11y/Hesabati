@@ -224,6 +224,8 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
         qty: parseAmount(_qty.text) ?? 0,
         lowStock: parseAmount(_low.text) ?? 0,
         unit: _unit.text.trim().isEmpty ? 'قطعة' : _unit.text.trim(),
+        section: _section,
+        plateQuality: _plateQuality,
         description: _desc.text,
         notes: _notes.text,
         purchaseDate: widget.item == null ? _purchaseDate.text.trim() : '',

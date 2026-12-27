@@ -355,6 +355,20 @@ class GoodsImageInput {
   const GoodsImageInput({required this.bytes, this.mime = 'image/jpeg'});
 }
 
+/// نتيجة تصحيح تصنيف المنتجات القائمة (بلا حذف أو إعادة إنشاء).
+class GoodsNormalizeResult {
+  final int movedToPlates;
+  final int movedToCages;
+  final int roleFixed;
+  const GoodsNormalizeResult({
+    this.movedToPlates = 0,
+    this.movedToCages = 0,
+    this.roleFixed = 0,
+  });
+
+  int get total => movedToPlates + movedToCages + roleFixed;
+}
+
 class GoodsStats {
   final int products;
   final double totalQty;
@@ -825,6 +839,68 @@ class GoodsRepository {
     return rows.map(GoodsItem.fromRow).toList(growable: false);
   }
 
+  /// تصحيح آمن لتصنيف المنتجات القائمة **دون إعادة إنشاء أو حذف**:
+  ///  * منتج في «السلع» وله دور ترقيم/كاج ⇒ يُنقل إلى قسمه الصحيح.
+  ///  * منتج في «الترقيم»/«الكاج» بلا دور صالح ⇒ يُضبط دوره الافتراضي.
+  /// الكميات والأسعار والصور والمعرّفات لا تُمس إطلاقاً.
+  Future<GoodsNormalizeResult> normalizeSections() async {
+    _requireOwner();
+    final db = await service.database;
+    final rows = await db.query(
+      'goods_items',
+      columns: <String>['uuid', 'section', 'plate_role'],
+      where: 'owner_uid = ?',
+      whereArgs: <Object?>[ownerUid],
+    );
+    var toPlates = 0, toCages = 0, roleFixed = 0;
+    await db.transaction((txn) async {
+      for (final r in rows) {
+        final uuid = r['uuid'] as String? ?? '';
+        var section = (r['section'] as String?) ?? GoodsSection.goods;
+        var role = (r['plate_role'] as String?) ?? '';
+        final oldSection = section;
+        final oldRole = role;
+        if (section == GoodsSection.goods && role.isNotEmpty) {
+          section = (role == GoodsPlateRole.plate || role == GoodsPlateRole.extra)
+              ? GoodsSection.plates
+              : GoodsSection.cages;
+        }
+        if (section == GoodsSection.plates &&
+            role != GoodsPlateRole.plate &&
+            role != GoodsPlateRole.extra) {
+          role = GoodsPlateRole.plate;
+        }
+        if (section == GoodsSection.cages &&
+            role != GoodsPlateRole.cageCar &&
+            role != GoodsPlateRole.cageMoto &&
+            role != GoodsPlateRole.cageLogo &&
+            role != GoodsPlateRole.logo) {
+          role = GoodsPlateRole.cageCar;
+        }
+        if (section == GoodsSection.goods) role = GoodsPlateRole.none;
+        if (section == oldSection && role == oldRole) continue;
+        await txn.update(
+          'goods_items',
+          <String, Object?>{'section': section, 'plate_role': role},
+          where: 'uuid = ? AND owner_uid = ?',
+          whereArgs: <Object?>[uuid, ownerUid],
+        );
+        if (oldSection == GoodsSection.goods && section == GoodsSection.plates) {
+          toPlates++;
+        } else if (oldSection == GoodsSection.goods && section == GoodsSection.cages) {
+          toCages++;
+        } else {
+          roleFixed++;
+        }
+      }
+    });
+    return GoodsNormalizeResult(
+      movedToPlates: toPlates,
+      movedToCages: toCages,
+      roleFixed: roleFixed,
+    );
+  }
+
   Future<GoodsStats> stats() async {
     _requireOwner();
     final db = await service.database;
@@ -886,6 +962,28 @@ class GoodsRepository {
     String? mainImageUuid,
   }) {
     final qty = d.qty;
+    // تصنيف متسق: القسم يحدّد الدور، والدور يستنتج القسم إن لم يُحدَّد.
+    var section = d.section.trim();
+    var role = d.plateRole.trim();
+    if (section.isEmpty) section = GoodsSection.goods;
+    if (section == GoodsSection.goods && role.isNotEmpty) {
+      section = (role == GoodsPlateRole.plate || role == GoodsPlateRole.extra)
+          ? GoodsSection.plates
+          : GoodsSection.cages;
+    }
+    if (section == GoodsSection.plates &&
+        role != GoodsPlateRole.plate &&
+        role != GoodsPlateRole.extra) {
+      role = GoodsPlateRole.plate;
+    }
+    if (section == GoodsSection.cages &&
+        role != GoodsPlateRole.cageCar &&
+        role != GoodsPlateRole.cageMoto &&
+        role != GoodsPlateRole.cageLogo &&
+        role != GoodsPlateRole.logo) {
+      role = GoodsPlateRole.cageCar;
+    }
+    if (section == GoodsSection.goods) role = GoodsPlateRole.none;
     return <String, Object?>{
       'uuid': uuid,
       'owner_uid': ownerUid,
@@ -901,9 +999,9 @@ class GoodsRepository {
       'main_image_uuid': mainImageUuid,
       'category_uuid': d.categoryUuid.trim(),
       'supplier': d.supplier.trim().isEmpty ? null : d.supplier.trim(),
-      'plate_role': d.plateRole.trim(),
+      'plate_role': role,
       'unit': d.unit.trim().isEmpty ? 'قطعة' : d.unit.trim(),
-      'section': d.section.trim().isEmpty ? GoodsSection.goods : d.section.trim(),
+      'section': section,
       'plate_quality': d.plateQuality.trim(),
       'created_at': createdAt ?? now,
       'updated_at': now,

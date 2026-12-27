@@ -196,9 +196,38 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
           Navigator.of(context).pop();
           await _openCategories();
         },
+        onFixSections: () async {
+          Navigator.of(context).pop();
+          await _fixSections();
+        },
         onOpenAppSettings: widget.onOpenSettings,
       ),
     );
+  }
+
+  /// تصحيح تصنيف المنتجات القائمة (بلا حذف أو إعادة إنشاء أو تغيير كميات).
+  Future<void> _fixSections() async {
+    final ok = await ownerConfirm(
+      context,
+      'سيتم تصحيح قسم المنتجات القائمة حسب «نوع الاستعمال» المسجّل لها:\n'
+      'منتجات الترقيم ⇒ قسم الترقيم، ومنتجات الكاج ⇒ قسم الكاج.\n'
+      'لا تتغيّر الكميات ولا الأسعار ولا الصور ولا المعرّفات.\nهل تريد المتابعة؟',
+    );
+    if (!ok) return;
+    try {
+      final res = await _repo.normalizeSections();
+      await _load();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(res.total == 0
+            ? 'كل المنتجات مصنّفة بشكل صحيح.'
+            : 'تم التصحيح: ${res.movedToPlates} إلى الترقيم، '
+                '${res.movedToCages} إلى الكاج، ${res.roleFixed} ضبط نوع الاستعمال.'),
+      ));
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = '$e');
+    }
   }
 
   Future<void> _openDetails(GoodsItem item) async {
@@ -311,7 +340,11 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
                             EmptyState(
                               icon: Icons.inventory_2_outlined,
                               message: _search.text.trim().isEmpty
-                                  ? ot('لا سلع في هذا الصنف بعد', 'Aucun article ici')
+                                  ? (_section == GoodsSection.plates
+                                      ? 'لا توجد منتجات في قسم الترقيم. أضف نوع لوحة أو مادة تثبيت.'
+                                      : (_section == GoodsSection.cages
+                                          ? 'لا توجد منتجات في قسم الكاج. أضف نوع كاج أو شعار ماركة.'
+                                          : ot('لا سلع في هذا الصنف بعد', 'Aucun article ici')))
                                   : OS.noResults,
                             )
                           else ...<Widget>[
@@ -877,10 +910,12 @@ enum _StockFilter { all, low, out }
 
 class _GoodsSettingsSheet extends StatelessWidget {
   final VoidCallback onOpenCategories;
+  final VoidCallback onFixSections;
   final VoidCallback? onOpenAppSettings;
 
   const _GoodsSettingsSheet({
     required this.onOpenCategories,
+    required this.onFixSections,
     this.onOpenAppSettings,
   });
 
@@ -899,6 +934,14 @@ class _GoodsSettingsSheet extends StatelessWidget {
             subtitle: ot('إضافة/تعديل/حذف ونقل السلع بين الأصناف',
                 'Ajouter, modifier, déplacer'),
             onTap: onOpenCategories,
+          ),
+          _tile(
+            c,
+            icon: Icons.auto_fix_high_rounded,
+            title: ot('تصحيح تصنيف المنتجات', 'Corriger les sections'),
+            subtitle: ot('نقل المنتجات إلى قسمها الصحيح دون فقدان المخزون',
+                'Déplacer sans perte de stock'),
+            onTap: onFixSections,
           ),
           _tile(
             c,

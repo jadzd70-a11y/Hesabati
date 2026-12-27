@@ -911,7 +911,13 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
           Text('نوع اللوحة', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w900, color: appText(c))),
           const SizedBox(height: 6),
           if (plates.isEmpty)
-            _emptyPick(c, 'لا توجد منتجات لوحات في قسم «الترقيم». أضفها من صفحة السلع.')
+            _emptyPick(
+              c,
+              'لا توجد منتجات في قسم «الترقيم».\n'
+              'افتح صفحة السلع ← تبويب «الترقيم» ← أضف منتجاً (أو عدّل منتجاً قائماً) '
+              'واختر القسم = الترقيم. إن كانت منتجاتك القديمة في «السلع» فاستعمل '
+              '«إعدادات السلع ← تصحيح تصنيف المنتجات».',
+            )
           else
             SizedBox(
               height: 118,
@@ -977,7 +983,12 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
           ),
           const SizedBox(height: 6),
           if (cages.isEmpty)
-            _emptyPick(c, 'لا توجد منتجات كاج مناسبة لهذه المركبة في قسم «الكاج».')
+            _emptyPick(
+              c,
+              'لا توجد منتجات في قسم «الكاج».\n'
+              'صفحة السلع ← تبويب «الكاج» ← أضف/عدّل منتجاً واختر القسم = الكاج '
+              'ونوع الاستعمال (كاج سيارة / دراجة / بلوغو / شعار ماركة).',
+            )
           else
             SizedBox(
               height: 118,
@@ -1011,7 +1022,11 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
               style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w900, color: appText(c))),
           const SizedBox(height: 6),
           if (_logoOptions.isEmpty)
-            _emptyPick(c, 'لا توجد شعارات في قسم «الكاج» بصفحة السلع.')
+            _emptyPick(
+              c,
+              'لا توجد شعارات في قسم «الكاج». أضف منتجاً في قسم الكاج بنوع الاستعمال '
+              '«شعار ماركة» ليظهر هنا.',
+            )
           else
             SizedBox(
               height: 86,

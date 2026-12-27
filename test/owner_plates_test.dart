@@ -2057,4 +2057,263 @@ void main() {
     expect(sanitizePlateDigits('0012345'), '00123');
     expect(sanitizePlateDigits('007'), '007');
   });
+
+  test('50) منتج جديد في قسم الترقيم (بلا نوع استعمال) يظهر فوراً كاختيار لوحة', () async {
+    await DemoSession.instance.start();
+    try {
+      final demo = DemoSession.instance;
+      final goods = demo.goods!;
+      final plates = demo.plates!;
+      final before = (await plates.goodsOptions(
+        section: GoodsSection.plates,
+        roles: const <String>[GoodsPlateRole.plate],
+      )).length;
+
+      final id = await goods.createItem(GoodsDraft(
+        name: 'طبع قشر إيطالية',
+        category: 'لوحات الترقيم',
+        purchasePrice: 70,
+        salePrice: 110,
+        qty: 5,
+        unit: 'لوحة',
+        section: GoodsSection.plates,
+      ));
+
+      final saved = await goods.get(id);
+      expect(saved!.section, GoodsSection.plates);
+      expect(saved.plateRole, GoodsPlateRole.plate); // يُضبط تلقائياً
+
+      final after = await plates.goodsOptions(
+        section: GoodsSection.plates,
+        roles: const <String>[GoodsPlateRole.plate],
+      );
+      expect(after.length, before + 1);
+      expect(after.map((o) => o.goodsUuid), contains(id));
+      expect(after.where((o) => o.goodsUuid == id), hasLength(1)); // بلا تكرار
+      expect(after.firstWhere((o) => o.goodsUuid == id).unit, 'لوحة');
+    } finally {
+      await DemoSession.instance.stop();
+    }
+  });
+
+  test('51) منتج جديد في قسم الكاج (بلا نوع استعمال) يظهر فوراً كاختيار كاج', () async {
+    await DemoSession.instance.start();
+    try {
+      final demo = DemoSession.instance;
+      final goods = demo.goods!;
+      final plates = demo.plates!;
+      final before = (await plates.goodsOptions(
+        section: GoodsSection.cages,
+        roles: const <String>[GoodsPlateRole.cageCar],
+      )).length;
+
+      final id = await goods.createItem(GoodsDraft(
+        name: 'كاج سيارة مطلي',
+        category: 'الكاج',
+        purchasePrice: 48,
+        salePrice: 75,
+        qty: 7,
+        section: GoodsSection.cages,
+      ));
+      final saved = await goods.get(id);
+      expect(saved!.section, GoodsSection.cages);
+      expect(saved.plateRole, GoodsPlateRole.cageCar);
+
+      final after = await plates.goodsOptions(
+        section: GoodsSection.cages,
+        roles: const <String>[GoodsPlateRole.cageCar],
+      );
+      expect(after.length, before + 1);
+      expect(after.map((o) => o.goodsUuid), contains(id));
+    } finally {
+      await DemoSession.instance.stop();
+    }
+  });
+
+  test('52) المنتجات القديمة المُصنَّفة خطأً تُنقل للقسم الصحيح دون تغيير البيانات', () async {
+    await DemoSession.instance.start();
+    try {
+      final demo = DemoSession.instance;
+      final goods = demo.goods!;
+      final db = await demo.service!.database;
+      final id = await goods.createItem(GoodsDraft(
+        name: 'لوحة قديمة',
+        category: 'لوحات الترقيم',
+        purchasePrice: 44,
+        salePrice: 66,
+        qty: 9,
+        unit: 'لوحة',
+      ));
+      final images = <GoodsImageInput>[
+        GoodsImageInput(bytes: <int>[1, 2, 3, 4], mime: 'image/png'),
+      ];
+      await goods.addImage(id, images.first, makeMain: true);
+      // نحاكي صفاً قديماً حُفظ في «السلع» رغم أنه منتج ترقيم.
+      await db.update(
+        'goods_items',
+        <String, Object?>{'section': 'goods', 'plate_role': GoodsPlateRole.plate},
+        where: 'uuid = ?',
+        whereArgs: <Object?>[id],
+      );
+
+      final res = await goods.normalizeSections();
+      expect(res.total, greaterThanOrEqualTo(1));
+
+      final item = await goods.get(id);
+      expect(item!.section, GoodsSection.plates);
+      expect(item.uuid, id); // نفس المعرّف
+      expect(item.qty, 9);
+      expect(item.purchasePrice, 44);
+      expect(item.salePrice, 66);
+      expect(item.unit, 'لوحة');
+      expect(await goods.images(id), hasLength(1)); // الصورة لم تُمس
+      expect((await goods.list()).where((g) => g.uuid == id), hasLength(1)); // لا تكرار
+    } finally {
+      await DemoSession.instance.stop();
+    }
+  });
+
+  test('53) لا فقدان ولا تكرار للمنتجات القديمة بعد التصحيح', () async {
+    await DemoSession.instance.start();
+    try {
+      final demo = DemoSession.instance;
+      final goods = demo.goods!;
+      final before = await goods.list();
+      final snapshot = <String, List<Object>>{
+        for (final g in before) g.uuid: <Object>[g.qty, g.purchasePrice, g.salePrice, g.unit],
+      };
+
+      await goods.normalizeSections();
+      final after = await goods.list();
+      expect(after.length, before.length);
+      expect(after.map((g) => g.uuid).toSet(), snapshot.keys.toSet());
+      for (final g in after) {
+        expect(<Object>[g.qty, g.purchasePrice, g.salePrice, g.unit], snapshot[g.uuid]);
+      }
+    } finally {
+      await DemoSession.instance.stop();
+    }
+  });
+
+  test('54) عملية كاملة بمنتج جديد تُخصم منه وحده دون المنتجات القديمة', () async {
+    await DemoSession.instance.start();
+    try {
+      final demo = DemoSession.instance;
+      final goods = demo.goods!;
+      final plates = demo.plates!;
+      final oldItems = await goods.list();
+      final oldFrench = oldItems.firstWhere(
+          (g) => g.plateQuality == PlateQuality.frenchLayer.name);
+      final oldCage = oldItems.firstWhere(
+          (g) => g.plateRole == GoodsPlateRole.cageCar);
+      final f0 = oldFrench.qty, c0 = oldCage.qty;
+
+      final newPlate = await goods.createItem(GoodsDraft(
+        name: 'طبع قشر إسبانية',
+        category: 'لوحات الترقيم',
+        purchasePrice: 60,
+        salePrice: 95,
+        qty: 4,
+        unit: 'لوحة',
+        section: GoodsSection.plates,
+        plateQuality: PlateQuality.germanPaint.name,
+      ));
+      final newCage = await goods.createItem(GoodsDraft(
+        name: 'كاج فاخر',
+        category: 'الكاج',
+        purchasePrice: 55,
+        salePrice: 85,
+        qty: 3,
+        section: GoodsSection.cages,
+        plateRole: GoodsPlateRole.cageCar,
+      ));
+
+      final options = await plates.goodsOptions(
+        section: GoodsSection.plates,
+        roles: const <String>[GoodsPlateRole.plate],
+      );
+      expect(options.map((o) => o.goodsUuid), contains(newPlate));
+      final cageOptions = await plates.goodsOptions(
+        section: GoodsSection.cages,
+        roles: const <String>[GoodsPlateRole.cageCar],
+      );
+      expect(cageOptions.map((o) => o.goodsUuid), contains(newCage));
+
+      final mats = await plates.resolveMaterials(
+        vehicle: PlateVehicle.car,
+        cage: PlateCage.carNormal,
+        plateUuid: newPlate,
+        cageUuid: newCage,
+      );
+      final id = await plates.createJob(PlateJobDraft(
+        date: '2027-10-01', customerName: 'منتج جديد', cin: 'N1', plateNo: '',
+        quality: PlateQuality.germanPaint, total: 800, paid: 0,
+        vehicle: PlateVehicle.car, plateDigits: '00012',
+        plateLetters: 'أ ب', plateLatin: 'A B', platePrefecture: '6',
+        cage: PlateCage.carNormal, materials: mats,
+      ));
+      expect((await goods.get(newPlate))!.qty, 2); // 4 - 2
+      expect((await goods.get(newCage))!.qty, 1);  // 3 - 2
+      expect((await goods.get(oldFrench.uuid))!.qty, f0); // لم تُمس
+      expect((await goods.get(oldCage.uuid))!.qty, c0);
+
+      final used = await plates.materials(id);
+      expect(used.map((m) => m.goodsUuid).toSet(), <String>{newPlate, newCage});
+
+      await plates.deleteJob(id);
+      expect((await goods.get(newPlate))!.qty, 4);
+      expect((await goods.get(newCage))!.qty, 3);
+      expect((await goods.get(oldFrench.uuid))!.qty, f0);
+      expect((await goods.get(oldCage.uuid))!.qty, c0);
+    } finally {
+      await DemoSession.instance.stop();
+    }
+  });
+
+  test('55) حفظ المنتج من النموذج يحفظ القسم ونوع اللوحة فعلياً', () async {
+    await DemoSession.instance.start();
+    try {
+      final demo = DemoSession.instance;
+      final goods = demo.goods!;
+      final id = await goods.createItem(GoodsDraft(
+        name: 'منتج اختبار النموذج',
+        category: 'لوحات الترقيم',
+        purchasePrice: 30,
+        salePrice: 50,
+        qty: 2,
+        section: GoodsSection.plates,
+        plateQuality: PlateQuality.frenchPaint.name,
+      ));
+      final saved = await goods.get(id);
+      expect(saved!.section, GoodsSection.plates);
+      expect(saved.plateQuality, PlateQuality.frenchPaint.name);
+
+      // تعديل القسم لاحقاً ينقل المنتج دون تغيير المعرّف أو الكمية.
+      await goods.updateItem(
+        id,
+        GoodsDraft(
+          name: saved.name,
+          category: 'الكاج',
+          purchasePrice: saved.purchasePrice,
+          salePrice: saved.salePrice,
+          qty: saved.qty,
+          unit: saved.unit,
+          section: GoodsSection.cages,
+          plateRole: GoodsPlateRole.cageLogo,
+        ),
+      );
+      final moved = await goods.get(id);
+      expect(moved!.section, GoodsSection.cages);
+      expect(moved.uuid, id);
+      expect(moved.qty, 2);
+      expect(moved.purchasePrice, 30);
+      final options = await demo.plates!.goodsOptions(
+        section: GoodsSection.cages,
+        roles: const <String>[GoodsPlateRole.cageLogo],
+      );
+      expect(options.map((o) => o.goodsUuid), contains(id));
+    } finally {
+      await DemoSession.instance.stop();
+    }
+  });
 }
