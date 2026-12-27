@@ -92,11 +92,6 @@ class DemoSession {
     // هيكل مخزون الترقيم: صنف رئيسي «الترقيم» ← «لوحات الترقيم» و«الكاج».
     // المنتجات حقيقية في مخزون صفحة السلع (كمية + سعر شراء + بيانات كاملة).
     await goods.ensureDefaultCategories();
-    final tree = await goods.categoryTree();
-    final materials = tree.firstWhere(
-      (n) => n.name == 'المواد الاستهلاكية',
-      orElse: () => tree.first,
-    );
     final platesRoot = await goods.createCategory('الترقيم');
     final platesSub = await goods.createCategory('لوحات الترقيم', parentUuid: platesRoot);
     final cageSub = await goods.createCategory('الكاج', parentUuid: platesRoot);

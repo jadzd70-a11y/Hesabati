@@ -1,8 +1,8 @@
 
 import 'package:flutter/material.dart';
 
-import '../../core/theme.dart';
 import '../../data/plates_repository.dart';
+import '../design/adaptive.dart';
 import 'owner_strings.dart';
 
 String qualityLabelAr(PlateQuality q) => switch (q) {
@@ -44,7 +44,7 @@ class PlateSettingsSheet extends StatefulWidget {
 class _PlateSettingsSheetState extends State<PlateSettingsSheet> {
   @override
   Widget build(BuildContext context) {
-    final c = Theme.of(context).brightness == Brightness.dark;
+    final c = context;
     return Container(
       decoration: BoxDecoration(
         color: appSurface(c),
