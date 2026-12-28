@@ -168,7 +168,7 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
     }
     if (_tree.isEmpty) _loadTree();
     _loadTypes();
-    _loadBrands();
+    if (_isCages) _loadBrands();
     if (!_isNew) _loadImages();
   }
 

@@ -1353,15 +1353,18 @@ class PlatesRepository {
     );
     final out = <String>[];
     final seen = <String>{};
+    // الماركات المعروفة بترتيبها المعتمد (Dacia/Renault أولاً)، ثم المضافة يدوياً.
     for (final name in builtinBrands(vehicle ?? PlateVehicle.car)) {
       if (seen.add(name.toLowerCase())) out.add(name);
     }
+    final extra = <String>[];
     for (final row in rows) {
       final name = (row['name'] as String? ?? '').trim();
       if (name.isEmpty) continue;
-      if (seen.add(name.toLowerCase())) out.add(name);
+      if (seen.add(name.toLowerCase())) extra.add(name);
     }
-    out.sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    extra.sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    out.addAll(extra);
     return out;
   }
 
