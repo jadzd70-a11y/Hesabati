@@ -79,6 +79,7 @@ jobs:
           import 'ui/auth/login_screen.dart';
           import 'ui/main_shell.dart';
           import 'ui/owner/goods_screen.dart';
+          import 'ui/owner/goods_forms.dart';
           import 'ui/reports/reports_screen.dart';
           import 'ui/owner/plates_screen.dart';
           import 'ui/owner/plate_editor.dart';
@@ -386,10 +387,11 @@ jobs:
               purchasePrice: 45,
               salePrice: 70,
               qty: 20,
-              unit: 'لوحة',
               section: GoodsSection.plates,
               plateRole: GoodsPlateRole.plate,
               plateQuality: PlateQuality.frenchLayer.name,
+              installPrice: 40,
+              vehicleType: 'car',
             ));
             final germanLayer = await goods.createItem(GoodsDraft(
               name: 'طبع قشر ألمانية',
@@ -398,10 +400,11 @@ jobs:
               purchasePrice: 58,
               salePrice: 90,
               qty: 14,
-              unit: 'لوحة',
               section: GoodsSection.plates,
               plateRole: GoodsPlateRole.plate,
               plateQuality: PlateQuality.germanLayer.name,
+              installPrice: 40,
+              vehicleType: 'car',
             ));
             await goods.createItem(GoodsDraft(
               name: 'صباغة فرنسية',
@@ -410,10 +413,11 @@ jobs:
               purchasePrice: 52,
               salePrice: 80,
               qty: 12,
-              unit: 'لوحة',
               section: GoodsSection.plates,
               plateRole: GoodsPlateRole.plate,
               plateQuality: PlateQuality.frenchPaint.name,
+              installPrice: 35,
+              vehicleType: 'car',
             ));
             final germanPaint = await goods.createItem(GoodsDraft(
               name: 'صباغة ألمانية',
@@ -422,10 +426,11 @@ jobs:
               purchasePrice: 65,
               salePrice: 100,
               qty: 9,
-              unit: 'لوحة',
               section: GoodsSection.plates,
               plateRole: GoodsPlateRole.plate,
               plateQuality: PlateQuality.germanPaint.name,
+              installPrice: 35,
+              vehicleType: 'car',
             ));
             final cageStock = await goods.createItem(GoodsDraft(
               name: 'كاج سيارة عادي',
@@ -436,6 +441,8 @@ jobs:
               qty: 20,
               section: GoodsSection.cages,
               plateRole: GoodsPlateRole.cageCar,
+              cageType: 'normal',
+              vehicleType: 'car',
             ));
             await goods.createItem(GoodsDraft(
               name: 'كاج دراجة عادي',
@@ -446,6 +453,21 @@ jobs:
               qty: 12,
               section: GoodsSection.cages,
               plateRole: GoodsPlateRole.cageMoto,
+              cageType: 'normal',
+              vehicleType: 'motorcycle',
+            ));
+            await goods.createItem(GoodsDraft(
+              name: 'كاج Renault',
+              category: 'الكاج',
+              categoryUuid: cagesBranch,
+              purchasePrice: 48,
+              salePrice: 75,
+              qty: 10,
+              section: GoodsSection.cages,
+              plateRole: GoodsPlateRole.cageLogo,
+              cageType: 'brand',
+              brand: 'Renault',
+              vehicleType: 'car',
             ));
 
             // عملية بمواد من المخزون لتظهر في الدفتر وملخص اللوحة.
@@ -654,6 +676,33 @@ jobs:
                     ownerUid: owner,
                     initialSection: GoodsSection.cages,
                   );
+                case 'goods_form_goods':
+                  return Scaffold(
+                    body: SafeArea(
+                      child: GoodsFormSheet(
+                        repo: GoodsRepository(svc, ownerUid: owner),
+                        initialSection: GoodsSection.goods,
+                      ),
+                    ),
+                  );
+                case 'goods_form_plates':
+                  return Scaffold(
+                    body: SafeArea(
+                      child: GoodsFormSheet(
+                        repo: GoodsRepository(svc, ownerUid: owner),
+                        initialSection: GoodsSection.plates,
+                      ),
+                    ),
+                  );
+                case 'goods_form_cages':
+                  return Scaffold(
+                    body: SafeArea(
+                      child: GoodsFormSheet(
+                        repo: GoodsRepository(svc, ownerUid: owner),
+                        initialSection: GoodsSection.cages,
+                      ),
+                    ),
+                  );
                 case 'report':
                   return ReportsScreen(
                     service: svc,
@@ -716,7 +765,7 @@ jobs:
           OB_PID=$!
           sleep 1
 
-          for screen in dashboard shop reports settings login plates plates_new goods preview demo_goods demo_goods_plates demo_goods_cages demo_plates demo_plate_form demo_report demo_shop demo_bank; do
+          for screen in dashboard shop reports settings login plates plates_new goods preview demo_goods demo_goods_plates demo_goods_cages demo_goods_form_goods demo_goods_form_plates demo_goods_form_cages demo_plates demo_plate_form demo_report demo_shop demo_bank; do
             for theme in light dark; do
               HS_SCREEN="$screen" HS_THEME="$theme" ./build/linux/x64/debug/bundle/hesabati &
               APP_PID=$!
