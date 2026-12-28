@@ -62,6 +62,10 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
   late bool _installation;
   String _method = 'نقدي';
 
+  /// أنواع اللوحات من نفس مخزون السلع (مدمجة + ما أضافه المستخدم).
+  List<PlateTypeOption> _plateTypes = const <PlateTypeOption>[];
+  String _plateTypeKey = '';
+
   String _letters = '';
   String _latin = '';
 
@@ -108,6 +112,7 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
     _quality = j?.quality ?? PlateQuality.frenchLayer;
     _date = DateTime.tryParse(j?.date ?? '') ?? DateTime.now();
     _installation = j?.installation ?? false;
+    _plateTypeKey = j?.plateType ?? '';
     _logoUuid = j?.logoUuid ?? '';
     _letters = j?.plateLetters ?? '';
     _latin = j?.plateLatin ?? '';
@@ -152,6 +157,7 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
         section: GoodsSection.plates,
         roles: const <String>[GoodsPlateRole.extra],
       );
+      final types = await widget.repo.plateTypes();
 
       // استرجاع الاختيارات من مواد العملية نفسها (UUID) عند التعديل.
       final j = _job;
@@ -171,9 +177,29 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
         }
       }
 
+      // استنتاج مفتاح النوع من الاسم المحفوظ في العملية (عند التعديل).
+      if (_plateTypeKey.isEmpty && (j?.plateType ?? '').isNotEmpty) {
+        for (final t in types) {
+          if (t.name == j!.plateType) {
+            _plateTypeKey = t.key;
+            break;
+          }
+        }
+      }
+
       // اختيار افتراضي معقول (أول منتج) بدل «لا شيء»، دون أي خصم لغير المختار.
       if (_plateUuid.isEmpty && plates.isNotEmpty) {
-        _plateUuid = _matchQuality(plates, _quality)?.goodsUuid ?? plates.first.goodsUuid;
+        PlateStock? byType;
+        if (_plateTypeKey.isNotEmpty) {
+          for (final p in plates) {
+            if (p.plateQuality == _plateTypeKey) {
+              byType = p;
+              break;
+            }
+          }
+        }
+        _plateUuid =
+            byType?.goodsUuid ?? _matchQuality(plates, _quality)?.goodsUuid ?? plates.first.goodsUuid;
       }
       if (_cage != PlateCage.none && _cageUuid.isEmpty) {
         _cageUuid = _cageCandidates(cages).isEmpty ? '' : _cageCandidates(cages).first.goodsUuid;
@@ -190,6 +216,7 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
         _cageOptions = cages;
         _logoOptions = logos;
         _extraOptions = extras;
+        _plateTypes = types;
         _loading = false;
       });
       _applyPlateQuality();
@@ -231,13 +258,59 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
   void _applyPlateQuality() {
     final p = _find(_plateOptions, _plateUuid);
     if (p != null && p.plateQuality.isNotEmpty) {
+      _plateTypeKey = p.plateQuality;
       for (final q in PlateQuality.values) {
         if (q.name == p.plateQuality) {
           _quality = q;
-          return;
+          break;
         }
       }
     }
+    if (_installation) _applyInstallSuggestion();
+  }
+
+  /// ثمن التركيب المقترح من المنتج المختار — يُستعمل فقط إن كان الحقل فارغاً.
+  void _applyInstallSuggestion() {
+    final p = _find(_plateOptions, _plateUuid);
+    if (p == null || p.installPrice <= 0) return;
+    if (_installPrice.text.trim().isEmpty) {
+      _installPrice.text = fmtNumber(p.installPrice);
+    }
+  }
+
+  String get _plateTypeName {
+    for (final t in _plateTypes) {
+      if (t.key == _plateTypeKey) return t.name;
+    }
+    final p = _find(_plateOptions, _plateUuid);
+    if (p != null && p.plateQuality.isNotEmpty) {
+      for (final t in _plateTypes) {
+        if (t.key == p.plateQuality) return t.name;
+      }
+    }
+    return _plateTypes.isEmpty ? '' : _plateTypes.first.name;
+  }
+
+  /// اختيار نوع اللوحة ديناميكياً: يحدّد المنتج المطابق بنفس نوعه (وليس بالاسم).
+  void _pickPlateType(String key) {
+    setState(() {
+      _plateTypeKey = key;
+      for (final p in _plateOptions) {
+        if (p.plateQuality == key) {
+          _plateUuid = p.goodsUuid;
+          break;
+        }
+      }
+    });
+    _refreshMaterials();
+  }
+
+  String _typeLabel(String key) {
+    for (final t in _plateTypes) {
+      if (t.key == key) return t.name;
+    }
+    final legacy = PlateQuality.parse(key);
+    return legacy == null ? key : qualityLabelAr(legacy);
   }
 
   PlateCage _cageOf(PlateStock? cage) {
@@ -281,8 +354,6 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
   PlateCage _defaultCage(PlateVehicle v) =>
       v == PlateVehicle.car ? PlateCage.carNormal : PlateCage.motorcycleNormal;
 
-  String get _plateName => _find(_plateOptions, _plateUuid)?.name ?? '';
-
   PlateStock? get _logo {
     for (final l in _logoOptions) {
       if (l.goodsUuid == _logoUuid) return l;
@@ -318,7 +389,7 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
     }
     for (final r in _resolved) {
       if (r.required > 0 && r.insufficient) {
-        out.add('${r.name}: المطلوب ${fmtNumber(r.required)} ${r.unit} · '
+        out.add('${r.name}: المطلوب ${fmtNumber(r.required)} · '
             'المتوفر ${fmtNumber(r.qty)}');
       }
     }
@@ -433,6 +504,7 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
       model: _model.text.trim(),
       installationPrice: _installation ? _num(_installPrice) : 0,
       plateCount: _count,
+      plateType: _plateTypeName,
       paymentMethod: _method,
     );
     try {
@@ -822,9 +894,7 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
                 child: InputDecorator(
                   decoration: InputDecoration(labelText: OS.quality, isDense: true),
                   child: Text(
-                    _plateName.isEmpty
-                        ? 'يُحدَّد من نوع اللوحة'
-                        : qualityLabelAr(_quality),
+                    _plateTypeName.isEmpty ? 'يُحدَّد من نوع اللوحة' : _plateTypeName,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800),
@@ -908,8 +978,28 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
             style: TextStyle(fontSize: 10.5, color: appMuted(c), height: 1.5),
           ),
           const SizedBox(height: 10),
-          Text('نوع اللوحة', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w900, color: appText(c))),
+          Text('نوع اللوحة',
+              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w900, color: appText(c))),
           const SizedBox(height: 6),
+          if (_plateTypes.isNotEmpty)
+            SizedBox(
+              height: 34,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: _plateTypes.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 6),
+                itemBuilder: (_, i) {
+                  final t = _plateTypes[i];
+                  final active = t.key == _plateTypeKey;
+                  return ChoiceChip(
+                    label: Text(t.name, style: const TextStyle(fontSize: 10)),
+                    selected: active,
+                    onSelected: (_) => _pickPlateType(t.key),
+                  );
+                },
+              ),
+            ),
+          const SizedBox(height: 8),
           if (plates.isEmpty)
             _emptyPick(
               c,
@@ -931,12 +1021,9 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
                     c,
                     stock: p,
                     active: p.goodsUuid == _plateUuid,
-                    badge: p.plateQuality.isEmpty ? null : qualityLabelAr(
-                      PlateQuality.values.firstWhere(
-                        (q) => q.name == p.plateQuality,
-                        orElse: () => _quality,
-                      ),
-                    ),
+                    badge: p.plateQuality.isEmpty
+                        ? null
+                        : _typeLabel(p.plateQuality),
                     onTap: () {
                       setState(() {
                         _plateUuid = p.goodsUuid;
@@ -1231,7 +1318,7 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
               ),
             const Spacer(),
             Text(
-              '${fmtMoney(stock.purchasePrice)} / ${stock.unit}',
+              'ثمن الشراء ${fmtMoney(stock.purchasePrice)} · متوفر ${fmtNumber(stock.qty)}',
               textDirection: TextDirection.ltr,
               style: TextStyle(
                 fontSize: 8.4,
@@ -1269,7 +1356,10 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
       title: 'خدمة التركيب',
       trailing: Switch.adaptive(
         value: _installation,
-        onChanged: (v) => setState(() => _installation = v),
+        onChanged: (v) => setState(() {
+          _installation = v;
+          if (v) _applyInstallSuggestion();
+        }),
         activeTrackColor: appEmerald(c),
       ),
       child: _installation
@@ -1489,7 +1579,7 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  '${r.category} · ${fmtMoney(r.purchasePrice)} / ${r.unit} · '
+                  '${r.category} · ${fmtMoney(r.purchasePrice)} · '
                   'المطلوب ${fmtNumber(r.required)} · المتوفر ${fmtNumber(r.qty)} · '
                   'الباقي بعد العملية ${fmtNumber(r.after)}',
                   maxLines: 2,

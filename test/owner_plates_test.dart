@@ -2316,4 +2316,270 @@ void main() {
       await DemoSession.instance.stop();
     }
   });
+
+  test('56) نوع لوحة جديد يُضاف من التطبيق ويظهر في المنتجات وفي عملية الترقيم', () async {
+    await DemoSession.instance.start();
+    try {
+      final demo = DemoSession.instance;
+      final goods = demo.goods!;
+      final plates = demo.plates!;
+
+      final type = await goods.addPlateType('طبع قشر إسبانية');
+      expect(type.builtin, isFalse);
+      final types = await goods.plateTypes();
+      expect(types.map((t) => t.name), contains('طبع قشر إسبانية'));
+      expect(types.where((t) => t.builtin), hasLength(4)); // المدمجة لم تُمس
+
+      final id = await goods.createItem(GoodsDraft(
+        name: 'طبع قشر إسبانية',
+        category: 'لوحات الترقيم',
+        purchasePrice: 60,
+        salePrice: 95,
+        qty: 6,
+        section: GoodsSection.plates,
+        plateQuality: type.key,
+        vehicleType: 'car',
+      ));
+      final options = await plates.goodsOptions(
+        section: GoodsSection.plates,
+        roles: const <String>[GoodsPlateRole.plate],
+      );
+      final opt = options.firstWhere((o) => o.goodsUuid == id);
+      expect(opt.plateQuality, type.key);
+
+      final jobId = await plates.createJob(PlateJobDraft(
+        date: '2027-10-02', customerName: 'نوع جديد', cin: 'N2', plateNo: '',
+        quality: PlateQuality.frenchLayer, total: 700, paid: 100,
+        vehicle: PlateVehicle.car, plateDigits: '00077', plateLetters: 'أ ب',
+        plateLatin: 'A B', platePrefecture: '6', cage: PlateCage.none,
+        plateType: 'طبع قشر إسبانية',
+        materials: <PlateMaterialDraft>[
+          PlateMaterialDraft(goodsUuid: id, qty: 2, role: PlateMaterialRole.plate),
+        ],
+      ));
+      final job = await plates.get(jobId);
+      expect(job!.plateType, 'طبع قشر إسبانية');
+      expect((await goods.get(id))!.qty, 4);
+
+      // النوع المخصّص يبقى بعد إعادة فتح القاعدة (صف محفوظ، لا ذكرى).
+      final reloaded = await GoodsRepository(demo.service!, ownerUid: DemoSession.demoOwnerUid)
+          .plateTypes();
+      expect(reloaded.map((t) => t.name), contains('طبع قشر إسبانية'));
+    } finally {
+      await DemoSession.instance.stop();
+    }
+  });
+
+  test('57) كاج Renault لا يختلط بكاج BMW: الخصم بمعرّف المنتج فقط', () async {
+    await DemoSession.instance.start();
+    try {
+      final demo = DemoSession.instance;
+      final goods = demo.goods!;
+      final plates = demo.plates!;
+      final renault = await goods.createItem(GoodsDraft(
+        name: 'كاج Renault',
+        category: 'الكاج',
+        purchasePrice: 45,
+        salePrice: 70,
+        qty: 10,
+        section: GoodsSection.cages,
+        plateRole: GoodsPlateRole.cageLogo,
+        cageType: 'brand',
+        brand: 'Renault',
+      ));
+      final bmw = await goods.createItem(GoodsDraft(
+        name: 'كاج BMW',
+        category: 'الكاج',
+        purchasePrice: 55,
+        salePrice: 85,
+        qty: 8,
+        section: GoodsSection.cages,
+        plateRole: GoodsPlateRole.cageLogo,
+        cageType: 'brand',
+        brand: 'BMW',
+      ));
+      expect((await goods.get(renault))!.brand, 'Renault');
+      expect((await goods.get(bmw))!.brand, 'BMW');
+
+      await plates.createJob(PlateJobDraft(
+        date: '2027-10-03', customerName: 'رينو', cin: 'N3', plateNo: '',
+        quality: PlateQuality.frenchLayer, total: 500, paid: 500,
+        vehicle: PlateVehicle.car, plateDigits: '00088', plateLetters: 'أ ب',
+        plateLatin: 'A B', platePrefecture: '6', cage: PlateCage.logo,
+        materials: <PlateMaterialDraft>[
+          PlateMaterialDraft(goodsUuid: renault, qty: 2, role: PlateMaterialRole.cage),
+        ],
+      ));
+      expect((await goods.get(renault))!.qty, 8);
+      expect((await goods.get(bmw))!.qty, 8); // لم يُمس إطلاقاً
+    } finally {
+      await DemoSession.instance.stop();
+    }
+  });
+
+  test('58) الكمية الفارغة = غير محددة: لا تُعدّ نافدة ولا تُخصم', () async {
+    await DemoSession.instance.start();
+    try {
+      final demo = DemoSession.instance;
+      final goods = demo.goods!;
+      final plates = demo.plates!;
+      final before = await goods.stats();
+      final id = await goods.createItem(GoodsDraft(
+        name: 'لوحة بلا كمية',
+        category: 'لوحات الترقيم',
+        purchasePrice: 40,
+        salePrice: 70,
+        qty: 0,
+        qtyDefined: false,
+        section: GoodsSection.plates,
+      ));
+      final item = await goods.get(id);
+      expect(item!.qtyDefined, isFalse);
+      expect(item.isUnknownQty, isTrue);
+      expect(item.isOut, isFalse); // ليست «نفدت» بل «غير محددة»
+      expect(item.isLow, isFalse);
+      final after = await goods.stats();
+      expect(after.products, before.products + 1);
+      expect(after.outOfStock, before.outOfStock); // لم تُحسب نافدة
+
+      final options = await plates.goodsOptions(
+        section: GoodsSection.plates,
+        roles: const <String>[GoodsPlateRole.plate],
+      );
+      final opt = options.firstWhere((o) => o.goodsUuid == id);
+      expect(opt.qtyDefined, isFalse);
+
+      await expectLater(
+        plates.createJob(PlateJobDraft(
+          date: '2027-10-04', customerName: 'بلا كمية', cin: 'N4', plateNo: '',
+          quality: PlateQuality.frenchLayer, total: 400, paid: 0,
+          vehicle: PlateVehicle.car, plateDigits: '00099', plateLetters: 'أ ب',
+          plateLatin: 'A B', platePrefecture: '6', cage: PlateCage.none,
+          materials: <PlateMaterialDraft>[
+            PlateMaterialDraft(goodsUuid: id, qty: 2, role: PlateMaterialRole.plate),
+          ],
+        )),
+        throwsA(predicate((e) => '$e'.contains('غير محددة'))),
+      );
+      expect((await goods.get(id))!.qty, 0);
+    } finally {
+      await DemoSession.instance.stop();
+    }
+  });
+
+  test('59) الأسعار وثمن التركيب اختيارية وتُحفظ وتظهر في الاستمارة', () async {
+    await DemoSession.instance.start();
+    try {
+      final demo = DemoSession.instance;
+      final goods = demo.goods!;
+      final plates = demo.plates!;
+      final id = await goods.createItem(GoodsDraft(
+        name: 'لوحة بلا أسعار',
+        category: 'لوحات الترقيم',
+        purchasePrice: 0,
+        salePrice: 0,
+        installPrice: 35,
+        qty: 3,
+        section: GoodsSection.plates,
+        vehicleType: 'motorcycle',
+        plateQuality: 'germanLayer',
+      ));
+      final item = await goods.get(id);
+      expect(item!.purchasePrice, 0);
+      expect(item.salePrice, 0);
+      expect(item.installPrice, 35);
+      expect(item.vehicleType, 'motorcycle');
+
+      final options = await plates.goodsOptions(
+        section: GoodsSection.plates,
+        roles: const <String>[GoodsPlateRole.plate],
+      );
+      final opt = options.firstWhere((o) => o.goodsUuid == id);
+      expect(opt.installPrice, 35);
+      expect(opt.plateQuality, 'germanLayer');
+    } finally {
+      await DemoSession.instance.stop();
+    }
+  });
+
+  test('60) تعديل منتج قائم يحافظ على UUID والكمية ولا يُنشئ نسخة', () async {
+    await DemoSession.instance.start();
+    try {
+      final demo = DemoSession.instance;
+      final goods = demo.goods!;
+      final id = await goods.createItem(GoodsDraft(
+        name: 'منتج قديم',
+        category: 'السلع',
+        purchasePrice: 20,
+        salePrice: 30,
+        qty: 5,
+      ));
+      final beforeCount = (await goods.list()).length;
+      await goods.updateItem(id, GoodsDraft(
+        name: 'منتج قديم',
+        category: 'السلع',
+        purchasePrice: 22,
+        salePrice: 33,
+        qty: 5,
+        section: GoodsSection.cages,
+        plateRole: GoodsPlateRole.cageCar,
+        cageType: 'chrome',
+        vehicleType: 'car',
+        installPrice: 12,
+      ));
+      final after = await goods.list();
+      expect(after.length, beforeCount); // بلا تكرار
+      final item = await goods.get(id);
+      expect(item!.uuid, id);
+      expect(item.section, GoodsSection.cages);
+      expect(item.cageType, 'chrome');
+      expect(item.installPrice, 12);
+      expect(item.qty, 5); // الكمية لم تتغيّر بالسالب
+      expect(await goods.purchases(), isNotEmpty); // سجل الشراء محفوظ
+    } finally {
+      await DemoSession.instance.stop();
+    }
+  });
+
+  test('61) الأسعار القديمة والكمية والصور لا تتغيّر عند تغيير نوع/قسم المنتج', () async {
+    await DemoSession.instance.start();
+    try {
+      final demo = DemoSession.instance;
+      final goods = demo.goods!;
+      final id = await goods.createItem(GoodsDraft(
+        name: 'منتج صور',
+        category: 'السلع',
+        purchasePrice: 12,
+        salePrice: 18,
+        qty: 4,
+      ), images: <GoodsImageInput>[
+        GoodsImageInput(bytes: <int>[9, 8, 7]),
+      ]);
+      final before = (await goods.get(id))!;
+      await goods.updateItem(id, GoodsDraft(
+        name: before.name,
+        category: before.category,
+        purchasePrice: before.purchasePrice,
+        salePrice: before.salePrice,
+        qty: before.qty,
+        section: GoodsSection.plates,
+        plateRole: GoodsPlateRole.plate,
+        plateQuality: 'frenchLayer',
+        vehicleType: 'car',
+      ));
+      final after = (await goods.get(id))!;
+      expect(after.uuid, before.uuid);
+      expect(after.qty, 4);
+      expect(after.purchasePrice, 12);
+      expect(after.salePrice, 18);
+      expect(await goods.images(id), hasLength(1)); // الصورة محفوظة
+      final opts = await demo.plates!.goodsOptions(
+        section: GoodsSection.plates,
+        roles: const <String>[GoodsPlateRole.plate],
+      );
+      expect(opts.map((o) => o.goodsUuid), contains(id));
+    } finally {
+      await DemoSession.instance.stop();
+    }
+  });
 }

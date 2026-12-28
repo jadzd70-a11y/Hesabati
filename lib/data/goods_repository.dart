@@ -48,8 +48,23 @@ class GoodsItem {
   /// قسم صفحة السلع: goods / plates / cages — عرض لنفس المخزون.
   final String section;
 
-  /// نوع اللوحة المرتبط (PlateQuality.name) لهذا المنتج.
+  /// نوع اللوحة المرتبط بهذا المنتج (مفتاح نوع مدمج أو نوع مخصّص).
   final String plateQuality;
+
+  /// ثمن خدمة التركيب المقترح (0 = غير محدّد).
+  final double installPrice;
+
+  /// false = الكمية غير محددة (حقل فارغ)، true = كمية حقيقية (قد تكون 0).
+  final bool qtyDefined;
+
+  /// car / motorcycle لمنتجات الترقيم والكاج.
+  final String vehicleType;
+
+  /// normal / chrome / brand لمنتجات الكاج.
+  final String cageType;
+
+  /// ماركة الكاج عند النوع «ماركات».
+  final String brand;
 
   const GoodsItem({
     required this.uuid,
@@ -71,10 +86,16 @@ class GoodsItem {
     this.unit = 'قطعة',
     this.section = GoodsSection.goods,
     this.plateQuality = '',
+    this.installPrice = 0,
+    this.qtyDefined = true,
+    this.vehicleType = '',
+    this.cageType = '',
+    this.brand = '',
   });
 
-  bool get isOut => qty <= 0;
-  bool get isLow => qty > 0 && qty <= lowStock;
+  bool get isOut => qtyDefined && qty <= 0;
+  bool get isLow => qtyDefined && qty > 0 && qty <= lowStock;
+  bool get isUnknownQty => !qtyDefined;
   double get stockValue => _r2(qty * purchasePrice);
 
   factory GoodsItem.fromRow(Map<String, Object?> row) {
@@ -103,6 +124,11 @@ class GoodsItem {
           ? (row['section'] as String).trim()
           : GoodsSection.goods,
       plateQuality: row['plate_quality'] as String? ?? '',
+      installPrice: ((row['install_price'] as num?) ?? 0).toDouble(),
+      qtyDefined: ((row['qty_defined'] as num?) ?? 1) != 0,
+      vehicleType: row['vehicle_type'] as String? ?? '',
+      cageType: row['cage_type'] as String? ?? '',
+      brand: row['brand'] as String? ?? '',
     );
   }
 }
@@ -279,8 +305,23 @@ class GoodsDraft {
   /// القسم المعروض (السلع / الترقيم / الكاج).
   final String section;
 
-  /// نوع اللوحة المرتبط بالمنتج (PlateQuality.name) — للربط عبر UUID.
+  /// نوع اللوحة المرتبط بالمنتج — مفتاح نوع (مدمج أو مخصّص).
   final String plateQuality;
+
+  /// ثمن خدمة التركيب المقترح (اختياري).
+  final double installPrice;
+
+  /// false = الكمية غير محددة (حقل فارغ).
+  final bool qtyDefined;
+
+  /// car / motorcycle / '' (للسلع العامة).
+  final String vehicleType;
+
+  /// normal / chrome / brand / '' (للسلع العامة).
+  final String cageType;
+
+  /// ماركة الكاج (اختياري، عند النوع «ماركات»).
+  final String brand;
 
   const GoodsDraft({
     required this.name,
@@ -298,6 +339,11 @@ class GoodsDraft {
     this.plateRole = '',
     this.section = GoodsSection.goods,
     this.plateQuality = '',
+    this.installPrice = 0,
+    this.qtyDefined = true,
+    this.vehicleType = '',
+    this.cageType = '',
+    this.brand = '',
   });
 }
 
@@ -353,6 +399,14 @@ class GoodsImageInput {
   final List<int> bytes;
   final String mime;
   const GoodsImageInput({required this.bytes, this.mime = 'image/jpeg'});
+}
+
+/// نوع لوحة: مفتاح + اسم معروض + هل هو مدمج.
+class PlateTypeOption {
+  final String key;
+  final String name;
+  final bool builtin;
+  const PlateTypeOption({required this.key, required this.name, required this.builtin});
 }
 
 /// نتيجة تصحيح تصنيف المنتجات القائمة (بلا حذف أو إعادة إنشاء).
@@ -518,10 +572,10 @@ class GoodsRepository {
       args.add(section);
     }
     if (onlyOut) {
-      where.add('qty <= 0');
+      where.add('qty_defined = 1 AND qty <= 0');
     }
     if (onlyLow) {
-      where.add('qty > 0 AND qty <= low_stock');
+      where.add('qty_defined = 1 AND qty > 0 AND qty <= low_stock');
     }
     final rows = await db.query(
       'goods_items',
@@ -901,14 +955,156 @@ class GoodsRepository {
     );
   }
 
+  // ---------------- أنواع اللوحات (مدمجة + مضافة من المستخدم) ----------------
+
+  /// الأنواع المدمجة الأربعة — تبقى دائماً متاحة ولا تُحذف.
+  static const List<String> builtinPlateTypeLabels = <String>[
+    'طبع قشر فرنسية',
+    'طبع قشر ألمانية',
+    'صباغة فرنسية',
+    'صباغة ألمانية',
+  ];
+
+  /// أنواع اللوحات المتاحة: المدمجة ثم ما أضافه المستخدم (مرتبة).
+  Future<List<PlateTypeOption>> plateTypes() async {
+    _requireOwner();
+    final db = await service.database;
+    final rows = await db.query(
+      'plate_types',
+      where: 'owner_uid = ?',
+      whereArgs: <Object?>[ownerUid],
+      orderBy: 'sort_order ASC, name COLLATE NOCASE ASC',
+    );
+    return <PlateTypeOption>[
+      for (var i = 0; i < builtinPlateTypeLabels.length; i++)
+        PlateTypeOption(
+          key: _builtinTypeKeys[i],
+          name: builtinPlateTypeLabels[i],
+          builtin: true,
+        ),
+      for (final r in rows)
+        PlateTypeOption(
+          key: r['key'] as String? ?? '',
+          name: r['name'] as String? ?? '',
+          builtin: false,
+        ),
+    ];
+  }
+
+  static const List<String> _builtinTypeKeys = <String>[
+    'frenchLayer',
+    'germanLayer',
+    'frenchPaint',
+    'germanPaint',
+  ];
+
+  /// إضافة نوع لوحة جديد (يظهر فوراً في استمارة السلع واستمارة الترقيم).
+  Future<PlateTypeOption> addPlateType(String name) async {
+    _requireOwner();
+    final clean = name.trim();
+    if (clean.isEmpty) throw const HesabatiException('اسم نوع اللوحة مطلوب');
+    final db = await service.database;
+    final dupe = await db.query(
+      'plate_types',
+      where: 'owner_uid = ? AND name = ? COLLATE NOCASE',
+      whereArgs: <Object?>[ownerUid, clean],
+      limit: 1,
+    );
+    if (dupe.isNotEmpty) {
+      return PlateTypeOption(
+        key: dupe.first['key'] as String? ?? '',
+        name: dupe.first['name'] as String? ?? clean,
+        builtin: false,
+      );
+    }
+    final existing = await db.query(
+      'plate_types',
+      columns: <String>['sort_order'],
+      where: 'owner_uid = ?',
+      whereArgs: <Object?>[ownerUid],
+    );
+    final next = existing.isEmpty
+        ? 0
+        : existing
+                .map((r) => ((r['sort_order'] as num?) ?? 0).toInt())
+                .reduce((a, b) => a > b ? a : b) +
+            1;
+    final uuid = uuidV4();
+    final key = 'custom_$uuid';
+    final row = <String, Object?>{
+      'uuid': uuid,
+      'owner_uid': ownerUid,
+      'key': key,
+      'name': clean,
+      'sort_order': next,
+      'created_at': DateTime.now().toIso8601String(),
+    };
+    // أنواع اللوحات محلية (لا تغيير في مخطط السحابة) — تبقى بعد إعادة التشغيل.
+    await db.insert('plate_types', row);
+    return PlateTypeOption(key: key, name: clean, builtin: false);
+  }
+
+  /// تعديل اسم نوع لوحة مخصّص (المدمج يبقى ثابتاً).
+  Future<void> renamePlateType(String key, String name) async {
+    _requireOwner();
+    final clean = name.trim();
+    if (clean.isEmpty) throw const HesabatiException('اسم نوع اللوحة مطلوب');
+    if (_builtinTypeKeys.contains(key)) {
+      throw const HesabatiException('الأنواع المدمجة لا تُعدّل');
+    }
+    final db = await service.database;
+    await db.transaction((txn) async {
+      final rows = await txn.query('plate_types',
+          where: 'key = ? AND owner_uid = ?', whereArgs: <Object?>[key, ownerUid], limit: 1);
+      if (rows.isEmpty) return;
+      await txn.update('plate_types', <String, Object?>{'name': clean},
+          where: 'key = ? AND owner_uid = ?', whereArgs: <Object?>[key, ownerUid]);
+    });
+  }
+
+  /// حذف نوع مخصّص: المنتجات تبقى كما هي (يُفرّغ ربط النوع فقط، لا حذف منتج).
+  Future<void> deletePlateType(String key) async {
+    _requireOwner();
+    if (_builtinTypeKeys.contains(key)) {
+      throw const HesabatiException('الأنواع المدمجة لا تُحذف');
+    }
+    final db = await service.database;
+    await db.transaction((txn) async {
+      final rows = await txn.query('plate_types',
+          where: 'key = ? AND owner_uid = ?', whereArgs: <Object?>[key, ownerUid], limit: 1);
+      if (rows.isEmpty) return;
+      await txn.update('goods_items', <String, Object?>{'plate_quality': ''},
+          where: 'owner_uid = ? AND plate_quality = ?', whereArgs: <Object?>[ownerUid, key]);
+      await txn.delete('plate_types',
+          where: 'key = ? AND owner_uid = ?', whereArgs: <Object?>[key, ownerUid]);
+    });
+  }
+
+  /// ماركات إضافية أضافها المستخدم لنوع مركبة (تُخزَّن مع ماركات الترقيم).
+  Future<List<String>> extraBrands(String vehicle) async {
+    _requireOwner();
+    final db = await service.database;
+    final rows = await db.query(
+      'plate_brands',
+      columns: <String>['name'],
+      where: 'owner_uid = ? AND vehicle = ?',
+      whereArgs: <Object?>[ownerUid, vehicle],
+      orderBy: 'name COLLATE NOCASE ASC',
+    );
+    return <String>[
+      for (final r in rows)
+        if ((r['name'] as String? ?? '').trim().isNotEmpty) (r['name'] as String).trim(),
+    ];
+  }
+
   Future<GoodsStats> stats() async {
     _requireOwner();
     final db = await service.database;
     final rows = await db.rawQuery(
       'SELECT COUNT(*) AS c, COALESCE(SUM(qty),0) AS q, '
       'COALESCE(SUM(qty * purchase_price),0) AS v, '
-      'SUM(CASE WHEN qty <= 0 THEN 1 ELSE 0 END) AS out_count, '
-      'SUM(CASE WHEN qty > 0 AND qty <= low_stock THEN 1 ELSE 0 END) AS low_count '
+      'SUM(CASE WHEN qty_defined = 1 AND qty <= 0 THEN 1 ELSE 0 END) AS out_count, '
+      'SUM(CASE WHEN qty_defined = 1 AND qty > 0 AND qty <= low_stock THEN 1 ELSE 0 END) AS low_count '
       'FROM goods_items WHERE owner_uid = ?',
       <Object?>[ownerUid],
     );
@@ -929,7 +1125,7 @@ class GoodsRepository {
     final db = await service.database;
     final rows = await db.query(
       'goods_items',
-      where: 'owner_uid = ? AND qty <= low_stock',
+      where: 'owner_uid = ? AND qty_defined = 1 AND qty <= low_stock',
       whereArgs: <Object?>[ownerUid],
       orderBy: 'qty ASC',
     );
@@ -948,6 +1144,9 @@ class GoodsRepository {
     }
     if (!d.qty.isFinite || d.qty < 0) {
       throw const HesabatiException('الكمية لا يمكن أن تكون سالبة');
+    }
+    if (!d.installPrice.isFinite || d.installPrice < 0) {
+      throw const HesabatiException('ثمن التركيب لا يمكن أن يكون سالباً');
     }
     if (!d.lowStock.isFinite || d.lowStock < 0) {
       throw const HesabatiException('حدّ التنبيه لا يمكن أن يكون سالباً');
@@ -991,11 +1190,12 @@ class GoodsRepository {
       'category': d.category.trim(),
       'purchase_price': _r2(d.purchasePrice),
       'sale_price': _r2(d.salePrice),
-      'qty': qty,
+      'qty': d.qtyDefined ? qty : 0,
+      'qty_defined': d.qtyDefined ? 1 : 0,
       'low_stock': d.lowStock,
       'description': (d.description == null || d.description!.trim().isEmpty) ? null : d.description!.trim(),
       'notes': (d.notes == null || d.notes!.trim().isEmpty) ? null : d.notes!.trim(),
-      'status': qty > 0 ? 'available' : 'out',
+      'status': !d.qtyDefined ? 'unknown' : (qty > 0 ? 'available' : 'out'),
       'main_image_uuid': mainImageUuid,
       'category_uuid': d.categoryUuid.trim(),
       'supplier': d.supplier.trim().isEmpty ? null : d.supplier.trim(),
@@ -1003,6 +1203,10 @@ class GoodsRepository {
       'unit': d.unit.trim().isEmpty ? 'قطعة' : d.unit.trim(),
       'section': section,
       'plate_quality': d.plateQuality.trim(),
+      'install_price': _r2(d.installPrice),
+      'vehicle_type': d.vehicleType.trim(),
+      'cage_type': d.cageType.trim(),
+      'brand': d.brand.trim(),
       'created_at': createdAt ?? now,
       'updated_at': now,
     };
@@ -1059,7 +1263,7 @@ class GoodsRepository {
         await txn.update('goods_items', <String, Object?>{'main_image_uuid': mainUuid},
             where: 'uuid = ? AND owner_uid = ?', whereArgs: <Object?>[uuid, ownerUid]);
       }
-      if (draft.qty > 0) {
+      if (draft.qtyDefined && draft.qty > 0) {
         await _insertMove(
           txn,
           goodsUuid: uuid,
@@ -1114,13 +1318,15 @@ class GoodsRepository {
         createdAt: before['created_at'] as String?,
         mainImageUuid: mainImage,
       );
-      row['qty'] = currentQty;
-      row['status'] = currentQty > 0 ? 'available' : 'out';
+      final qtyDefined = draft.qtyDefined;
+      row['qty'] = qtyDefined ? currentQty : 0;
+      row['qty_defined'] = qtyDefined ? 1 : 0;
+      row['status'] = !qtyDefined ? 'unknown' : (currentQty > 0 ? 'available' : 'out');
 
       await txn.update('goods_items', row,
           where: 'uuid = ? AND owner_uid = ?', whereArgs: <Object?>[uuid, ownerUid]);
 
-      if ((draft.qty - currentQty).abs() > 0.0001) {
+      if (qtyDefined && (draft.qty - currentQty).abs() > 0.0001) {
         await _insertMove(txn, goodsUuid: uuid, delta: _r2(draft.qty - currentQty),
             qtyAfter: draft.qty, reason: 'تعديل الكمية', now: now);
         await txn.update(

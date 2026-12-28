@@ -17,6 +17,7 @@ import '../sync/op_recorder.dart';
 import 'app_database.dart';
 import 'goods_repository.dart';
 import 'owner_access.dart';
+import 'vehicle_brands.dart';
 
 /// نوع الجودة — اختيار إجباري من أربعة فقط.
 enum PlateQuality {
@@ -139,6 +140,9 @@ class PlateJob {
   /// اللوغو المستعمل (لوحة/كاج) — فارغ = بلا لوغو.
   final String logoUuid;
 
+  /// مفتاح نوع اللوحة (نوع مدمج أو نوع أضافه المستخدم) — فارغ في العمليات القديمة.
+  final String plateType;
+
   /// تكلفة المواد المستهلكة من المخزون (لقطة وقت الحفظ).
   final double materialsCost;
 
@@ -190,6 +194,7 @@ class PlateJob {
     this.model = '',
     this.installationPrice = 0,
     this.plateCount = 1,
+    this.plateType = '',
   });
 
   /// الأرقام المعروضة: الحقل الصريح، وإلا أول مجموعة أرقام من رقم اللوحة.
@@ -241,6 +246,7 @@ class PlateJob {
       model: row['car_model'] as String? ?? '',
       installationPrice: ((row['installation_price'] as num?) ?? 0).toDouble(),
       plateCount: ((row['plate_count'] as num?) ?? 1).toInt(),
+      plateType: row['plate_type'] as String? ?? '',
     );
   }
 }
@@ -317,6 +323,9 @@ class PlateJobDraft {
   /// طريقة الدفعة الأولى (نقدي/تحويل/شيك) — تُحفظ في سجل الأداءات.
   final String paymentMethod;
 
+  /// مفتاح نوع اللوحة المختار (مدمج أو مخصّص) — يُحفظ للتقارير والعرض.
+  final String plateType;
+
   const PlateJobDraft({
     required this.date,
     required this.customerName,
@@ -343,6 +352,7 @@ class PlateJobDraft {
     this.installationPrice = 0,
     this.plateCount,
     this.paymentMethod = '',
+    this.plateType = '',
   });
 
   /// عدد اللوحات الفعلي: المحسوب تلقائياً إن لم يُحدَّد.
@@ -539,8 +549,14 @@ class PlateStock {
   final String imageB64;
   final String unit;
 
-  /// نوع اللوحة المرتبط بهذا المنتج (PlateQuality.name) إن وُجد.
+  /// نوع اللوحة المرتبط بهذا المنتج (مفتاح النوع) إن وُجد.
   final String plateQuality;
+
+  /// ثمن خدمة التركيب المقترح من المنتج (0 = غير محدد).
+  final double installPrice;
+
+  /// false = كمية غير محددة في المخزون.
+  final bool qtyDefined;
 
   const PlateStock({
     required this.goodsUuid,
@@ -553,6 +569,8 @@ class PlateStock {
     this.imageB64 = '',
     this.unit = 'قطعة',
     this.plateQuality = '',
+    this.installPrice = 0,
+    this.qtyDefined = true,
   });
 
   PlateStock withRequired(double value) => PlateStock(
@@ -566,12 +584,14 @@ class PlateStock {
         imageB64: imageB64,
         unit: unit,
         plateQuality: plateQuality,
+        installPrice: installPrice,
+        qtyDefined: qtyDefined,
       );
 
   /// الكمية المتبقية بعد العملية (قد تكون سالبة ⇒ نقص).
   double get after => qty - required;
-  bool get insufficient => after < -0.0001;
-  bool get out => qty <= 0;
+  bool get insufficient => qtyDefined && after < -0.0001;
+  bool get out => qtyDefined && qty <= 0;
   bool get low => qty > 0 && qty <= required;
   double get lineCost => purchasePrice * required;
 
@@ -776,6 +796,7 @@ class PlatesRepository {
       'installation_price': _round2(d.installationPrice),
       'plate_count': d.effectivePlateCount,
       'quality': d.quality.name,
+      'plate_type': d.plateType.trim(),
       'total': total,
       'paid': p,
       'remaining': _round2(total - p),
@@ -1245,6 +1266,12 @@ class PlatesRepository {
     final qty = ((item['qty'] as num?) ?? 0).toDouble();
     final after = _round2(qty + delta);
     final name = item['name'] as String? ?? '';
+    final defined = ((item['qty_defined'] as num?) ?? 1) != 0;
+    if (!defined && delta < 0) {
+      throw HesabatiException(
+        'الكمية غير محددة للمنتج «$name». حدّد كميته من صفحة السلع أولاً.',
+      );
+    }
     if (after < -0.0001 && !allowNegative) {
       throw HesabatiException(
         'الكمية المتوفرة من «$name» لا تكفي (المتوفر ${qty.toStringAsFixed(2)}).',
@@ -1303,20 +1330,10 @@ class PlatesRepository {
       vehicle == PlateVehicle.car ? 2 : 1;
 
   /// ماركات السيارات المعروفة (قابلة للبحث، ويُضاف إليها ما يكتبه المستخدم).
-  static const List<String> builtinCarBrands = <String>[
-    'Dacia', 'Renault', 'Peugeot', 'Citroën', 'Volkswagen', 'Mercedes',
-    'BMW', 'Audi', 'Toyota', 'Hyundai', 'Kia', 'Ford', 'Fiat', 'Skoda',
-    'Seat', 'Nissan', 'Honda', 'Mazda', 'Suzuki', 'Chevrolet', 'Opel',
-    'Mitsubishi', 'Chery', 'BYD', 'Geely', 'MG', 'Land Rover', 'Volvo',
-    'Porsche', 'Jeep', 'Lada', 'SsangYong', 'Cupra', 'Mini',
-  ];
+  static const List<String> builtinCarBrands = VehicleBrands.cars;
 
   /// ماركات الدراجات المعروفة.
-  static const List<String> builtinMotoBrands = <String>[
-    'Honda', 'Yamaha', 'Suzuki', 'Kawasaki', 'BMW', 'KTM', 'Ducati',
-    'Harley-Davidson', 'Triumph', 'Aprilia', 'Benelli', 'Sym', 'Kymco',
-    'Vespa', 'Piaggio', 'Lifan', 'Zontes', 'CFMoto', 'Keeway', 'TVS',
-  ];
+  static const List<String> builtinMotoBrands = VehicleBrands.motorcycles;
 
   static List<String> builtinBrands(PlateVehicle vehicle) =>
       vehicle == PlateVehicle.car ? builtinCarBrands : builtinMotoBrands;
@@ -1539,9 +1556,17 @@ class PlatesRepository {
         imageB64: await _mainImageB64(goods, item),
         unit: item.unit,
         plateQuality: item.plateQuality,
+        installPrice: item.installPrice,
+        qtyDefined: item.qtyDefined,
       ));
     }
     return out;
+  }
+
+  /// أنواع اللوحات المتاحة (مدمجة + ما أضافه المستخدم) — من نفس مخزون السلع.
+  Future<List<PlateTypeOption>> plateTypes() async {
+    _requireOwner();
+    return GoodsRepository(service, ownerUid: ownerUid).plateTypes();
   }
 
   /// شعار مقترح تلقائياً من منتجات السلع بحسب ماركة الزبون.

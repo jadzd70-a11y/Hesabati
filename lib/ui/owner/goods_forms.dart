@@ -7,14 +7,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/formatters.dart';
+import '../../data/app_database.dart';
 import '../../data/goods_repository.dart';
 import '../../data/owner_access.dart';
-import '../../data/plates_repository.dart';
+import '../../data/vehicle_brands.dart';
 import '../design/adaptive.dart';
 import '../widgets.dart';
 import 'owner_strings.dart';
 import 'owner_widgets.dart';
-import 'plate_editor.dart';
 
 /// قائمة مسطّحة لصنف وكل فروعه (للاختيار والإظهار).
 List<GoodsCategoryNode> flattenCategories(List<GoodsCategoryNode> tree) => <GoodsCategoryNode>[
@@ -77,7 +77,7 @@ class CategoryImage extends StatelessWidget {
   }
 }
 
-// ══════════════════════ نموذج السلعة ══════════════════════
+// ══════════════════════ نموذج السلعة (بحسب القسم) ══════════════════════
 
 class GoodsFormSheet extends StatefulWidget {
   final GoodsRepository repo;
@@ -105,20 +105,35 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
   late final TextEditingController _supplier;
   late final TextEditingController _purchase;
   late final TextEditingController _sale;
+  late final TextEditingController _install;
   late final TextEditingController _qty;
   late final TextEditingController _low;
-  late final TextEditingController _unit;
   late final TextEditingController _purchaseDate;
   late final TextEditingController _desc;
   late final TextEditingController _notes;
+
   final List<GoodsImageInput> _newImages = <GoodsImageInput>[];
+  List<GoodsImage> _images = const <GoodsImage>[];
+
   late List<GoodsCategoryNode> _tree;
   String _categoryUuid = '';
   String _plateRole = '';
   String _section = GoodsSection.goods;
   String _plateQuality = '';
+  String _vehicle = 'car';
+  String _cageType = 'normal';
+  String _brand = '';
+
+  List<PlateTypeOption> _plateTypes = const <PlateTypeOption>[];
+  List<String> _brands = const <String>[];
+
   bool _saving = false;
+  bool _loadingImages = false;
   String? _error;
+
+  bool get _isNew => widget.item == null;
+  bool get _isPlates => _section == GoodsSection.plates;
+  bool get _isCages => _section == GoodsSection.cages;
 
   @override
   void initState() {
@@ -126,11 +141,15 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
     final it = widget.item;
     _name = TextEditingController(text: it?.name ?? '');
     _supplier = TextEditingController(text: it?.supplier ?? '');
-    _purchase = TextEditingController(text: it == null ? '' : it.purchasePrice.toStringAsFixed(2));
-    _sale = TextEditingController(text: it == null ? '' : it.salePrice.toStringAsFixed(2));
-    _qty = TextEditingController(text: it == null ? '' : fmtNumber(it.qty));
+    _purchase = TextEditingController(
+        text: (it == null || it.purchasePrice == 0) ? '' : it.purchasePrice.toStringAsFixed(2));
+    _sale = TextEditingController(
+        text: (it == null || it.salePrice == 0) ? '' : it.salePrice.toStringAsFixed(2));
+    _install = TextEditingController(
+        text: (it == null || it.installPrice == 0) ? '' : it.installPrice.toStringAsFixed(2));
+    _qty = TextEditingController(
+        text: (it == null || !it.qtyDefined) ? '' : fmtNumber(it.qty));
     _low = TextEditingController(text: it == null ? '1' : fmtNumber(it.lowStock));
-    _unit = TextEditingController(text: (it?.unit.trim().isNotEmpty ?? false) ? it!.unit : 'قطعة');
     _purchaseDate = TextEditingController(text: isoDate(DateTime.now()));
     _desc = TextEditingController(text: it?.description ?? '');
     _notes = TextEditingController(text: it?.notes ?? '');
@@ -139,12 +158,18 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
     _plateRole = it?.plateRole ?? '';
     _section = it?.section ?? widget.initialSection;
     _plateQuality = it?.plateQuality ?? '';
+    _vehicle = (it?.vehicleType.trim().isNotEmpty ?? false) ? it!.vehicleType : 'car';
+    _cageType = (it?.cageType.trim().isNotEmpty ?? false) ? it!.cageType : 'normal';
+    _brand = it?.brand ?? '';
     if (it == null && _section != GoodsSection.goods && _plateRole.isEmpty) {
       _plateRole = _section == GoodsSection.cages
-          ? GoodsPlateRole.cageCar
+          ? (_vehicle == 'motorcycle' ? GoodsPlateRole.cageMoto : GoodsPlateRole.cageCar)
           : GoodsPlateRole.plate;
     }
     if (_tree.isEmpty) _loadTree();
+    _loadTypes();
+    _loadBrands();
+    if (!_isNew) _loadImages();
   }
 
   @override
@@ -153,9 +178,9 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
     _supplier.dispose();
     _purchase.dispose();
     _sale.dispose();
+    _install.dispose();
     _qty.dispose();
     _low.dispose();
-    _unit.dispose();
     _purchaseDate.dispose();
     _desc.dispose();
     _notes.dispose();
@@ -173,6 +198,39 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
     }
   }
 
+  Future<void> _loadTypes() async {
+    try {
+      final types = await widget.repo.plateTypes();
+      if (!mounted) return;
+      setState(() {
+        _plateTypes = types;
+        if (_plateQuality.isEmpty && types.isNotEmpty && _isNew && _isPlates) {
+          _plateQuality = types.first.key;
+        }
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _loadBrands() async {
+    try {
+      final brands = await VehicleBrandsRefresh.load(widget.repo, _vehicle);
+      if (!mounted) return;
+      setState(() => _brands = brands);
+    } catch (_) {}
+  }
+
+  Future<void> _loadImages() async {
+    setState(() => _loadingImages = true);
+    try {
+      final imgs = await widget.repo.images(widget.item!.uuid);
+      if (!mounted) return;
+      setState(() => _images = imgs);
+    } catch (_) {
+    } finally {
+      if (mounted) setState(() => _loadingImages = false);
+    }
+  }
+
   String get _categoryName {
     for (final node in flattenCategories(_tree)) {
       if (node.uuid == _categoryUuid) return node.name;
@@ -180,7 +238,22 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
     return widget.item?.category ?? '';
   }
 
+  String get _typeName {
+    for (final t in _plateTypes) {
+      if (t.key == _plateQuality) return t.name;
+    }
+    return _plateQuality;
+  }
+
+  int get _imageCount => _images.length + _newImages.length;
+
   Future<void> _pickImages() async {
+    if (_imageCount >= GoodsRepository.maxImagesPerItem) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('الحد الأقصى ${GoodsRepository.maxImagesPerItem} صور للمنتج'),
+      ));
+      return;
+    }
     try {
       final result = await FilePicker.pickFiles(type: FileType.image);
       if (result.isEmpty) return;
@@ -196,6 +269,10 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
           );
           continue;
         }
+        if (_images.length + _newImages.length + picked.length >=
+            GoodsRepository.maxImagesPerItem) {
+          break;
+        }
         picked.add(GoodsImageInput(bytes: bytes));
       }
       if (!mounted) return;
@@ -206,6 +283,32 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
     }
   }
 
+  Future<void> _removeExistingImage(GoodsImage img) async {
+    final ok = await _confirm('حذف هذه الصورة من المنتج؟');
+    if (!ok) return;
+    try {
+      await widget.repo.deleteImage(img.uuid);
+      await _loadImages();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = '$e');
+    }
+  }
+
+  Future<bool> _confirm(String text) async {
+    final out = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        content: Text(text, style: const TextStyle(fontSize: 13, height: 1.6)),
+        actions: <Widget>[
+          TextButton(onPressed: () => Navigator.of(c).pop(false), child: const Text('إلغاء')),
+          TextButton(onPressed: () => Navigator.of(c).pop(true), child: const Text('تأكيد')),
+        ],
+      ),
+    );
+    return out ?? false;
+  }
+
   Future<void> _save() async {
     if (!(_form.currentState?.validate() ?? false)) return;
     setState(() {
@@ -213,6 +316,7 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
       _error = null;
     });
     try {
+      final qtyText = _qty.text.trim();
       final draft = GoodsDraft(
         name: _name.text.trim(),
         category: _categoryName,
@@ -221,33 +325,61 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
         plateRole: _plateRole,
         purchasePrice: parseAmount(_purchase.text) ?? 0,
         salePrice: parseAmount(_sale.text) ?? 0,
-        qty: parseAmount(_qty.text) ?? 0,
+        installPrice: parseAmount(_install.text) ?? 0,
+        qty: parseAmount(qtyText) ?? 0,
+        qtyDefined: qtyText.isNotEmpty,
         lowStock: parseAmount(_low.text) ?? 0,
-        unit: _unit.text.trim().isEmpty ? 'قطعة' : _unit.text.trim(),
         section: _section,
         plateQuality: _plateQuality,
+        vehicleType: _section == GoodsSection.goods ? '' : _vehicle,
+        cageType: _isCages ? _cageType : '',
+        brand: _isCages && _cageType == 'brand' ? _brand : '',
         description: _desc.text,
         notes: _notes.text,
-        purchaseDate: widget.item == null ? _purchaseDate.text.trim() : '',
+        purchaseDate: _isNew ? _purchaseDate.text.trim() : '',
       );
-      if (widget.item == null) {
+      if (_isNew) {
         await widget.repo.createItem(draft, images: _newImages);
       } else {
         await widget.repo.updateItem(widget.item!.uuid, draft);
-        for (final img in _newImages) {
-          await widget.repo.addImage(widget.item!.uuid, img,
-              makeMain: widget.item!.mainImageUuid == null);
+        for (var i = 0; i < _newImages.length; i++) {
+          await widget.repo.addImage(widget.item!.uuid, _newImages[i],
+              makeMain: _images.isEmpty && i == 0);
         }
       }
       if (!mounted) return;
       Navigator.of(context).pop(true);
     } on OwnerDeniedException catch (e) {
       setState(() => _error = e.message);
+    } on HesabatiException catch (e) {
+      setState(() => _error = e.message);
     } catch (e) {
-      setState(() => _error = e.toString());
+      setState(() => _error = '$e');
     } finally {
       if (mounted) setState(() => _saving = false);
     }
+  }
+
+  Future<void> _openTypesManager() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => PlateTypesSheet(repo: widget.repo),
+    );
+    await _loadTypes();
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _pickBrand() async {
+    final out = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _BrandPickerSheet(brands: _brands),
+    );
+    if (out == null || !mounted) return;
+    setState(() => _brand = out);
   }
 
   @override
@@ -255,354 +387,745 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
     final c = context;
     final flat = flattenCategories(_tree);
     return OwnerSheet(
-      title: widget.item == null ? OS.newProduct : OS.editProduct,
+      title: _isNew
+          ? (_isPlates
+              ? 'إضافة لوحة'
+              : _isCages
+                  ? 'إضافة كاج'
+                  : 'إضافة منتج')
+          : OS.editProduct,
       child: Form(
         key: _form,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            TextFormField(
-              controller: _name,
-              decoration: InputDecoration(labelText: OS.productName, isDense: true),
-              validator: (v) => (v == null || v.trim().isEmpty) ? OS.requiredField : null,
+            _sectionChips(c),
+            const SizedBox(height: 12),
+            _field(
+              _name,
+              _isPlates ? 'اسم نوع اللوحة' : (_isCages ? 'اسم الكاج' : OS.productName),
+              required: true,
             ),
+            if (_isPlates) ...<Widget>[
+              const SizedBox(height: 10),
+              _plateTypeField(c),
+              const SizedBox(height: 10),
+              _vehicleField(c),
+              const SizedBox(height: 10),
+              _usageField(c),
+            ],
+            if (_isCages) ...<Widget>[
+              const SizedBox(height: 10),
+              _cageTypeField(c),
+              if (_cageType == 'brand') ...<Widget>[
+                const SizedBox(height: 10),
+                _brandField(c),
+              ],
+              const SizedBox(height: 10),
+              _vehicleField(c),
+              const SizedBox(height: 10),
+              _usageField(c),
+            ],
+            if (!_isPlates && !_isCages) ...<Widget>[
+              const SizedBox(height: 10),
+              _categoryField(c, flat),
+            ],
             const SizedBox(height: 10),
-            InputDecorator(
-              decoration: InputDecoration(
-                labelText: ot('الصنف / الفرع', 'Catégorie'),
-                isDense: true,
-                suffixIcon: IconButton(
-                  tooltip: ot('إدارة الأصناف', 'Gérer'),
-                  onPressed: () async {
-                    await showModalBottomSheet<void>(
-                      context: context,
-                      isScrollControlled: true,
-                      backgroundColor: Colors.transparent,
-                      builder: (_) => GoodsCategoriesSheet(repo: widget.repo),
-                    );
-                    await _loadTree();
-                  },
-                  icon: const Icon(Icons.account_tree_rounded, size: 18),
-                ),
-              ),
-              child: DropdownButtonHideUnderline(
-                child: DropdownButton<String>(
-                  value: _categoryUuid.isEmpty ? '' : _categoryUuid,
-                  isExpanded: true,
-                  isDense: true,
-                  items: <DropdownMenuItem<String>>[
-                    DropdownMenuItem<String>(
-                      value: '',
-                      child: Text(ot('بلا صنف', 'Sans catégorie'),
-                          style: TextStyle(fontSize: 12, color: appMuted(c))),
-                    ),
-                    for (final node in flat)
-                      DropdownMenuItem<String>(
-                        value: node.uuid,
-                        child: Text(
-                          '${'— ' * categoryDepth(flat, node.uuid)}${node.name}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                  ],
-                  onChanged: (v) => setState(() => _categoryUuid = v ?? ''),
-                ),
-              ),
-            ),
+            _field(_supplier, 'المورّد'),
             const SizedBox(height: 10),
-            Text(
-              ot('القسم', 'Section'),
-              style: TextStyle(
-                  fontSize: 11.5, fontWeight: FontWeight.w900, color: appText(context)),
-            ),
-            const SizedBox(height: 4),
-            Wrap(
-              spacing: 6,
+            Row(
               children: <Widget>[
-                for (final sec in GoodsSection.all)
-                  ChoiceChip(
-                    key: Key('form_section_$sec'),
-                    label: Text(GoodsSection.label(sec),
-                        style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800)),
-                    selected: _section == sec,
-                    onSelected: (_) => setState(() {
-                      _section = sec;
-                      if (sec == GoodsSection.cages &&
-                          !_plateRole.startsWith('cage_') &&
-                          _plateRole != GoodsPlateRole.logo) {
-                        _plateRole = GoodsPlateRole.cageCar;
-                      } else if (sec == GoodsSection.plates &&
-                          (_plateRole.isEmpty ||
-                              _plateRole.startsWith('cage_') ||
-                              _plateRole == GoodsPlateRole.logo)) {
-                        _plateRole = GoodsPlateRole.plate;
-                      } else if (sec == GoodsSection.goods) {
-                        _plateRole = GoodsPlateRole.none;
-                        _plateQuality = '';
-                      }
-                    }),
-                  ),
+                Expanded(child: _moneyField(_purchase, 'ثمن الشراء (DH)')),
+                const SizedBox(width: 8),
+                Expanded(child: _moneyField(_sale, 'ثمن البيع (DH)')),
               ],
             ),
-            const SizedBox(height: 10),
-            TextFormField(
-              controller: _supplier,
-              decoration:
-                  InputDecoration(labelText: ot('المورّد', 'Fournisseur'), isDense: true),
-            ),
-            const SizedBox(height: 10),
-            InputDecorator(
-              decoration: InputDecoration(
-                labelText: ot('نوع الاستعمال في الترقيم', 'Usage plaques'),
-                isDense: true,
-                helperText: ot(
-                  'يُستهلك تلقائياً عند تسجيل عملية ترقيم حسب المركبة والكاج.',
-                  'Consommé automatiquement selon véhicule et cage.',
-                ),
-                helperMaxLines: 2,
-              ),
-              child: DropdownButtonHideUnderline(
-                child: DropdownButton<String>(
-                  value: GoodsPlateRole.all.contains(_plateRole) ? _plateRole : GoodsPlateRole.none,
-                  isExpanded: true,
-                  isDense: true,
-                  items: <DropdownMenuItem<String>>[
-                    DropdownMenuItem<String>(
-                      value: GoodsPlateRole.none,
-                      child: Text(
-                        'غير مخصّصة للترقيم',
-                        style: TextStyle(fontSize: 12, color: appMuted(c)),
-                      ),
-                    ),
-                    for (final role in GoodsPlateRole.all)
-                      DropdownMenuItem<String>(
-                        value: role,
-                        child: Text(
-                          GoodsPlateRole.label(role),
-                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                  ],
-                  onChanged: (v) => setState(() {
-                    _plateRole = v ?? GoodsPlateRole.none;
-                    if (_plateRole != GoodsPlateRole.plate) _plateQuality = '';
-                  }),
-                ),
-              ),
-            ),
-            if (_plateRole == GoodsPlateRole.plate) ...<Widget>[
+            if (_isPlates) ...<Widget>[
               const SizedBox(height: 10),
-              InputDecorator(
-                decoration: InputDecoration(
-                  labelText: ot('نوع اللوحة المرتبط', 'Type de plaque'),
-                  isDense: true,
-                  helperText: ot(
-                    'بهذا الربط تُخصم لوحة الفرنسية فقط عند اختيارها في الترقيم.',
-                    'Lie la qualité à ce produit précis.',
-                  ),
-                  helperMaxLines: 2,
-                ),
-                child: DropdownButtonHideUnderline(
-                  child: DropdownButton<String>(
-                    key: const Key('goods_plate_quality'),
-                    value: _plateQuality,
-                    isExpanded: true,
-                    isDense: true,
-                    items: <DropdownMenuItem<String>>[
-                      const DropdownMenuItem<String>(
-                        value: '',
-                        child: Text('بلا نوع محدّد', style: TextStyle(fontSize: 12)),
-                      ),
-                      for (final q in PlateQuality.values)
-                        DropdownMenuItem<String>(
-                          value: q.name,
-                          child: Text(qualityLabelAr(q),
-                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
-                        ),
-                    ],
-                    onChanged: (v) => setState(() => _plateQuality = v ?? ''),
-                  ),
-                ),
-              ),
+              _moneyField(_install, 'ثمن التركيب (DH)'),
             ],
             const SizedBox(height: 10),
             Row(
               children: <Widget>[
-                Expanded(
-                  child: TextFormField(
-                    controller: _purchase,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    inputFormatters: <TextInputFormatter>[westernDigitsInputFormatter],
-                    textDirection: TextDirection.ltr,
-                    decoration: InputDecoration(
-                        labelText: OS.purchasePrice, suffixText: 'DH', isDense: true),
-                    validator: (v) => (parseAmount(v ?? '') ?? -1) < 0 ? OS.requiredField : null,
-                  ),
-                ),
+                Expanded(child: _qtyField(c)),
                 const SizedBox(width: 8),
-                Expanded(
-                  child: TextFormField(
-                    controller: _sale,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    inputFormatters: <TextInputFormatter>[westernDigitsInputFormatter],
-                    textDirection: TextDirection.ltr,
-                    decoration: InputDecoration(
-                        labelText: ot('ثمن البيع (مرجعي)', 'Prix vente (réf.)'),
-                        suffixText: 'DH',
-                        isDense: true),
-                    validator: (v) => (parseAmount(v ?? '') ?? -1) < 0 ? OS.requiredField : null,
-                  ),
-                ),
+                Expanded(child: _numField(_low, OS.lowStockAlert)),
               ],
             ),
             const SizedBox(height: 10),
-            Row(
-              children: <Widget>[
-                Expanded(
-                  flex: 2,
-                  child: TextFormField(
-                    controller: _unit,
-                    textInputAction: TextInputAction.next,
-                    decoration: InputDecoration(
-                        labelText: ot('وحدة القياس', 'Unité'),
-                        hintText: ot('قطعة، علبة، متر…', 'pièce, boîte, m…'),
-                        isDense: true),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  flex: 3,
-                  child: Wrap(
-                    spacing: 6,
-                    children: <Widget>[
-                      for (final u in const <String>['قطعة', 'علبة', 'متر', 'كغ', 'زوج'])
-                        ActionChip(
-                          label: Text(u, style: const TextStyle(fontSize: 10)),
-                          visualDensity: VisualDensity.compact,
-                          onPressed: () => setState(() => _unit.text = u),
-                        ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: TextFormField(
-                    controller: _qty,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    inputFormatters: <TextInputFormatter>[westernDigitsInputFormatter],
-                    textDirection: TextDirection.ltr,
-                    decoration: InputDecoration(labelText: OS.qty, isDense: true),
-                    validator: (v) => (parseAmount(v ?? '') ?? -1) < 0 ? OS.requiredField : null,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: TextFormField(
-                    controller: _low,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    inputFormatters: <TextInputFormatter>[westernDigitsInputFormatter],
-                    textDirection: TextDirection.ltr,
-                    decoration: InputDecoration(labelText: OS.lowStockAlert, isDense: true),
-                  ),
-                ),
-              ],
-            ),
-            if (widget.item == null) ...<Widget>[
-              const SizedBox(height: 10),
-              TextFormField(
-                controller: _purchaseDate,
-                textDirection: TextDirection.ltr,
-                decoration: InputDecoration(
-                    labelText: ot('تاريخ الشراء', "Date d'achat"), isDense: true),
-                onTap: () async {
-                  final picked = await showDatePicker(
-                    context: context,
-                    initialDate: DateTime.now(),
-                    firstDate: DateTime(2000),
-                    lastDate: DateTime(2100),
-                  );
-                  if (picked != null) _purchaseDate.text = isoDate(picked);
-                },
-                readOnly: true,
-              ),
-            ],
-            const SizedBox(height: 10),
-            TextFormField(
-              controller: _desc,
-              maxLines: 2,
-              decoration: InputDecoration(labelText: OS.description, isDense: true),
-            ),
-            const SizedBox(height: 10),
-            TextFormField(
-              controller: _notes,
-              maxLines: 2,
-              decoration: InputDecoration(labelText: OS.notes, isDense: true),
-            ),
+            if (_isNew) _dateField(c),
+            if (_isNew) const SizedBox(height: 10),
+            _descriptionFields(),
             const SizedBox(height: 14),
-            Row(
-              children: <Widget>[
-                Expanded(child: ownerLabel(c, '${OS.images} (${_newImages.length})')),
-                TextButton.icon(
-                  onPressed: _pickImages,
-                  icon: const Icon(Icons.add_photo_alternate_rounded, size: 18),
-                  label: Text(OS.addImages, style: const TextStyle(fontSize: 11.5)),
-                ),
-              ],
-            ),
-            if (_newImages.isNotEmpty)
-              SizedBox(
-                height: 64,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  itemCount: _newImages.length,
-                  separatorBuilder: (_, __) => const SizedBox(width: 6),
-                  itemBuilder: (_, i) => Stack(
-                    children: <Widget>[
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(10),
-                        child: Image.memory(
-                          Uint8List.fromList(_newImages[i].bytes),
-                          width: 64,
-                          height: 64,
-                          fit: BoxFit.cover,
-                        ),
-                      ),
-                      Positioned(
-                        top: 2,
-                        right: 2,
-                        child: GestureDetector(
-                          onTap: () => setState(() => _newImages.removeAt(i)),
-                          child: Container(
-                            decoration: const BoxDecoration(
-                              color: Color(0xCC000000),
-                              shape: BoxShape.circle,
-                            ),
-                            child: const Icon(Icons.close_rounded, size: 14, color: Colors.white),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
+            _imagesSection(c),
             if (_error != null) ...<Widget>[
               const SizedBox(height: 10),
               Text(_error!, style: TextStyle(color: appBad(c), fontSize: 12)),
             ],
             const SizedBox(height: 16),
             PrimaryButton(
-              label: _saving ? '…' : ot('حفظ', 'Enregistrer'),
+              label: _saving ? '…' : 'حفظ',
               icon: Icons.save_rounded,
               onPressed: _saving ? null : _save,
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _sectionChips(BuildContext c) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        ownerLabel(c, 'القسم'),
+        const SizedBox(height: 4),
+        Wrap(
+          spacing: 6,
+          children: <Widget>[
+            for (final sec in GoodsSection.all)
+              ChoiceChip(
+                key: Key('form_section_$sec'),
+                label: Text(GoodsSection.label(sec),
+                    style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800)),
+                selected: _section == sec,
+                onSelected: (_) => setState(() {
+                  _section = sec;
+                  if (sec == GoodsSection.plates) {
+                    _plateRole = GoodsPlateRole.plate;
+                    _plateQuality = _plateTypes.isEmpty
+                        ? ''
+                        : (_plateQuality.isEmpty ? _plateTypes.first.key : _plateQuality);
+                  } else if (sec == GoodsSection.cages) {
+                    _plateRole = PlateRoleFor.vehicle(_vehicle, _cageType, _brand);
+                    _plateQuality = '';
+                  } else {
+                    _plateRole = GoodsPlateRole.none;
+                    _plateQuality = '';
+                  }
+                }),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _plateTypeField(BuildContext c) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            Expanded(child: ownerLabel(c, 'نوعية اللوحة')),
+            TextButton.icon(
+              onPressed: _openTypesManager,
+              icon: const Icon(Icons.tune_rounded, size: 16),
+              label: const Text('إدارة الأنواع', style: TextStyle(fontSize: 10.5)),
+            ),
+          ],
+        ),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: <Widget>[
+            for (final t in _plateTypes)
+              ChoiceChip(
+                label: Text(t.name, style: const TextStyle(fontSize: 10.5)),
+                selected: _plateQuality == t.key,
+                onSelected: (_) => setState(() {
+                  _plateQuality = t.key;
+                  if (_name.text.trim().isEmpty) _name.text = t.name;
+                }),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _vehicleField(BuildContext c) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        ownerLabel(c, 'نوع المركبة'),
+        const SizedBox(height: 4),
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: ChoiceChip(
+                label: const Text('سيارة', style: TextStyle(fontSize: 11)),
+                selected: _vehicle == 'car',
+                onSelected: (_) => setState(() {
+                  _vehicle = 'car';
+                  _loadBrands();
+                  if (_isCages) _plateRole = PlateRoleFor.vehicle(_vehicle, _cageType, _brand);
+                }),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: ChoiceChip(
+                label: const Text('دراجة', style: TextStyle(fontSize: 11)),
+                selected: _vehicle == 'motorcycle',
+                onSelected: (_) => setState(() {
+                  _vehicle = 'motorcycle';
+                  _brand = '';
+                  _loadBrands();
+                  if (_isCages) _plateRole = PlateRoleFor.vehicle(_vehicle, _cageType, _brand);
+                }),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _cageTypeField(BuildContext c) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        ownerLabel(c, 'نوع الكاج'),
+        const SizedBox(height: 4),
+        Wrap(
+          spacing: 6,
+          children: <Widget>[
+            for (final t in const <List<String>>[
+              <String>['normal', 'عادي'],
+              <String>['chrome', 'كرومي'],
+              <String>['brand', 'ماركات'],
+            ])
+              ChoiceChip(
+                label: Text(t[1], style: const TextStyle(fontSize: 11)),
+                selected: _cageType == t[0],
+                onSelected: (_) => setState(() {
+                  _cageType = t[0];
+                  _plateRole = PlateRoleFor.vehicle(_vehicle, _cageType, _brand);
+                }),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _brandField(BuildContext c) {
+    return InkWell(
+      onTap: _pickBrand,
+      child: InputDecorator(
+        decoration: InputDecoration(labelText: 'الماركة', isDense: true),
+        child: Text(
+          _brand.isEmpty ? 'اختر الماركة' : _brand,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w800,
+            color: _brand.isEmpty ? appMuted(c) : appText(c),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _usageField(BuildContext c) {
+    final options = _isCages
+        ? const <String>[
+            GoodsPlateRole.cageCar,
+            GoodsPlateRole.cageMoto,
+            GoodsPlateRole.cageLogo,
+            GoodsPlateRole.logo,
+          ]
+        : const <String>[GoodsPlateRole.plate, GoodsPlateRole.extra];
+    return InputDecorator(
+      decoration: InputDecoration(
+        labelText: 'نوع الاستعمال في الترقيم',
+        isDense: true,
+        helperText: _isCages
+            ? 'يُستهلك هذا المنتج في عمليات الترقيم حسب اختيارك له فقط.'
+            : '«لوحة» لنوع اللوحة، و«مادة تثبيت» للبراغي والمواد الإضافية.',
+        helperMaxLines: 2,
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<String>(
+          value: options.contains(_plateRole) ? _plateRole : options.first,
+          isExpanded: true,
+          isDense: true,
+          items: <DropdownMenuItem<String>>[
+            for (final role in options)
+              DropdownMenuItem<String>(
+                value: role,
+                child: Text(GoodsPlateRole.label(role),
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+              ),
+          ],
+          onChanged: (v) => setState(() => _plateRole = v ?? options.first),
+        ),
+      ),
+    );
+  }
+
+  Widget _categoryField(BuildContext c, List<GoodsCategoryNode> flat) {
+    return InputDecorator(
+      decoration: InputDecoration(
+        labelText: 'الصنف / الفرع',
+        isDense: true,
+        suffixIcon: IconButton(
+          tooltip: 'إدارة الأصناف',
+          onPressed: () async {
+            await showModalBottomSheet<void>(
+              context: context,
+              isScrollControlled: true,
+              backgroundColor: Colors.transparent,
+              builder: (_) => GoodsCategoriesSheet(repo: widget.repo),
+            );
+            await _loadTree();
+          },
+          icon: const Icon(Icons.account_tree_rounded, size: 18),
+        ),
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<String>(
+          value: _categoryUuid.isEmpty ? '' : _categoryUuid,
+          isExpanded: true,
+          isDense: true,
+          items: <DropdownMenuItem<String>>[
+            DropdownMenuItem<String>(
+              value: '',
+              child: Text('بلا صنف', style: TextStyle(fontSize: 12, color: appMuted(c))),
+            ),
+            for (final node in flat)
+              DropdownMenuItem<String>(
+                value: node.uuid,
+                child: Text(
+                  '${'— ' * categoryDepth(flat, node.uuid)}${node.name}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                ),
+              ),
+          ],
+          onChanged: (v) => setState(() => _categoryUuid = v ?? ''),
+        ),
+      ),
+    );
+  }
+
+  Widget _field(TextEditingController ctrl, String label, {bool required = false}) {
+    return TextFormField(
+      controller: ctrl,
+      decoration: InputDecoration(labelText: label, isDense: true),
+      validator: required
+          ? (v) => (v == null || v.trim().isEmpty) ? OS.requiredField : null
+          : null,
+    );
+  }
+
+  Widget _moneyField(TextEditingController ctrl, String label) {
+    return TextFormField(
+      controller: ctrl,
+      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+      inputFormatters: <TextInputFormatter>[westernDigitsInputFormatter],
+      textDirection: TextDirection.ltr,
+      decoration: InputDecoration(
+        labelText: label,
+        hintText: 'اختياري',
+        suffixText: 'DH',
+        isDense: true,
+      ),
+      validator: (v) => (parseAmount(v ?? '') ?? -1) < 0 ? 'قيمة غير صحيحة' : null,
+    );
+  }
+
+  Widget _numField(TextEditingController ctrl, String label) {
+    return TextFormField(
+      controller: ctrl,
+      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+      inputFormatters: <TextInputFormatter>[westernDigitsInputFormatter],
+      textDirection: TextDirection.ltr,
+      decoration: InputDecoration(labelText: label, isDense: true),
+      validator: (v) => (parseAmount(v ?? '') ?? -1) < 0 ? 'قيمة غير صحيحة' : null,
+    );
+  }
+
+  Widget _qtyField(BuildContext c) {
+    return TextFormField(
+      controller: _qty,
+      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+      inputFormatters: <TextInputFormatter>[westernDigitsInputFormatter],
+      textDirection: TextDirection.ltr,
+      decoration: InputDecoration(
+        labelText: 'الكمية في المخزون',
+        hintText: 'فارغ = غير محددة',
+        helperText: '0 = غير متوفر',
+        isDense: true,
+      ),
+      validator: (v) {
+        final t = (v ?? '').trim();
+        if (t.isEmpty) {
+          return _isNew ? null : 'الكمية مطلوبة عند التعديل';
+        }
+        return (parseAmount(t) ?? -1) < 0 ? 'قيمة غير صحيحة' : null;
+      },
+    );
+  }
+
+  Widget _dateField(BuildContext c) {
+    return TextFormField(
+      controller: _purchaseDate,
+      textDirection: TextDirection.ltr,
+      decoration: const InputDecoration(labelText: 'تاريخ الشراء', isDense: true),
+      onTap: () async {
+        final picked = await showDatePicker(
+          context: context,
+          initialDate: DateTime.now(),
+          firstDate: DateTime(2000),
+          lastDate: DateTime(2100),
+        );
+        if (picked != null) _purchaseDate.text = isoDate(picked);
+      },
+      readOnly: true,
+    );
+  }
+
+  Widget _descriptionFields() {
+    return Column(
+      children: <Widget>[
+        TextFormField(
+          controller: _desc,
+          maxLines: 2,
+          decoration: const InputDecoration(labelText: 'الوصف', isDense: true),
+        ),
+        const SizedBox(height: 10),
+        TextFormField(
+          controller: _notes,
+          maxLines: 2,
+          decoration: const InputDecoration(labelText: 'ملاحظات', isDense: true),
+        ),
+      ],
+    );
+  }
+
+  Widget _imagesSection(BuildContext c) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            Expanded(child: ownerLabel(c, 'الصور ($_imageCount/${GoodsRepository.maxImagesPerItem})')),
+            TextButton.icon(
+              onPressed: _imageCount >= GoodsRepository.maxImagesPerItem ? null : _pickImages,
+              icon: const Icon(Icons.add_photo_alternate_rounded, size: 18),
+              label: const Text('إضافة صور', style: TextStyle(fontSize: 11.5)),
+            ),
+          ],
+        ),
+        if (_loadingImages)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 6),
+            child: LinearProgressIndicator(minHeight: 2),
+          ),
+        if (_imageCount == 0)
+          Text('لا صور بعد — يمكنك إضافة حتى 8 صور.',
+              style: TextStyle(fontSize: 10.5, color: appMuted(c)))
+        else
+          SizedBox(
+            height: 68,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              children: <Widget>[
+                for (final img in _images)
+                  _thumb(
+                    Uint8List.fromList(img.bytes),
+                    onRemove: () => _removeExistingImage(img),
+                  ),
+                for (var i = 0; i < _newImages.length; i++)
+                  _thumb(
+                    Uint8List.fromList(_newImages[i].bytes),
+                    onRemove: () => setState(() => _newImages.removeAt(i)),
+                  ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _thumb(Uint8List bytes, {required VoidCallback onRemove}) {
+    return Padding(
+      padding: const EdgeInsetsDirectional.only(end: 6),
+      child: Stack(
+        children: <Widget>[
+          ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: Image.memory(bytes, width: 64, height: 64, fit: BoxFit.cover),
+          ),
+          Positioned(
+            top: 2,
+            right: 2,
+            child: GestureDetector(
+              onTap: onRemove,
+              child: Container(
+                decoration: const BoxDecoration(
+                  color: Color(0xCC000000),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(Icons.close_rounded, size: 14, color: Colors.white),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// اشتقاق دور الاستعمال من نوع الكاج/المركبة (يُستخدم في استمارة السلع).
+class PlateRoleFor {
+  const PlateRoleFor._();
+
+  static String vehicle(String vehicle, String cageType, String brand) {
+    if (cageType == 'brand' || brand.trim().isNotEmpty) return GoodsPlateRole.cageLogo;
+    return vehicle == 'motorcycle' ? GoodsPlateRole.cageMoto : GoodsPlateRole.cageCar;
+  }
+}
+
+/// تحميل الماركات (المعروفة + المضافة) لنوع مركبة.
+class VehicleBrandsRefresh {
+  const VehicleBrandsRefresh._();
+
+  static Future<List<String>> load(GoodsRepository repo, String vehicle) async {
+    final base = VehicleBrands.forVehicle(vehicle);
+    try {
+      final extra = await repo.extraBrands(vehicle);
+      final seen = <String>{};
+      final out = <String>[];
+      for (final b in <String>[...base, ...extra]) {
+        if (seen.add(b.toLowerCase())) out.add(b);
+      }
+      return out;
+    } catch (_) {
+      return base;
+    }
+  }
+}
+
+/// اختيار ماركة من قائمة قابلة للبحث.
+class _BrandPickerSheet extends StatefulWidget {
+  final List<String> brands;
+  const _BrandPickerSheet({required this.brands});
+
+  @override
+  State<_BrandPickerSheet> createState() => _BrandPickerSheetState();
+}
+
+class _BrandPickerSheetState extends State<_BrandPickerSheet> {
+  final _q = TextEditingController();
+
+  @override
+  void dispose() {
+    _q.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context;
+    final items = widget.brands
+        .where((b) => b.toLowerCase().contains(_q.text.trim().toLowerCase()))
+        .toList(growable: false);
+    return OwnerSheet(
+      title: 'اختيار الماركة',
+      child: Column(
+        children: <Widget>[
+          TextField(
+            controller: _q,
+            onChanged: (_) => setState(() {}),
+            decoration: const InputDecoration(
+              hintText: 'ابحث عن ماركة…',
+              prefixIcon: Icon(Icons.search_rounded, size: 18),
+              isDense: true,
+            ),
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 360,
+            child: ListView.builder(
+              itemCount: items.length,
+              itemBuilder: (_, i) => ListTile(
+                dense: true,
+                title: Text(items[i], style: const TextStyle(fontSize: 12)),
+                onTap: () => Navigator.of(context).pop(items[i]),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ══════════════════════ إدارة أنواع اللوحات ══════════════════════
+
+class PlateTypesSheet extends StatefulWidget {
+  final GoodsRepository repo;
+  const PlateTypesSheet({super.key, required this.repo});
+
+  @override
+  State<PlateTypesSheet> createState() => _PlateTypesSheetState();
+}
+
+class _PlateTypesSheetState extends State<PlateTypesSheet> {
+  List<PlateTypeOption> _types = const <PlateTypeOption>[];
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final types = await widget.repo.plateTypes();
+      if (!mounted) return;
+      setState(() {
+        _types = types;
+        _loading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _add() async {
+    final name = await _askName('نوع لوحة جديد');
+    if (name == null) return;
+    try {
+      await widget.repo.addPlateType(name);
+      await _load();
+    } catch (e) {
+      _snack('$e');
+    }
+  }
+
+  Future<void> _rename(PlateTypeOption t) async {
+    final name = await _askName('تعديل نوع اللوحة', initial: t.name);
+    if (name == null) return;
+    try {
+      await widget.repo.renamePlateType(t.key, name);
+      await _load();
+    } catch (e) {
+      _snack('$e');
+    }
+  }
+
+  Future<void> _delete(PlateTypeOption t) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        content: const Text(
+          'حذف هذا النوع؟ المنتجات المرتبطة به تبقى في المخزون، ويُفرّغ نوعها فقط.',
+          style: TextStyle(fontSize: 13, height: 1.6),
+        ),
+        actions: <Widget>[
+          TextButton(onPressed: () => Navigator.of(c).pop(false), child: const Text('إلغاء')),
+          TextButton(onPressed: () => Navigator.of(c).pop(true), child: const Text('حذف')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await widget.repo.deletePlateType(t.key);
+      await _load();
+    } catch (e) {
+      _snack('$e');
+    }
+  }
+
+  Future<String?> _askName(String title, {String initial = ''}) async {
+    final ctrl = TextEditingController(text: initial);
+    final out = await showDialog<String>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(title, style: const TextStyle(fontSize: 14)),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: 'الاسم', isDense: true),
+        ),
+        actions: <Widget>[
+          TextButton(onPressed: () => Navigator.of(c).pop(), child: const Text('إلغاء')),
+          TextButton(onPressed: () => Navigator.of(c).pop(ctrl.text.trim()), child: const Text('حفظ')),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (out == null || out.trim().isEmpty) return null;
+    return out.trim();
+  }
+
+  void _snack(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context;
+    return OwnerSheet(
+      title: 'أنواع اللوحات',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Text(
+            'الأنواع المدمجة ثابتة، ويمكنك إضافة أنواع جديدة تظهر فوراً في '
+            'استمارة اللوحة وفي استمارة الترقيم.',
+            style: TextStyle(fontSize: 10.5, color: appMuted(c), height: 1.5),
+          ),
+          const SizedBox(height: 10),
+          if (_loading)
+            const LinearProgressIndicator(minHeight: 2)
+          else
+            for (final t in _types)
+              Container(
+                margin: const EdgeInsets.only(bottom: 6),
+                decoration: BoxDecoration(
+                  color: appSurfaceHigh(c),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: appBorder(c)),
+                ),
+                child: ListTile(
+                  dense: true,
+                  title: Text(t.name,
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                  subtitle: Text(t.builtin ? 'نوع مدمج' : 'نوع مضاف',
+                      style: TextStyle(fontSize: 9.5, color: appMuted(c))),
+                  trailing: t.builtin
+                      ? Icon(Icons.lock_outline_rounded, size: 16, color: appMuted(c))
+                      : Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            IconButton(
+                              tooltip: 'تعديل',
+                              onPressed: () => _rename(t),
+                              icon: const Icon(Icons.edit_outlined, size: 18),
+                            ),
+                            IconButton(
+                              tooltip: 'حذف',
+                              onPressed: () => _delete(t),
+                              icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                            ),
+                          ],
+                        ),
+                ),
+              ),
+          const SizedBox(height: 8),
+          PrimaryButton(
+            label: 'إضافة نوع لوحة',
+            icon: Icons.add_rounded,
+            onPressed: _add,
+          ),
+        ],
       ),
     );
   }

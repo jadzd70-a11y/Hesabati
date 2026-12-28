@@ -14,6 +14,13 @@ import 'goods_forms.dart';
 import 'owner_strings.dart';
 import 'owner_widgets.dart';
 
+String cageTypeLabel(String type) => switch (type) {
+      'chrome' => 'كرومي',
+      'brand' => 'ماركات',
+      'normal' => 'عادي',
+      _ => type,
+    };
+
 /// تفاصيل منتوج — معرض صور كامل، تغيير الصورة الرئيسية، تحديث الكمية،
 /// سجل حركات المخزون، وتعديل/حذف المنتوج.
 class GoodsDetailScreen extends StatefulWidget {
@@ -29,6 +36,7 @@ class _GoodsDetailScreenState extends State<GoodsDetailScreen> {
   late GoodsItem _item = widget.item;
   List<GoodsImage> _images = const <GoodsImage>[];
   List<GoodsStockMove> _moves = const <GoodsStockMove>[];
+  List<GoodsPurchase> _purchases = const <GoodsPurchase>[];
   bool _busy = false;
   bool _changed = false;
 
@@ -41,11 +49,15 @@ class _GoodsDetailScreenState extends State<GoodsDetailScreen> {
   Future<void> _load() async {
     final images = await widget.repo.images(_item.uuid);
     final moves = await widget.repo.moves(_item.uuid);
+    final allPurchases = await widget.repo.purchases();
     final fresh = await widget.repo.get(_item.uuid);
     if (!mounted) return;
     setState(() {
       _images = images;
       _moves = moves;
+      _purchases = allPurchases
+          .where((p) => p.goodsUuid == _item.uuid)
+          .toList(growable: false);
       if (fresh != null) _item = fresh;
     });
   }
@@ -106,7 +118,7 @@ class _GoodsDetailScreenState extends State<GoodsDetailScreen> {
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
           inputFormatters: <TextInputFormatter>[westernDigitsInputFormatter],
           textDirection: TextDirection.ltr,
-          decoration: InputDecoration(labelText: OS.newQty, suffixText: 'DH'),
+          decoration: const InputDecoration(labelText: OS.newQty, suffixText: 'قطعة'),
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: Text(ot('إلغاء', 'Annuler'))),
@@ -234,7 +246,12 @@ class _GoodsDetailScreenState extends State<GoodsDetailScreen> {
   @override
   Widget build(BuildContext context) {
     final c = context;
-    final statusColor = _item.isOut ? appBad(c) : (_item.isLow ? appGold(c) : appGood(c));
+    final statusColor = _item.isUnknownQty
+        ? appMuted(c)
+        : (_item.isOut ? appBad(c) : (_item.isLow ? appGold(c) : appGood(c)));
+    final statusText = _item.isUnknownQty
+        ? 'غير محددة'
+        : (_item.isOut ? OS.outOfStock : (_item.isLow ? OS.lowStock : OS.available));
     return Scaffold(
         backgroundColor: appBg(c),
         body: Column(
@@ -381,7 +398,10 @@ class _GoodsDetailScreenState extends State<GoodsDetailScreen> {
                           children: [
                             Icon(Icons.inventory_2_rounded, size: 18, color: appEmerald(c)),
                             const SizedBox(width: 8),
-                            Text('${OS.qty}: ${fmtNumber(_item.qty)}',
+                            Text(
+                                _item.isUnknownQty
+                                    ? '${OS.qty}: غير محددة'
+                                    : '${OS.qty}: ${fmtNumber(_item.qty)}',
                                 style: TextStyle(
                                     fontSize: 14, fontWeight: FontWeight.w900, color: appText(c))),
                             const Spacer(),
@@ -393,7 +413,7 @@ class _GoodsDetailScreenState extends State<GoodsDetailScreen> {
                                 border: Border.all(color: statusColor.withValues(alpha: 0.45)),
                               ),
                               child: Text(
-                                _item.isOut ? OS.outOfStock : (_item.isLow ? OS.lowStock : OS.available),
+                                statusText,
                                 style: TextStyle(
                                     fontSize: 9, fontWeight: FontWeight.w900, color: statusColor),
                               ),
@@ -406,6 +426,40 @@ class _GoodsDetailScreenState extends State<GoodsDetailScreen> {
                             Expanded(child: _kv(c, OS.purchasePrice, fmtMoney(_item.purchasePrice))),
                             Expanded(child: _kv(c, OS.salePrice, fmtMoney(_item.salePrice))),
                             Expanded(child: _kv(c, OS.stockValue, fmtMoney(_item.stockValue))),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: _kv(
+                                c,
+                                'القسم',
+                                GoodsSection.label(_item.section),
+                              ),
+                            ),
+                            Expanded(
+                              child: _kv(
+                                c,
+                                'الماركة / النوع',
+                                _item.brand.isNotEmpty
+                                    ? _item.brand
+                                    : (_item.plateQuality.isNotEmpty
+                                        ? _item.plateQuality
+                                        : (_item.cageType.isEmpty
+                                            ? '—'
+                                            : cageTypeLabel(_item.cageType))),
+                              ),
+                            ),
+                            Expanded(
+                              child: _kv(
+                                c,
+                                'ثمن التركيب',
+                                _item.installPrice > 0
+                                    ? fmtMoney(_item.installPrice)
+                                    : '—',
+                              ),
+                            ),
                           ],
                         ),
                         const SizedBox(height: 10),
@@ -470,6 +524,39 @@ class _GoodsDetailScreenState extends State<GoodsDetailScreen> {
                           icon: Icons.tune_rounded,
                           onPressed: _updateQty,
                         ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  PremiumCard(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SectionHeader(
+                            icon: Icons.shopping_bag_rounded, title: 'المشتريات السابقة'),
+                        const SizedBox(height: 6),
+                        if (_purchases.isEmpty)
+                          Text('لا توجد مشتريات مسجّلة',
+                              style: TextStyle(fontSize: 11.5, color: appMuted(c)))
+                        else
+                          ..._purchases.take(10).map((p) => Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 4),
+                                child: Row(
+                                  children: [
+                                    Icon(Icons.receipt_long_rounded,
+                                        size: 14, color: appGold(c)),
+                                    const SizedBox(width: 6),
+                                    Expanded(
+                                      child: Text(
+                                        '${p.date} · الكمية ${fmtNumber(p.qty)} · '
+                                        'ثمن الشراء ${fmtMoney(p.unitCost)}',
+                                        style: TextStyle(
+                                            fontSize: 10.5, color: appText(c)),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              )),
                       ],
                     ),
                   ),

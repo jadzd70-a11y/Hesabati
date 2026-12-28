@@ -386,6 +386,28 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
                           ],
                           const SizedBox(height: 12),
                           _statsCard(c),
+                          if (_section == GoodsSection.plates) ...<Widget>[
+                            const SizedBox(height: 10),
+                            Align(
+                              alignment: AlignmentDirectional.centerStart,
+                              child: TextButton.icon(
+                                onPressed: () async {
+                                  await showModalBottomSheet<void>(
+                                    context: context,
+                                    isScrollControlled: true,
+                                    backgroundColor: Colors.transparent,
+                                    builder: (_) => PlateTypesSheet(repo: _repo),
+                                  );
+                                  await _load();
+                                },
+                                icon: const Icon(Icons.tune_rounded, size: 16),
+                                label: const Text(
+                                  'أنواع اللوحات (إضافة/تعديل)',
+                                  style: TextStyle(fontSize: 10.5),
+                                ),
+                              ),
+                            ),
+                          ],
                           const SizedBox(height: 12),
                           PrimaryButton(
                             label: _section == GoodsSection.plates
@@ -769,7 +791,12 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
   }
 
   Widget _productCard(BuildContext c, GoodsItem g) {
-    final statusColor = g.isOut ? appBad(c) : (g.isLow ? appGold(c) : appGood(c));
+    final statusColor = g.isUnknownQty
+        ? appMuted(c)
+        : (g.isOut ? appBad(c) : (g.isLow ? appGold(c) : appGood(c)));
+    final statusText = g.isUnknownQty
+        ? 'غير محددة'
+        : (g.isOut ? OS.outOfStock : (g.isLow ? OS.lowStock : OS.available));
     final thumbnail = _mainImages[g.uuid];
     return Container(
       clipBehavior: Clip.antiAlias,
@@ -812,7 +839,7 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
                           borderRadius: BorderRadius.circular(999),
                         ),
                         child: Text(
-                          g.isOut ? OS.outOfStock : (g.isLow ? OS.lowStock : OS.available),
+                          statusText,
                           style: const TextStyle(
                               fontSize: 8.5, fontWeight: FontWeight.w900, color: kWhite),
                         ),
@@ -855,6 +882,13 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
                   style: TextStyle(
                       fontSize: 12.5, fontWeight: FontWeight.w900, color: appEmerald(c)),
                 ),
+                Text(
+                  'شراء: ${fmtMoney(g.purchasePrice)}',
+                  maxLines: 1,
+                  textDirection: TextDirection.ltr,
+                  style: TextStyle(
+                      fontSize: 8.5, fontWeight: FontWeight.w700, color: appMuted(c)),
+                ),
                 const SizedBox(height: 3),
                 Row(
                   children: <Widget>[
@@ -865,7 +899,7 @@ class OwnerGoodsScreenState extends State<OwnerGoodsScreen> {
                         borderRadius: BorderRadius.circular(999),
                       ),
                       child: Text(
-                        '${OS.qty} ${fmtNumber(g.qty)} ${g.unit}',
+                        g.isUnknownQty ? 'الكمية: غير محددة' : 'الكمية: ${fmtNumber(g.qty)}',
                         maxLines: 1,
                         style: TextStyle(
                             fontSize: 9, fontWeight: FontWeight.w900, color: statusColor),

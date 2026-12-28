@@ -318,4 +318,32 @@ void main() {
 
     await closeScreen(tester);
   });
+
+  testWidgets('السلع: استمارة الترقيم بلا حقل وحدة وبحقول نوع اللوحة والتركيب', (tester) async {
+    await tester.runAsync(seedGoods);
+    await pumpScreen(tester, OwnerGoodsScreen(service: service, ownerUid: 'owner-uid'));
+
+    await tester.tap(find.byKey(const Key('goods_section_plates')));
+    for (var i = 0; i < 4; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 200)));
+      await tester.pump(const Duration(milliseconds: 80));
+    }
+    await tester.scrollUntilVisible(
+      find.textContaining('إضافة نوع لوحة'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.textContaining('إضافة نوع لوحة'));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 250)));
+    await tester.pump(const Duration(milliseconds: 80));
+
+    expect(find.text('نوعية اللوحة'), findsOneWidget);
+    expect(find.text('نوع المركبة'), findsOneWidget);
+    expect(find.textContaining('ثمن التركيب'), findsOneWidget);
+    // ⛔ لا حقل وحدة القياس إطلاقاً.
+    expect(find.text('وحدة القياس'), findsNothing);
+    expect(find.textContaining('وحدة'), findsNothing);
+
+    await closeScreen(tester);
+  });
 }
