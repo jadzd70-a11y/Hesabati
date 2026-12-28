@@ -393,34 +393,34 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
             _sectionChips(c),
-            const SizedBox(height: 12),
+            const SizedBox(height: 16),
             _field(
               _name,
               _isPlates ? 'اسم نوع اللوحة' : (_isCages ? 'اسم الكاج' : OS.productName),
               required: true,
             ),
             if (_isPlates) ...<Widget>[
-              const SizedBox(height: 10),
+              const SizedBox(height: 14),
               _plateTypeField(c),
               const SizedBox(height: 10),
               _vehicleField(c),
-              const SizedBox(height: 10),
+              const SizedBox(height: 16),
               _usageField(c),
             ],
             if (_isCages) ...<Widget>[
               const SizedBox(height: 10),
               _cageTypeField(c),
               if (_cageType == 'brand') ...<Widget>[
-                const SizedBox(height: 10),
+                const SizedBox(height: 14),
                 _brandField(c),
               ],
-              const SizedBox(height: 10),
+              const SizedBox(height: 16),
               _vehicleField(c),
-              const SizedBox(height: 10),
+              const SizedBox(height: 16),
               _usageField(c),
             ],
             if (!_isPlates && !_isCages) ...<Widget>[
-              const SizedBox(height: 10),
+              const SizedBox(height: 16),
               _categoryField(c, flat),
             ],
             const SizedBox(height: 10),
@@ -748,8 +748,7 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
       textDirection: TextDirection.ltr,
       decoration: InputDecoration(
         labelText: 'الكمية في المخزون',
-        hintText: 'فارغ = غير محددة',
-        helperText: '0 = غير متوفر',
+        hintText: 'فارغ = غير محددة · 0 = غير متوفر',
         isDense: true,
       ),
       validator: (v) {
