@@ -81,7 +81,14 @@
 (`demo_goods_form_goods`, `demo_goods_form_cages`, `demo_goods_plates`,
 `demo_goods_cages`, `demo_plate_form`).
 
-## 5) حدود واضحة
+## 5) ملف التثبيت
+
+* **الإصدار:** `1.4.0+36` · `ma.hesabati.preview` · arm64-v8a · **26,970,188 بايت**
+* **SHA-256:** `FF31666E391B9A75506A56B30C3406FFC4AF2F42C96AE98A5FE7E49C9508C0EF`
+* **APK:** <https://github.com/jadzd70-a11y/Hesabati/releases/download/preview-v1.4.0%2B36/hesabati-preview-v1.4.0+36-arm64.apk>
+* CI: `owner-ui` `52406419001` ✅ · لقطات `52406418867` ✅ · APK `52408200695` ✅
+
+## 6) حدود واضحة
 
 * **التقارير الموسّعة** (الأكثر استهلاكاً، استهلاك كل نوع لوحة/كاج، قيمة المخزون
   داخل صفحة التقارير) لم تُضف في هذه الدورة؛ صفحة الترقيم تعرض إحصاءاتها الخاصة،
