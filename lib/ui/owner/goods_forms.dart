@@ -604,19 +604,26 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
   }
 
   Widget _brandField(BuildContext c) {
-    return InkWell(
-      onTap: _pickBrand,
-      child: InputDecorator(
-        decoration: InputDecoration(labelText: 'الماركة', isDense: true),
-        child: Text(
-          _brand.isEmpty ? 'اختر الماركة' : _brand,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w800,
-            color: _brand.isEmpty ? appMuted(c) : appText(c),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        ownerLabel(c, 'الماركة'),
+        const SizedBox(height: 6),
+        InkWell(
+          onTap: _pickBrand,
+          child: InputDecorator(
+            decoration: const InputDecoration(isDense: true),
+            child: Text(
+              _brand.isEmpty ? 'اختر الماركة' : _brand,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w800,
+                color: _brand.isEmpty ? appMuted(c) : appText(c),
+              ),
+            ),
           ),
         ),
-      ),
+      ],
     );
   }
 
@@ -629,9 +636,13 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
             GoodsPlateRole.logo,
           ]
         : const <String>[GoodsPlateRole.plate, GoodsPlateRole.extra];
-    return InputDecorator(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        ownerLabel(c, 'نوع الاستعمال في الترقيم'),
+        const SizedBox(height: 6),
+        InputDecorator(
       decoration: InputDecoration(
-        labelText: 'نوع الاستعمال في الترقيم',
         isDense: true,
         helperText: _isCages
             ? 'يُستهلك هذا المنتج في عمليات الترقيم حسب اختيارك له فقط.'
@@ -654,13 +665,19 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
           onChanged: (v) => setState(() => _plateRole = v ?? options.first),
         ),
       ),
+        ),
+      ],
     );
   }
 
   Widget _categoryField(BuildContext c, List<GoodsCategoryNode> flat) {
-    return InputDecorator(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        ownerLabel(c, 'الصنف / الفرع'),
+        const SizedBox(height: 6),
+        InputDecorator(
       decoration: InputDecoration(
-        labelText: 'الصنف / الفرع',
         isDense: true,
         suffixIcon: IconButton(
           tooltip: 'إدارة الأصناف',
@@ -700,6 +717,8 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
           onChanged: (v) => setState(() => _categoryUuid = v ?? ''),
         ),
       ),
+        ),
+      ],
     );
   }
 
