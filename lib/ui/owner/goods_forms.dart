@@ -238,13 +238,6 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
     return widget.item?.category ?? '';
   }
 
-  String get _typeName {
-    for (final t in _plateTypes) {
-      if (t.key == _plateQuality) return t.name;
-    }
-    return _plateQuality;
-  }
-
   int get _imageCount => _images.length + _newImages.length;
 
   Future<void> _pickImages() async {
@@ -929,7 +922,6 @@ class _BrandPickerSheetState extends State<_BrandPickerSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final c = context;
     final items = widget.brands
         .where((b) => b.toLowerCase().contains(_q.text.trim().toLowerCase()))
         .toList(growable: false);

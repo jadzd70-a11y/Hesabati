@@ -118,7 +118,7 @@ class _GoodsDetailScreenState extends State<GoodsDetailScreen> {
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
           inputFormatters: <TextInputFormatter>[westernDigitsInputFormatter],
           textDirection: TextDirection.ltr,
-          decoration: const InputDecoration(labelText: OS.newQty, suffixText: 'قطعة'),
+          decoration: InputDecoration(labelText: OS.newQty, suffixText: 'قطعة'),
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: Text(ot('إلغاء', 'Annuler'))),
