@@ -171,10 +171,11 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
           : GoodsPlateRole.plate;
     }
     if (_tree.isEmpty) _loadTree();
-    _loadTypes();
-    _loadCageTypes();
-    _loadSuppliers();
-    if (_isCages) _loadBrands();
+    if (_isPlates) _loadTypes();
+    if (_isCages) {
+      _loadCageTypes();
+      _loadBrands();
+    }
     if (!_isNew) _loadImages();
   }
 
@@ -235,6 +236,8 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
   }
 
   Future<void> _pickSupplier() async {
+    await _loadSuppliers();
+    if (!mounted) return;
     final out = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
@@ -541,9 +544,12 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
                     _plateQuality = _plateTypes.isEmpty
                         ? ''
                         : (_plateQuality.isEmpty ? _plateTypes.first.key : _plateQuality);
+                    if (_plateTypes.isEmpty) _loadTypes();
                   } else if (sec == GoodsSection.cages) {
                     _plateRole = PlateRoleFor.vehicle(_vehicle, _cageType, _brand);
                     _plateQuality = '';
+                    if (_cageTypes.isEmpty) _loadCageTypes();
+                    if (_brands.isEmpty) _loadBrands();
                   } else {
                     _plateRole = GoodsPlateRole.none;
                     _plateQuality = '';
