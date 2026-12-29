@@ -34,6 +34,7 @@ class PlateJobFormScreen extends StatefulWidget {
     this.job,
     this.initialVehicle = PlateVehicle.car,
     this.initialCage,
+    this.initialBrand = '',
   });
 
   @override
@@ -97,7 +98,7 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
     _name = TextEditingController(text: j?.customerName ?? '');
     _cin = TextEditingController(text: j?.cin ?? '');
     _phone = TextEditingController(text: j?.phone ?? '');
-    _brand = TextEditingController(text: j?.brand ?? '');
+    _brand = TextEditingController(text: j?.brand ?? widget.initialBrand);
     _model = TextEditingController(text: j?.model ?? '');
     _digits = TextEditingController(text: j?.plateDigits ?? '');
     _prefecture = TextEditingController(text: j?.platePrefecture ?? j?.prefectureText ?? '');

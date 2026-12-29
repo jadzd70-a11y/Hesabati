@@ -662,6 +662,13 @@ jobs:
                     repo: PlatesRepository(svc, ownerUid: owner),
                     initialCage: PlateCage.logo,
                   );
+                case 'plate_form_renault':
+                  // ماركة Renault: لا يظهر إلا كاج Renault (لا BMW ولا غيره).
+                  return PlateJobFormScreen(
+                    repo: PlatesRepository(svc, ownerUid: owner),
+                    initialCage: PlateCage.logo,
+                    initialBrand: 'Renault',
+                  );
                 case 'goods':
                   return OwnerGoodsScreen(service: svc, ownerUid: owner);
                 case 'goods_plates':
@@ -765,7 +772,7 @@ jobs:
           OB_PID=$!
           sleep 1
 
-          for screen in dashboard shop reports settings login plates plates_new goods preview demo_goods demo_goods_plates demo_goods_cages demo_goods_form_goods demo_goods_form_plates demo_goods_form_cages demo_plates demo_plate_form demo_report demo_shop demo_bank; do
+          for screen in dashboard shop reports settings login plates plates_new goods preview demo_goods demo_goods_plates demo_goods_cages demo_goods_form_goods demo_goods_form_plates demo_goods_form_cages demo_plates demo_plate_form demo_plate_form_renault demo_report demo_shop demo_bank; do
             for theme in light dark; do
               HS_SCREEN="$screen" HS_THEME="$theme" ./build/linux/x64/debug/bundle/hesabati &
               APP_PID=$!

@@ -472,6 +472,7 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
               controller: _supplier,
               decoration: InputDecoration(
                 labelText: 'المورّد',
+                hintText: 'اختر أو اكتب المورد',
                 isDense: true,
                 suffixIcon: IconButton(
                   tooltip: 'قائمة الموردين',
