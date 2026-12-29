@@ -468,11 +468,19 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
               _categoryField(c, flat),
             ],
             const SizedBox(height: 10),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Text('المورّد',
+                  style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant)),
+            ),
+            const SizedBox(height: 6),
             TextFormField(
               controller: _supplier,
               decoration: InputDecoration(
-                labelText: 'المورّد',
-                hintText: 'اختر أو اكتب المورد',
+                hintText: 'اختر من القائمة أو اكتب اسم المورد',
                 isDense: true,
                 suffixIcon: IconButton(
                   tooltip: 'قائمة الموردين',
