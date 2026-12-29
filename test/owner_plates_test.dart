@@ -2582,4 +2582,238 @@ void main() {
       await DemoSession.instance.stop();
     }
   });
+
+  test('62) كاج عادي وكرومي: كل واحد منتج مستقل ويُخصم المختار فقط', () async {
+    await DemoSession.instance.start();
+    try {
+      final demo = DemoSession.instance;
+      final goods = demo.goods!;
+      final plates = demo.plates!;
+      final normal = await goods.createItem(GoodsDraft(
+        name: 'كاج عادي اختبار',
+        category: 'الكاج',
+        purchasePrice: 30,
+        salePrice: 50,
+        qty: 10,
+        section: GoodsSection.cages,
+        plateRole: GoodsPlateRole.cageCar,
+        cageType: 'normal',
+        vehicleType: 'car',
+      ));
+      final chrome = await goods.createItem(GoodsDraft(
+        name: 'كاج كرومي اختبار',
+        category: 'الكاج',
+        purchasePrice: 60,
+        salePrice: 95,
+        qty: 6,
+        section: GoodsSection.cages,
+        plateRole: GoodsPlateRole.cageCar,
+        cageType: 'chrome',
+        vehicleType: 'car',
+      ));
+      expect((await goods.get(normal))!.cageType, 'normal');
+      expect((await goods.get(chrome))!.cageType, 'chrome');
+
+      await plates.createJob(PlateJobDraft(
+        date: '2027-10-05', customerName: 'كرومي', cin: 'C1', plateNo: '',
+        quality: PlateQuality.frenchLayer, total: 600, paid: 600,
+        vehicle: PlateVehicle.car, plateDigits: '00111', plateLetters: 'أ ب',
+        plateLatin: 'A B', platePrefecture: '6', cage: PlateCage.carNormal,
+        materials: <PlateMaterialDraft>[
+          PlateMaterialDraft(goodsUuid: chrome, qty: 2, role: PlateMaterialRole.cage),
+        ],
+      ));
+      expect((await goods.get(chrome))!.qty, 4);
+      expect((await goods.get(normal))!.qty, 10); // العادي لم يُمس
+    } finally {
+      await DemoSession.instance.stop();
+    }
+  });
+
+  test('63) كاج BMW لا يظهر ولا يُخصم لكاج Renault (ماركة المركبة)', () async {
+    await DemoSession.instance.start();
+    try {
+      final demo = DemoSession.instance;
+      final goods = demo.goods!;
+      final plates = demo.plates!;
+      final renault = await goods.createItem(GoodsDraft(
+        name: 'كاج Renault', category: 'الكاج', purchasePrice: 40, salePrice: 70,
+        qty: 5, section: GoodsSection.cages, plateRole: GoodsPlateRole.cageLogo,
+        cageType: 'brand', brand: 'Renault', vehicleType: 'car',
+      ));
+      final bmw = await goods.createItem(GoodsDraft(
+        name: 'كاج BMW', category: 'الكاج', purchasePrice: 50, salePrice: 80,
+        qty: 5, section: GoodsSection.cages, plateRole: GoodsPlateRole.cageLogo,
+        cageType: 'brand', brand: 'BMW', vehicleType: 'car',
+      ));
+      await plates.createJob(PlateJobDraft(
+        date: '2027-10-06', customerName: 'رينو', cin: 'C2', plateNo: '',
+        quality: PlateQuality.frenchLayer, total: 700, paid: 700,
+        vehicle: PlateVehicle.car, brand: 'Renault', plateDigits: '00222',
+        plateLetters: 'أ ب', plateLatin: 'A B', platePrefecture: '6',
+        cage: PlateCage.logo,
+        materials: <PlateMaterialDraft>[
+          PlateMaterialDraft(goodsUuid: renault, qty: 2, role: PlateMaterialRole.cage),
+        ],
+      ));
+      expect((await goods.get(renault))!.qty, 3);
+      expect((await goods.get(bmw))!.qty, 5);
+      final opts = await plates.goodsOptions(section: GoodsSection.cages);
+      expect(opts.firstWhere((o) => o.goodsUuid == bmw).brand, 'BMW');
+    } finally {
+      await DemoSession.instance.stop();
+    }
+  });
+
+  test('64) الكمية الفارغة تُحفظ NULL في القاعدة وليست صفراً', () async {
+    await DemoSession.instance.start();
+    try {
+      final demo = DemoSession.instance;
+      final goods = demo.goods!;
+      final id = await goods.createItem(GoodsDraft(
+        name: 'منتج بلا كمية', category: 'السلع', purchasePrice: 10, salePrice: 15,
+        qty: 0, qtyDefined: false,
+      ));
+      final db = await demo.service!.database;
+      final rows = await db.query('goods_items',
+          columns: <String>['qty', 'qty_defined', 'status'],
+          where: 'uuid = ?', whereArgs: <Object?>[id]);
+      expect(rows.single['qty'], isNull);
+      expect(rows.single['qty_defined'], 0);
+      final item = await goods.get(id);
+      expect(item!.qtyDefined, isFalse);
+      expect(item.isOut, isFalse);
+      expect(item.isUnknownQty, isTrue);
+    } finally {
+      await DemoSession.instance.stop();
+    }
+  });
+
+  test('65) تبديل نوع اللوحة في التعديل يُرجع الفرنسية ويخصم الألمانية', () async {
+    await DemoSession.instance.start();
+    try {
+      final demo = DemoSession.instance;
+      final goods = demo.goods!;
+      final plates = demo.plates!;
+      final french = await goods.createItem(GoodsDraft(
+        name: 'فرنسية اختبار', category: 'لوحات الترقيم', purchasePrice: 40,
+        salePrice: 70, qty: 10, section: GoodsSection.plates,
+        plateQuality: 'frenchLayer', vehicleType: 'car',
+      ));
+      final german = await goods.createItem(GoodsDraft(
+        name: 'ألمانية اختبار', category: 'لوحات الترقيم', purchasePrice: 50,
+        salePrice: 90, qty: 10, section: GoodsSection.plates,
+        plateQuality: 'germanLayer', vehicleType: 'car',
+      ));
+      final jobId = await plates.createJob(PlateJobDraft(
+        date: '2027-10-07', customerName: 'تبديل', cin: 'C3', plateNo: '',
+        quality: PlateQuality.frenchLayer, total: 800, paid: 0,
+        vehicle: PlateVehicle.car, plateDigits: '00333', plateLetters: 'أ ب',
+        plateLatin: 'A B', platePrefecture: '6', cage: PlateCage.none,
+        materials: <PlateMaterialDraft>[
+          PlateMaterialDraft(goodsUuid: french, qty: 2, role: PlateMaterialRole.plate),
+        ],
+      ));
+      expect((await goods.get(french))!.qty, 8);
+      expect((await goods.get(german))!.qty, 10);
+
+      await plates.updateJob(jobId, PlateJobDraft(
+        date: '2027-10-07', customerName: 'تبديل', cin: 'C3', plateNo: '',
+        quality: PlateQuality.germanLayer, total: 800, paid: 0,
+        vehicle: PlateVehicle.car, plateDigits: '00333', plateLetters: 'أ ب',
+        plateLatin: 'A B', platePrefecture: '6', cage: PlateCage.none,
+        materials: <PlateMaterialDraft>[
+          PlateMaterialDraft(goodsUuid: german, qty: 2, role: PlateMaterialRole.plate),
+        ],
+      ));
+      expect((await goods.get(french))!.qty, 10); // رجعت الفرنسية
+      expect((await goods.get(german))!.qty, 8);  // خُصمت الألمانية
+      final mats = await plates.materials(jobId);
+      expect(mats.single.goodsUuid, german);
+    } finally {
+      await DemoSession.instance.stop();
+    }
+  });
+
+  test('66) إعادة حفظ نفس العملية لا تُخصم مرتين', () async {
+    await DemoSession.instance.start();
+    try {
+      final demo = DemoSession.instance;
+      final goods = demo.goods!;
+      final plates = demo.plates!;
+      final id = await goods.createItem(GoodsDraft(
+        name: 'لوحة تكرار', category: 'لوحات الترقيم', purchasePrice: 30,
+        salePrice: 60, qty: 9, section: GoodsSection.plates,
+      ));
+      final draft = PlateJobDraft(
+        date: '2027-10-08', customerName: 'تكرار', cin: 'C4', plateNo: '',
+        quality: PlateQuality.frenchLayer, total: 500, paid: 0,
+        vehicle: PlateVehicle.car, plateDigits: '00444', plateLetters: 'أ ب',
+        plateLatin: 'A B', platePrefecture: '6', cage: PlateCage.none,
+        materials: <PlateMaterialDraft>[
+          PlateMaterialDraft(goodsUuid: id, qty: 2, role: PlateMaterialRole.plate),
+        ],
+      );
+      final jobId = await plates.createJob(draft);
+      await plates.updateJob(jobId, draft);
+      await plates.updateJob(jobId, draft);
+      expect((await goods.get(id))!.qty, 7); // 9 - 2 فقط
+    } finally {
+      await DemoSession.instance.stop();
+    }
+  });
+
+  test('67) المورد يُحفظ مع كل توريد ولا يتغيّر تاريخياً بتغيّر المورد', () async {
+    await DemoSession.instance.start();
+    try {
+      final demo = DemoSession.instance;
+      final goods = demo.goods!;
+      final supplierA = await goods.addSupplier('مورد الاختبار أ');
+      final supplierB = await goods.addSupplier('مورد الاختبار ب');
+      final id = await goods.createItem(GoodsDraft(
+        name: 'منتج مورد', category: 'السلع', purchasePrice: 10, salePrice: 20,
+        qty: 2, supplier: supplierA,
+      ));
+      await goods.addStock(
+        goodsUuid: id, qty: 3, date: '2027-10-09', unitCost: 12, supplier: supplierA);
+      await goods.addStock(
+        goodsUuid: id, qty: 1, date: '2027-10-10', unitCost: 13, supplier: supplierB);
+      final purchases = (await goods.purchases())
+          .where((p) => p.goodsUuid == id && p.supplier.isNotEmpty)
+          .toList();
+      expect(purchases.map((p) => p.supplier), contains(supplierA));
+      expect(purchases.map((p) => p.supplier), contains(supplierB));
+      expect((await goods.get(id))!.qty, 6);
+      expect(await goods.suppliers(), contains(supplierA));
+    } finally {
+      await DemoSession.instance.stop();
+    }
+  });
+
+  test('68) حذف العملية يُرجع كل المواد المستهلكة (بدون كاج محدد)', () async {
+    await DemoSession.instance.start();
+    try {
+      final demo = DemoSession.instance;
+      final goods = demo.goods!;
+      final plates = demo.plates!;
+      final plate = await goods.createItem(GoodsDraft(
+        name: 'لوحة حذف', category: 'لوحات الترقيم', purchasePrice: 30,
+        salePrice: 60, qty: 5, section: GoodsSection.plates,
+      ));
+      final jobId = await plates.createJob(PlateJobDraft(
+        date: '2027-10-11', customerName: 'حذف', cin: 'C5', plateNo: '',
+        quality: PlateQuality.frenchLayer, total: 400, paid: 100,
+        vehicle: PlateVehicle.motorcycle, plateDigits: '00555', plateLetters: 'أ',
+        plateLatin: 'A', platePrefecture: '6', cage: PlateCage.none,
+        materials: <PlateMaterialDraft>[
+          PlateMaterialDraft(goodsUuid: plate, qty: 1, role: PlateMaterialRole.plate),
+        ],
+      ));
+      expect((await goods.get(plate))!.qty, 4);
+      await plates.deleteJob(jobId);
+      expect((await goods.get(plate))!.qty, 5);
+    } finally {
+      await DemoSession.instance.stop();
+    }
+  });
 }

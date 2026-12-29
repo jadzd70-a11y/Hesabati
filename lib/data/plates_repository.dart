@@ -558,6 +558,11 @@ class PlateStock {
   /// false = كمية غير محددة في المخزون.
   final bool qtyDefined;
 
+  /// نوع الكاج (normal/chrome/brand أو نوع مخصّص) + ماركته + تصميمه.
+  final String cageType;
+  final String brand;
+  final String cageDesign;
+
   const PlateStock({
     required this.goodsUuid,
     required this.name,
@@ -571,6 +576,9 @@ class PlateStock {
     this.plateQuality = '',
     this.installPrice = 0,
     this.qtyDefined = true,
+    this.cageType = '',
+    this.brand = '',
+    this.cageDesign = '',
   });
 
   PlateStock withRequired(double value) => PlateStock(
@@ -586,6 +594,9 @@ class PlateStock {
         plateQuality: plateQuality,
         installPrice: installPrice,
         qtyDefined: qtyDefined,
+        cageType: cageType,
+        brand: brand,
+        cageDesign: cageDesign,
       );
 
   /// الكمية المتبقية بعد العملية (قد تكون سالبة ⇒ نقص).
@@ -1561,6 +1572,9 @@ class PlatesRepository {
         plateQuality: item.plateQuality,
         installPrice: item.installPrice,
         qtyDefined: item.qtyDefined,
+        cageType: item.cageType,
+        brand: item.brand,
+        cageDesign: item.cageDesign,
       ));
     }
     return out;

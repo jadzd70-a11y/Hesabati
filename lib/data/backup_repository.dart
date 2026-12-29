@@ -726,11 +726,16 @@ class BackupRepository {
         out['name'] = reqNonEmptyText('name');
         out['purchase_price'] = reqFiniteNum('purchase_price', fallbackIfNull: 0);
         out['sale_price'] = reqFiniteNum('sale_price', fallbackIfNull: 0);
-        out['qty'] = reqFiniteNum('qty', fallbackIfNull: 0);
+        final qtyDefined = ((out['qty_defined'] as num?) ?? (out['qty'] == null ? 0 : 1)) != 0;
+        // الكمية غير المحددة تبقى NULL ولا تتحول إلى صفر عند الاسترجاع.
+        out['qty'] = qtyDefined ? reqFiniteNum('qty', fallbackIfNull: 0) : null;
+        out['qty_defined'] = qtyDefined ? 1 : 0;
         out['low_stock'] = reqFiniteNum('low_stock', fallbackIfNull: 1);
-        out['status'] = (out['status'] as String?)?.trim().isNotEmpty == true
-            ? out['status']
-            : (((out['qty'] as num?) ?? 0) > 0 ? 'available' : 'out');
+        out['status'] = !qtyDefined
+            ? 'unknown'
+            : ((out['status'] as String?)?.trim().isNotEmpty == true
+                ? out['status']
+                : (((out['qty'] as num?) ?? 0) > 0 ? 'available' : 'out'));
         final createdAt = out['created_at'];
         if (createdAt is! String || createdAt.trim().isEmpty) {
           out['created_at'] = DateTime.now().toIso8601String();

@@ -187,28 +187,7 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
         }
       }
 
-      // اختيار افتراضي معقول (أول منتج) بدل «لا شيء»، دون أي خصم لغير المختار.
-      if (_plateUuid.isEmpty && plates.isNotEmpty) {
-        PlateStock? byType;
-        if (_plateTypeKey.isNotEmpty) {
-          for (final p in plates) {
-            if (p.plateQuality == _plateTypeKey) {
-              byType = p;
-              break;
-            }
-          }
-        }
-        _plateUuid =
-            byType?.goodsUuid ?? _matchQuality(plates, _quality)?.goodsUuid ?? plates.first.goodsUuid;
-      }
-      if (_cage != PlateCage.none && _cageUuid.isEmpty) {
-        _cageUuid = _cageCandidates(cages).isEmpty ? '' : _cageCandidates(cages).first.goodsUuid;
-      }
-      if (_cage == PlateCage.logo && _logoUuid.isEmpty) {
-        _logoUuid =
-            PlatesRepository.suggestGoodsLogo(options: logos, brand: _brand.text)?.goodsUuid ??
-                (logos.isEmpty ? '' : logos.first.goodsUuid);
-      }
+      // لا اختيار تلقائي: المنتج يُخصم فقط بعد اختيار المستخدم الصريح.
 
       if (!mounted) return;
       setState(() {
@@ -237,22 +216,32 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
     return null;
   }
 
-  PlateStock? _matchQuality(List<PlateStock> plates, PlateQuality q) {
-    for (final p in plates) {
-      if (p.plateQuality == q.name) return p;
-    }
-    return null;
-  }
-
   /// الكاجات المناسبة لنوع المركبة: كاج السيارة للسيارة، الدراجة للدراجة،
   /// وكاج بلوغو لكلتيهما.
-  List<PlateStock> _cageCandidates(List<PlateStock> cages) => <PlateStock>[
-        for (final c in cages)
-          if (c.role == GoodsPlateRole.cageLogo ||
-              (_vehicle == PlateVehicle.car && c.role == GoodsPlateRole.cageCar) ||
-              (_vehicle == PlateVehicle.motorcycle && c.role == GoodsPlateRole.cageMoto))
-            c,
-      ];
+  /// كاج مطابق لنوع المركبة **وماركتها**: كاج الماركة لا يظهر لماركة أخرى،
+  /// والعادي/الكرومي متاح دائماً. لا اختيار تلقائي إطلاقاً.
+  List<PlateStock> _cageCandidates(List<PlateStock> cages) {
+    final brand = _brand.text.trim().toLowerCase();
+    return <PlateStock>[
+      for (final c in cages)
+        if (_cageMatches(c, brand)) c,
+    ];
+  }
+
+  bool _cageMatches(PlateStock c, String brand) {
+    final role = c.role;
+    final vehicleOk = role == GoodsPlateRole.cageCar
+        ? _vehicle == PlateVehicle.car
+        : role == GoodsPlateRole.cageMoto
+            ? _vehicle == PlateVehicle.motorcycle
+            : role == GoodsPlateRole.cageLogo;
+    if (!vehicleOk) return false;
+    final isBrandCage = c.cageType == 'brand' ||
+        (c.cageType.isEmpty && (c.brand.isNotEmpty || role == GoodsPlateRole.cageLogo));
+    if (!isBrandCage) return true; // عادي/كرومي/نوع مخصص
+    if (brand.isEmpty) return false;
+    return c.brand.trim().toLowerCase() == brand;
+  }
 
   /// نوع اللوحة المحفوظ في العملية يتبع المنتج المختار (UUID) لا الاسم.
   void _applyPlateQuality() {
@@ -295,11 +284,9 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
   void _pickPlateType(String key) {
     setState(() {
       _plateTypeKey = key;
-      for (final p in _plateOptions) {
-        if (p.plateQuality == key) {
-          _plateUuid = p.goodsUuid;
-          break;
-        }
+      // لا اختيار تلقائي للمنتج: المستخدم يختار البطاقة التي استعملها فعلاً.
+      if (_find(_plateOptions, _plateUuid)?.plateQuality != key) {
+        _plateUuid = '';
       }
     });
     _refreshMaterials();
@@ -334,10 +321,10 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
     if (_cage != PlateCage.none) {
       final cage = _find(_cageOptions, _cageUuid);
       if (cage != null) out.add(cage.withRequired(count));
-      if (_cage == PlateCage.logo) {
-        final logo = _find(_logoOptions, _logoUuid);
-        if (logo != null) out.add(logo.withRequired(count));
-      }
+    }
+    if (_logoUuid.isNotEmpty) {
+      final logo = _find(_logoOptions, _logoUuid);
+      if (logo != null) out.add(logo.withRequired(count));
     }
     for (final e in _extraOptions) {
       if (_extraUuids.contains(e.goodsUuid)) out.add(e.withRequired(1));
@@ -383,9 +370,6 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
     }
     if (_cage != PlateCage.none && _find(_cageOptions, _cageUuid) == null) {
       out.add('اختر نوع الكاج المراد استعماله.');
-    }
-    if (_cage == PlateCage.logo && _find(_logoOptions, _logoUuid) == null) {
-      out.add('اختر شعار الماركة من منتجات السلع.');
     }
     for (final r in _resolved) {
       if (r.required > 0 && r.insufficient) {
@@ -436,10 +420,6 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
     }
     if (_cage != PlateCage.none && _find(_cageOptions, _cageUuid) == null) {
       _toast('اختر نوع الكاج من منتجات قسم «الكاج»');
-      return;
-    }
-    if (_cage == PlateCage.logo && _find(_logoOptions, _logoUuid) == null) {
-      _toast('اختر شعار الماركة من منتجات السلع');
       return;
     }
     if (_letters.trim().isEmpty || _latin.trim().isEmpty) {
@@ -494,9 +474,9 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
       platePrefecture: _prefecture.text.trim(),
       cage: _cage,
       installation: _installation,
-      plateKind: _cage == PlateCage.logo ? PlateKind.logo : PlateKind.normal,
+      plateKind: _logoUuid.isNotEmpty ? PlateKind.logo : PlateKind.normal,
       plateLatin: _latin.trim(),
-      logoUuid: _cage == PlateCage.logo ? _logoUuid : '',
+      logoUuid: _logoUuid,
       materials: _materials(),
       allowNegative: false,
       phone: _phone.text.trim(),
@@ -654,17 +634,12 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
           if (_cage != PlateCage.none && _cage != PlateCage.logo) {
             _cage = _defaultCage(v);
           }
-          // الكاج المختار يجب أن يبقى مناسباً لنوع المركبة الجديد.
+          // الكاج المختار يجب أن يبقى مناسباً لنوع المركبة الجديد — وإلا يُلغى
+          // الاختيار ويُطلب من المستخدم اختيار كاج مطابق (لا اختيار تلقائي).
           final candidates = _cageCandidates(_cageOptions);
           if (_find(candidates, _cageUuid) == null) {
-            _cageUuid = candidates.isEmpty ? '' : candidates.first.goodsUuid;
-          }
-          if (_cage == PlateCage.logo) {
-            _logoUuid = PlatesRepository.suggestGoodsLogo(
-                      options: _logoOptions,
-                      brand: _brand.text,
-                    )?.goodsUuid ??
-                _logoUuid;
+            _cageUuid = '';
+            _logoUuid = '';
           }
         });
         _refreshMaterials();
@@ -771,14 +746,14 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
     if (picked == null) return;
     setState(() {
       _brand.text = picked;
-      if (_cage == PlateCage.logo) {
-        final suggested = PlatesRepository.suggestGoodsLogo(
-          options: _logoOptions,
-          brand: picked,
-        );
-        if (suggested != null) _logoUuid = suggested.goodsUuid;
+      // كاج الماركة السابقة لا يصلح للماركة الجديدة.
+      final candidates = _cageCandidates(_cageOptions);
+      if (_cage != PlateCage.none && _find(candidates, _cageUuid) == null) {
+        _cageUuid = '';
+        _logoUuid = '';
       }
     });
+    _refreshMaterials();
   }
 
   Widget _plateSection(BuildContext c) {
@@ -803,8 +778,8 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
                 latin: _latin,
                 prefecture: _prefecture.text,
                 cage: _cage,
-                plateLogo: _cage == PlateCage.logo,
-                logoB64: _cage == PlateCage.logo ? logo?.imageB64 : null,
+                plateLogo: _logoUuid.isNotEmpty,
+                logoB64: _logoUuid.isNotEmpty ? logo?.imageB64 : null,
               ),
             ),
           ),
@@ -963,22 +938,24 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
   }
 
   Widget _selectionSection(BuildContext c) {
-    final plates = _plateOptions;
+    final plates = _plateTypeKey.isEmpty
+        ? _plateOptions
+        : _plateOptions.where((p) => p.plateQuality == _plateTypeKey).toList();
+    final withCage = _cage != PlateCage.none;
     final cages = _cageCandidates(_cageOptions);
-    final logo = _logo;
     return _Section(
       icon: Icons.tune_rounded,
-      title: 'المنتجات المستعملة (من السلع)',
+      title: 'اختيار اللوحة والكاج',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           Text(
-            'كل الاختيارات مرتبطة بمنتجات قسم «الترقيم» و«الكاج» في صفحة السلع '
-            'بمعرّف المنتج نفسه (UUID). يُخصم فقط ما تختاره هنا.',
+            'اختر نوع اللوحة والكاج المستعملين فعلياً. يُخصم من المخزون ما تختاره فقط، '
+            'وتُحفظ تكلفته وقت العملية.',
             style: TextStyle(fontSize: 10.5, color: appMuted(c), height: 1.5),
           ),
           const SizedBox(height: 10),
-          Text('نوع اللوحة',
+          Text('نوعية اللوحة',
               style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w900, color: appText(c))),
           const SizedBox(height: 6),
           if (_plateTypes.isNotEmpty)
@@ -992,6 +969,7 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
                   final t = _plateTypes[i];
                   final active = t.key == _plateTypeKey;
                   return ChoiceChip(
+                    key: Key('type_${t.key}'),
                     label: Text(t.name, style: const TextStyle(fontSize: 10)),
                     selected: active,
                     onSelected: (_) => _pickPlateType(t.key),
@@ -1003,14 +981,14 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
           if (plates.isEmpty)
             _emptyPick(
               c,
-              'لا توجد منتجات في قسم «الترقيم».\n'
-              'افتح صفحة السلع ← تبويب «الترقيم» ← أضف منتجاً (أو عدّل منتجاً قائماً) '
-              'واختر القسم = الترقيم. إن كانت منتجاتك القديمة في «السلع» فاستعمل '
-              '«إعدادات السلع ← تصحيح تصنيف المنتجات».',
+              _plateTypeKey.isEmpty
+                  ? 'لا توجد منتجات في قسم «الترقيم». أضف منتج لوحة من صفحة السلع.'
+                  : 'لا يوجد منتج لوحة من النوع المختار. أضفه من صفحة السلع ← الترقيم، '
+                      'أو اختر نوعاً آخر.',
             )
           else
             SizedBox(
-              height: 118,
+              height: 122,
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 itemCount: plates.length,
@@ -1021,9 +999,7 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
                     c,
                     stock: p,
                     active: p.goodsUuid == _plateUuid,
-                    badge: p.plateQuality.isEmpty
-                        ? null
-                        : _typeLabel(p.plateQuality),
+                    badge: _typeLabel(p.plateQuality),
                     onTap: () {
                       setState(() {
                         _plateUuid = p.goodsUuid;
@@ -1038,163 +1014,140 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
           const SizedBox(height: 14),
           Row(
             children: <Widget>[
-              Text('الكاج', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w900, color: appText(c))),
+              Text('الكاج',
+                  style: TextStyle(
+                      fontSize: 11.5, fontWeight: FontWeight.w900, color: appText(c))),
               const Spacer(),
-              InkWell(
-                borderRadius: BorderRadius.circular(999),
-                onTap: () {
-                  setState(() {
-                    _cage = PlateCage.none;
-                    _cageUuid = '';
-                  });
-                  _refreshMaterials();
-                },
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: _cage == PlateCage.none ? appEmerald(c) : appSurfaceHigh(c),
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(color: _cage == PlateCage.none ? appGold(c) : appBorder(c)),
-                  ),
-                  child: Text(
-                    'بدون كاج',
-                    style: TextStyle(
-                      fontSize: 9.5,
-                      fontWeight: FontWeight.w900,
-                      color: _cage == PlateCage.none ? Colors.white : appMuted(c),
-                    ),
-                  ),
-                ),
-              ),
+              _toggleChip(c, 'بدون كاج', !withCage, key: 'cage_without', onTap: () {
+                setState(() {
+                  _cage = PlateCage.none;
+                  _cageUuid = '';
+                  _logoUuid = '';
+                });
+                _refreshMaterials();
+              }),
+              const SizedBox(width: 6),
+              _toggleChip(c, 'مع كاج', withCage, key: 'cage_with', onTap: () {
+                setState(() => _cage = PlateCage.carNormal);
+                _refreshMaterials();
+              }),
             ],
           ),
           const SizedBox(height: 6),
-          if (cages.isEmpty)
-            _emptyPick(
-              c,
-              'لا توجد منتجات في قسم «الكاج».\n'
-              'صفحة السلع ← تبويب «الكاج» ← أضف/عدّل منتجاً واختر القسم = الكاج '
-              'ونوع الاستعمال (كاج سيارة / دراجة / بلوغو / شعار ماركة).',
-            )
-          else
-            SizedBox(
-              height: 118,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                itemCount: cages.length,
-                separatorBuilder: (_, __) => const SizedBox(width: 8),
-                itemBuilder: (_, i) {
-                  final cage = cages[i];
-                  final active = _cage != PlateCage.none && cage.goodsUuid == _cageUuid;
-                  return _pickCard(
-                    c,
-                    stock: cage,
-                    active: active,
-                    badge: cage.role == GoodsPlateRole.cageLogo
-                        ? 'كاج بلوغو'
-                        : (cage.role == GoodsPlateRole.cageMoto ? 'دراجة' : 'سيارة'),
-                    onTap: () {
-                      setState(() {
-                        _cageUuid = cage.goodsUuid;
-                        _cage = _cageOf(cage);
-                      });
-                      _refreshMaterials();
-                    },
-                  );
-                },
+          if (!withCage)
+            Text('لن يُخصم أي كاج من المخزون.',
+                style: TextStyle(fontSize: 10.5, color: appMuted(c)))
+          else ...<Widget>[
+            if (cages.isEmpty)
+              _emptyPick(
+                c,
+                _cageEmptyMessage(),
+              )
+            else
+              SizedBox(
+                height: 122,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  itemCount: cages.length,
+                  separatorBuilder: (_, __) => const SizedBox(width: 8),
+                  itemBuilder: (_, i) {
+                    final cage = cages[i];
+                    final active = cage.goodsUuid == _cageUuid;
+                    return _pickCard(
+                      c,
+                      stock: cage,
+                      active: active,
+                      badge: _cageBadge(cage),
+                      onTap: () {
+                        setState(() {
+                          _cageUuid = cage.goodsUuid;
+                          _cage = _cageOf(cage);
+                        });
+                        _refreshMaterials();
+                      },
+                    );
+                  },
+                ),
               ),
-            ),
-          const SizedBox(height: 14),
-          Text('شعار الماركة (مع كاج بلوغو)',
-              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w900, color: appText(c))),
-          const SizedBox(height: 6),
-          if (_logoOptions.isEmpty)
-            _emptyPick(
-              c,
-              'لا توجد شعارات في قسم «الكاج». أضف منتجاً في قسم الكاج بنوع الاستعمال '
-              '«شعار ماركة» ليظهر هنا.',
-            )
-          else
-            SizedBox(
-              height: 86,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                itemCount: _logoOptions.length,
-                separatorBuilder: (_, __) => const SizedBox(width: 8),
-                itemBuilder: (_, i) {
-                  final l = _logoOptions[i];
-                  final active = _cage == PlateCage.logo && l.goodsUuid == _logoUuid;
-                  return InkWell(
-                    borderRadius: BorderRadius.circular(12),
-                    onTap: () {
-                      setState(() {
-                        _cage = PlateCage.logo;
-                        _logoUuid = l.goodsUuid;
-                        final logoCages = _cageCandidates(_cageOptions)
-                            .where((x) => x.role == GoodsPlateRole.cageLogo)
-                            .toList();
-                        _cageUuid =
-                            logoCages.isEmpty ? _cageUuid : logoCages.first.goodsUuid;
-                      });
-                      _refreshMaterials();
-                    },
-                    child: Container(
-                      width: 82,
-                      padding: const EdgeInsets.all(6),
-                      decoration: BoxDecoration(
-                        color: active ? appEmerald(c) : appSurface(c),
+            if (cages.isNotEmpty && _cageUuid.isEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  'اختر الكاج المستعمل من البطاقات أعلاه.',
+                  style: TextStyle(fontSize: 10.5, color: appGold(c), fontWeight: FontWeight.w800),
+                ),
+              ),
+            if (_cageUuid.isNotEmpty) ...<Widget>[
+              const SizedBox(height: 10),
+              Text('شعار الماركة (اختياري — يُخصم فقط عند اختياره)',
+                  style: TextStyle(
+                      fontSize: 11, fontWeight: FontWeight.w900, color: appText(c))),
+              const SizedBox(height: 6),
+              if (_logoOptions.isEmpty)
+                Text('لا توجد شعارات في قسم «الكاج».',
+                    style: TextStyle(fontSize: 10.5, color: appMuted(c)))
+              else
+                SizedBox(
+                  height: 86,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: _logoOptions.length,
+                    separatorBuilder: (_, __) => const SizedBox(width: 8),
+                    itemBuilder: (_, i) {
+                      final l = _logoOptions[i];
+                      final active = _logoUuid == l.goodsUuid;
+                      return InkWell(
+                        key: Key('logo_${l.goodsUuid}'),
                         borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: active ? appGold(c) : appBorder(c)),
-                      ),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: <Widget>[
-                          _logoThumb(l, size: 32),
-                          const SizedBox(height: 4),
-                          Text(
-                            l.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 8.8,
-                              fontWeight: FontWeight.w800,
-                              color: active ? Colors.white : appText(c),
-                            ),
+                        onTap: () {
+                          setState(() {
+                            _logoUuid = active ? '' : l.goodsUuid;
+                          });
+                          _refreshMaterials();
+                        },
+                        child: Container(
+                          width: 82,
+                          padding: const EdgeInsets.all(6),
+                          decoration: BoxDecoration(
+                            color: active ? appEmerald(c) : appSurface(c),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: active ? appGold(c) : appBorder(c)),
                           ),
-                          Text(
-                            'متوفر ${fmtNumber(l.qty)}',
-                            maxLines: 1,
-                            style: TextStyle(
-                              fontSize: 7.6,
-                              color: active ? kGoldLight : appMuted(c),
-                            ),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: <Widget>[
+                              _logoThumb(l, size: 32),
+                              const SizedBox(height: 4),
+                              Text(
+                                l.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 8.8,
+                                  fontWeight: FontWeight.w800,
+                                  color: active ? Colors.white : appText(c),
+                                ),
+                              ),
+                              Text(
+                                l.qtyDefined ? 'متوفر ${fmtNumber(l.qty)}' : 'غير محددة',
+                                maxLines: 1,
+                                style: TextStyle(
+                                  fontSize: 7.6,
+                                  color: active ? kGoldLight : appMuted(c),
+                                ),
+                              ),
+                            ],
                           ),
-                        ],
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
-          if (_cage == PlateCage.logo && logo != null) ...<Widget>[
-            const SizedBox(height: 8),
-            Row(
-              children: <Widget>[
-                Icon(Icons.check_circle_rounded, size: 14, color: appGood(c)),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    'المعاينة: ${logo.name}${_brand.text.trim().isEmpty ? '' : ' (اقتراح ${_brand.text.trim()})'}',
-                    maxLines: 2,
-                    style: TextStyle(fontSize: 10.5, color: appMuted(c)),
+                        ),
+                      );
+                    },
                   ),
                 ),
-              ],
-            ),
+            ],
           ],
           if (_extraOptions.isNotEmpty) ...<Widget>[
             const SizedBox(height: 14),
-            Text('مواد التثبيت (اختياري)',
+            Text('مواد تثبيت إضافية (اختياري)',
                 style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w900, color: appText(c))),
             const SizedBox(height: 6),
             Wrap(
@@ -1206,7 +1159,7 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
                     key: Key('extra_${e.goodsUuid}'),
                     selected: _extraUuids.contains(e.goodsUuid),
                     label: Text(
-                      '${e.name} · متوفر ${fmtNumber(e.qty)}',
+                      '${e.name} · ${e.qtyDefined ? 'متوفر ${fmtNumber(e.qty)}' : 'غير محددة'}',
                       style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800),
                     ),
                     onSelected: (v) {
@@ -1226,6 +1179,52 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
         ],
       ),
     );
+  }
+
+  Widget _toggleChip(BuildContext c, String label, bool active,
+      {required String key, required VoidCallback onTap}) {
+    return InkWell(
+      key: Key(key),
+      borderRadius: BorderRadius.circular(999),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        decoration: BoxDecoration(
+          color: active ? appEmerald(c) : appSurfaceHigh(c),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: active ? appGold(c) : appBorder(c)),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 9.5,
+            fontWeight: FontWeight.w900,
+            color: active ? Colors.white : appMuted(c),
+          ),
+        ),
+      ),
+    );
+  }
+
+  String _cageEmptyMessage() {
+    if (_cageOptions.isEmpty) {
+      return 'لا توجد منتجات كاج في صفحة السلع. أضف كاجاً من قسم «الكاج» أولاً.';
+    }
+    final brand = _brand.text.trim();
+    if (brand.isNotEmpty) {
+      return 'لا يوجد كاج مطابق للماركة «$brand» لنوع هذه المركبة. '
+          'أضف كاج $brand من صفحة السلع، أو اختر «بدون كاج»، '
+          'أو اختر كاجاً عادياً/كرومياً متوفراً.';
+    }
+    return 'لا يوجد كاج مطابق. اكتب ماركة المركبة أولاً لعرض كاج الماركة، '
+        'أو أضف كاجاً عادياً/كرومياً من صفحة السلع.';
+  }
+
+  String _cageBadge(PlateStock cage) {
+    if (cage.cageType == 'brand' || cage.brand.isNotEmpty) {
+      return cage.brand.isEmpty ? 'ماركة' : cage.brand;
+    }
+    return cage.cageType == 'chrome' ? 'كرومي' : 'عادي';
   }
 
   Widget _emptyPick(BuildContext c, String message) {
@@ -1256,7 +1255,7 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
         bytes = null;
       }
     }
-    final out = stock.qty <= 0;
+    final out = stock.out;
     return InkWell(
       key: Key('pick_${stock.goodsUuid}'),
       borderRadius: BorderRadius.circular(12),
@@ -1290,7 +1289,9 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
                 if (active)
                   const Icon(Icons.check_circle_rounded, size: 14, color: kGoldLight)
                 else if (out)
-                  Icon(Icons.error_rounded, size: 14, color: appBad(c)),
+                  Icon(Icons.error_rounded, size: 14, color: appBad(c))
+                else if (!stock.qtyDefined)
+                  Icon(Icons.help_outline_rounded, size: 14, color: appMuted(c)),
               ],
             ),
             const SizedBox(height: 4),
@@ -1318,7 +1319,7 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
               ),
             const Spacer(),
             Text(
-              'ثمن الشراء ${fmtMoney(stock.purchasePrice)} · متوفر ${fmtNumber(stock.qty)}',
+              'شراء ${fmtMoney(stock.purchasePrice)}',
               textDirection: TextDirection.ltr,
               style: TextStyle(
                 fontSize: 8.4,
@@ -1327,11 +1328,15 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
               ),
             ),
             Text(
-              'متوفر ${fmtNumber(stock.qty)}',
+              !stock.qtyDefined
+                  ? 'كمية غير محددة'
+                  : (stock.out ? 'غير متوفر' : 'متوفر ${fmtNumber(stock.qty)}'),
               style: TextStyle(
                 fontSize: 8.2,
                 fontWeight: FontWeight.w900,
-                color: active ? kGoldLight : (out ? appBad(c) : appGood(c)),
+                color: active
+                    ? kGoldLight
+                    : (!stock.qtyDefined ? appMuted(c) : (out ? appBad(c) : appGood(c))),
               ),
             ),
           ],
@@ -1393,82 +1398,62 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
   Widget _materialsSection(BuildContext c) {
     final shortages = _shortages();
     return _Section(
-      icon: Icons.inventory_2_rounded,
-      title: 'المواد التي ستُستهلك من المخزون',
+      icon: Icons.receipt_long_rounded,
+      title: 'ملخص الاستهلاك من المخزون',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Text(
-            'تُدار المواد وأنواعها من صفحة «السلع» فقط: مادة لوحة، كاج سيارة، كاج دراجة، '
-            'لوغو، أو مادة إضافية. لا تُدخل هنا أي مادة جديدة.',
-            style: TextStyle(fontSize: 10.5, color: appMuted(c), height: 1.5),
-          ),
-          const SizedBox(height: 6),
-          Row(
-            children: <Widget>[
-              Icon(Icons.science_rounded, size: 13, color: appGold(c)),
-              const SizedBox(width: 4),
-              Expanded(
-                child: Text(
-                  DemoSession.instance.active.value
-                      ? 'وضع التجربة: هذه الكميات للعرض فقط ولن تُخصم من مخزونك الحقيقي.'
-                      : 'تُخصم هذه الكميات من مخزون السلع عند حفظ العملية (مرة واحدة فقط).',
-                  style: TextStyle(fontSize: 10, color: appMuted(c), height: 1.4),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
           if (_materialsLoading)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 12),
-              child: Row(
-                children: <Widget>[
-                  const SizedBox(
-                    width: 14,
-                    height: 14,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  ),
-                  const SizedBox(width: 8),
-                  Text('جارٍ حساب المواد…',
-                      style: TextStyle(fontSize: 10.5, color: appMuted(c))),
-                ],
-              ),
-            )
-          else if (_resolved.isEmpty)
-            Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: appSurfaceHigh(c),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: appBorder(c)),
-              ),
-              child: Text(
-                'لا توجد سلع مخصّصة للترقيم بعد. افتح «السلع» واختر لكل سلعة '
-                'نوع استعمالها (مادة لوحة / كاج / لوغو / إضافية).',
-                style: TextStyle(fontSize: 10.5, color: appMuted(c), height: 1.5),
-              ),
-            )
-          else ...<Widget>[
-            for (final r in _resolved) _resolvedRow(c, r),
-            const SizedBox(height: 6),
             Row(
               children: <Widget>[
-                Icon(Icons.calculate_rounded, size: 16, color: appGold(c)),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    '${_count == 2 ? 'لوحتان' : 'لوحة واحدة'}'
-                    '${_cage == PlateCage.none ? ' · بدون كاج' : ' · ${_cage == PlateCage.logo ? 'كاج بلوغو' : 'كاج عادي'}'}'
-                    ' · تكلفة المواد ${ownerLtr(fmtMoney(_materialsCost))}',
-                    style: TextStyle(
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w800,
-                      color: appText(c),
+                const SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+                const SizedBox(width: 8),
+                Text('جارٍ الحساب…', style: TextStyle(fontSize: 10.5, color: appMuted(c))),
+              ],
+            )
+          else if (_resolved.isEmpty)
+            Text(
+              'لم تُحدَّد مواد بعد. اختر نوع اللوحة، والكاج عند الحاجة.',
+              style: TextStyle(fontSize: 10.5, color: appMuted(c), height: 1.5),
+            )
+          else ...<Widget>[
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: <Widget>[
+                for (final r in _resolved)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: appSurfaceHigh(c),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: appBorder(c)),
+                    ),
+                    child: Text(
+                      '${r.name} × ${fmtNumber(r.required)}',
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w800,
+                        color: appText(c),
+                      ),
                     ),
                   ),
-                ),
               ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '${_count == 2 ? 'لوحتان' : 'لوحة واحدة'}'
+              '${_cage == PlateCage.none ? ' · بدون كاج' : ' · مع كاج'}'
+              ' · تكلفة المواد ${ownerLtr(fmtMoney(_materialsCost))}',
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w800,
+                color: appText(c),
+              ),
             ),
           ],
           if (shortages.isNotEmpty) ...<Widget>[
@@ -1483,117 +1468,16 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                  Row(
-                    children: <Widget>[
-                      Icon(Icons.error_outline_rounded, size: 16, color: appBad(c)),
-                      const SizedBox(width: 6),
-                      Text(
-                        'المخزون غير كافٍ — لن يُحفظ',
-                        style: TextStyle(
-                            fontSize: 11.5, fontWeight: FontWeight.w900, color: appBad(c)),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  for (final item in shortages)
+                  for (final sh in shortages)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 3),
-                      child: Text(item, style: TextStyle(fontSize: 10.5, color: appBad(c))),
+                      child: Text('• $sh',
+                          style: TextStyle(fontSize: 10.5, color: appBad(c), height: 1.4)),
                     ),
                 ],
               ),
             ),
           ],
-        ],
-      ),
-    );
-  }
-
-  Widget _resolvedRow(BuildContext c, PlateStock r) {
-    final enough = !r.insufficient;
-    Uint8List? bytes;
-    if (r.imageB64.isNotEmpty) {
-      try {
-        bytes = base64Decode(r.imageB64);
-      } catch (_) {
-        bytes = null;
-      }
-    }
-    return Container(
-      key: Key('mat_${r.goodsUuid}'),
-      margin: const EdgeInsets.only(bottom: 6),
-      padding: const EdgeInsets.all(8),
-      decoration: BoxDecoration(
-        color: appSurface(c),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: enough ? appBorder(c) : appBad(c).withValues(alpha: 0.5)),
-      ),
-      child: Row(
-        children: <Widget>[
-          Container(
-            width: 34,
-            height: 34,
-            clipBehavior: Clip.antiAlias,
-            decoration: BoxDecoration(
-              color: appSurfaceHigh(c),
-              borderRadius: BorderRadius.circular(9),
-              border: Border.all(color: appDivider(c)),
-            ),
-            child: bytes == null
-                ? Icon(Icons.inventory_2_rounded, size: 18, color: appMuted(c))
-                : Image.memory(bytes, fit: BoxFit.cover, gaplessPlayback: true),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Row(
-                  children: <Widget>[
-                    Flexible(
-                      child: Text(
-                        r.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w900,
-                          color: appText(c),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                      decoration: BoxDecoration(
-                        color: appGold(c).withValues(alpha: 0.16),
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Text(
-                        PlateMaterialRole.label(r.draft.role),
-                        style: TextStyle(
-                            fontSize: 8.4, fontWeight: FontWeight.w900, color: appGold(c)),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  '${r.category} · ${fmtMoney(r.purchasePrice)} · '
-                  'المطلوب ${fmtNumber(r.required)} · المتوفر ${fmtNumber(r.qty)} · '
-                  'الباقي بعد العملية ${fmtNumber(r.after)}',
-                  maxLines: 2,
-                  style: TextStyle(fontSize: 9.4, color: appMuted(c), height: 1.35),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 6),
-          Icon(
-            enough ? Icons.check_circle_rounded : Icons.error_rounded,
-            size: 18,
-            color: enough ? appGood(c) : appBad(c),
-          ),
         ],
       ),
     );
@@ -1732,7 +1616,7 @@ class _PlateJobFormScreenState extends State<PlateJobFormScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
                 Text(
-                  '${_count == 2 ? 'لوحتان' : 'لوحة واحدة'} · ${_cage == PlateCage.none ? 'بدون كاج' : (_cage == PlateCage.logo ? 'كاج بلوغو' : 'كاج عادي')}',
+                  '${_count == 2 ? 'لوحتان' : 'لوحة واحدة'} · ${_cage == PlateCage.none ? 'بدون كاج' : 'مع كاج'}',
                   style: TextStyle(fontSize: 9.5, color: appMuted(c), fontWeight: FontWeight.w700),
                 ),
                 const SizedBox(height: 2),

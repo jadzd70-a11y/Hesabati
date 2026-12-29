@@ -66,6 +66,9 @@ class GoodsItem {
   /// ماركة الكاج عند النوع «ماركات».
   final String brand;
 
+  /// تصميم الكاج (وصف حر يضيفه المستخدم).
+  final String cageDesign;
+
   const GoodsItem({
     required this.uuid,
     required this.name,
@@ -91,6 +94,7 @@ class GoodsItem {
     this.vehicleType = '',
     this.cageType = '',
     this.brand = '',
+    this.cageDesign = '',
   });
 
   bool get isOut => qtyDefined && qty <= 0;
@@ -129,6 +133,7 @@ class GoodsItem {
       vehicleType: row['vehicle_type'] as String? ?? '',
       cageType: row['cage_type'] as String? ?? '',
       brand: row['brand'] as String? ?? '',
+      cageDesign: row['cage_design'] as String? ?? '',
     );
   }
 }
@@ -215,6 +220,9 @@ class GoodsPurchase {
   final double unitCost;
   final String? note;
 
+  /// اسم المورد **وقت التوريد** (لقطة تاريخية لا تتغيّر بتغيّر المورد الحالي).
+  final String supplier;
+
   const GoodsPurchase({
     required this.moveUuid,
     required this.goodsUuid,
@@ -222,6 +230,7 @@ class GoodsPurchase {
     required this.qty,
     required this.unitCost,
     this.note,
+    this.supplier = '',
   });
 
   double get amount => _r2(qty * unitCost);
@@ -243,6 +252,7 @@ class GoodsPurchase {
         qty: qty,
         unitCost: (map['unit'] as num?)?.toDouble() ?? 0,
         note: map['note'] as String?,
+        supplier: map['supplier'] as String? ?? '',
       );
     } catch (_) {
       return null;
@@ -254,6 +264,7 @@ class GoodsPurchase {
     required double unitCost,
     required String date,
     String? note,
+    String supplier = '',
   }) =>
       reasonPrefix +
       jsonEncode(<String, Object?>{
@@ -261,6 +272,7 @@ class GoodsPurchase {
         'unit': _r2(unitCost),
         'date': date,
         'note': note,
+        'supplier': supplier.trim(),
       });
 }
 
@@ -323,6 +335,9 @@ class GoodsDraft {
   /// ماركة الكاج (اختياري، عند النوع «ماركات»).
   final String brand;
 
+  /// تصميم الكاج (اختياري).
+  final String cageDesign;
+
   const GoodsDraft({
     required this.name,
     required this.category,
@@ -344,6 +359,7 @@ class GoodsDraft {
     this.vehicleType = '',
     this.cageType = '',
     this.brand = '',
+    this.cageDesign = '',
   });
 }
 
@@ -407,6 +423,20 @@ class PlateTypeOption {
   final String name;
   final bool builtin;
   const PlateTypeOption({required this.key, required this.name, required this.builtin});
+}
+
+/// نوع كاج: مفتاح + اسم + تفعيل + هل هو مدمج.
+class CageTypeOption {
+  final String key;
+  final String name;
+  final bool active;
+  final bool builtin;
+  const CageTypeOption({
+    required this.key,
+    required this.name,
+    this.active = true,
+    required this.builtin,
+  });
 }
 
 /// نتيجة تصحيح تصنيف المنتجات القائمة (بلا حذف أو إعادة إنشاء).
@@ -955,6 +985,181 @@ class GoodsRepository {
     );
   }
 
+  // ---------------- أنواع الكاج (مدمجة + مضافة) ----------------
+
+  /// أنواع الكاج المدمجة — تبقى متاحة دائماً.
+  static const List<String> builtinCageTypeKeys = <String>['normal', 'chrome', 'brand'];
+  static const List<String> builtinCageTypeLabels = <String>['عادي', 'كرومي', 'ماركات'];
+
+  /// أنواع الكاج المتاحة: المدمجة ثم المضافة (مع حالة التفعيل).
+  Future<List<CageTypeOption>> cageTypes({bool includeInactive = true}) async {
+    _requireOwner();
+    final db = await service.database;
+    final rows = await db.query(
+      'cage_types',
+      where: 'owner_uid = ?',
+      whereArgs: <Object?>[ownerUid],
+      orderBy: 'sort_order ASC, name COLLATE NOCASE ASC',
+    );
+    return <CageTypeOption>[
+      for (var i = 0; i < builtinCageTypeKeys.length; i++)
+        CageTypeOption(
+          key: builtinCageTypeKeys[i],
+          name: builtinCageTypeLabels[i],
+          builtin: true,
+        ),
+      for (final r in rows)
+        if (includeInactive || ((r['active'] as num?) ?? 1) != 0)
+          CageTypeOption(
+            key: r['key'] as String? ?? '',
+            name: r['name'] as String? ?? '',
+            active: ((r['active'] as num?) ?? 1) != 0,
+            builtin: false,
+          ),
+    ];
+  }
+
+  Future<CageTypeOption> addCageType(String name) async {
+    _requireOwner();
+    final clean = name.trim();
+    if (clean.isEmpty) throw const HesabatiException('اسم نوع الكاج مطلوب');
+    final db = await service.database;
+    final dupe = await db.query(
+      'cage_types',
+      where: 'owner_uid = ? AND name = ? COLLATE NOCASE',
+      whereArgs: <Object?>[ownerUid, clean],
+      limit: 1,
+    );
+    if (dupe.isNotEmpty) {
+      return CageTypeOption(
+        key: dupe.first['key'] as String? ?? '',
+        name: dupe.first['name'] as String? ?? clean,
+        active: ((dupe.first['active'] as num?) ?? 1) != 0,
+        builtin: false,
+      );
+    }
+    final existing = await db.query('cage_types',
+        columns: <String>['sort_order'], where: 'owner_uid = ?', whereArgs: <Object?>[ownerUid]);
+    final next = existing.isEmpty
+        ? 0
+        : existing
+                .map((r) => ((r['sort_order'] as num?) ?? 0).toInt())
+                .reduce((a, b) => a > b ? a : b) +
+            1;
+    final uuid = uuidV4();
+    final key = 'custom_$uuid';
+    await db.insert('cage_types', <String, Object?>{
+      'uuid': uuid,
+      'owner_uid': ownerUid,
+      'key': key,
+      'name': clean,
+      'active': 1,
+      'sort_order': next,
+      'created_at': DateTime.now().toIso8601String(),
+    });
+    return CageTypeOption(key: key, name: clean, builtin: false);
+  }
+
+  Future<void> renameCageType(String key, String name) async {
+    _requireOwner();
+    final clean = name.trim();
+    if (clean.isEmpty) throw const HesabatiException('اسم نوع الكاج مطلوب');
+    if (builtinCageTypeKeys.contains(key)) {
+      throw const HesabatiException('الأنواع المدمجة لا تُعدّل');
+    }
+    final db = await service.database;
+    await db.update(
+      'cage_types',
+      <String, Object?>{'name': clean},
+      where: 'key = ? AND owner_uid = ?',
+      whereArgs: <Object?>[key, ownerUid],
+    );
+  }
+
+  Future<void> setCageTypeActive(String key, bool active) async {
+    _requireOwner();
+    final db = await service.database;
+    await db.update(
+      'cage_types',
+      <String, Object?>{'active': active ? 1 : 0},
+      where: 'key = ? AND owner_uid = ?',
+      whereArgs: <Object?>[key, ownerUid],
+    );
+  }
+
+  /// حذف نوع كاج **غير مستعمل** فقط؛ لا يُحذف أي منتج.
+  Future<void> deleteCageType(String key) async {
+    _requireOwner();
+    if (builtinCageTypeKeys.contains(key)) {
+      throw const HesabatiException('الأنواع المدمجة تُعطَّل ولا تُحذف');
+    }
+    final db = await service.database;
+    final used = await db.query(
+      'goods_items',
+      columns: <String>['uuid'],
+      where: 'owner_uid = ? AND cage_type = ?',
+      whereArgs: <Object?>[ownerUid, key],
+      limit: 1,
+    );
+    if (used.isNotEmpty) {
+      throw const HesabatiException(
+        'هذا النوع مستعمل في منتجات موجودة. عطّله بدل حذفه، أو غيّر نوع تلك المنتجات أولاً.',
+      );
+    }
+    await db.delete('cage_types',
+        where: 'key = ? AND owner_uid = ?', whereArgs: <Object?>[key, ownerUid]);
+  }
+
+  // ---------------- الموردون ----------------
+
+  /// قائمة الموردين: المحفوظون + الأسماء المستعملة سابقاً في المنتجات.
+  Future<List<String>> suppliers() async {
+    _requireOwner();
+    final db = await service.database;
+    final rows = await db.query(
+      'goods_suppliers',
+      columns: <String>['name'],
+      where: 'owner_uid = ?',
+      whereArgs: <Object?>[ownerUid],
+    );
+    final used = await db.rawQuery(
+      'SELECT DISTINCT supplier FROM goods_items '
+      'WHERE owner_uid = ? AND supplier IS NOT NULL AND supplier <> \'\'',
+      <Object?>[ownerUid],
+    );
+    final out = <String>[];
+    final seen = <String>{};
+    for (final r in <Map<String, Object?>>[...rows, ...used]) {
+      final name = (r['name'] ?? r['supplier'] ?? '').toString().trim();
+      if (name.isEmpty) continue;
+      if (seen.add(name.toLowerCase())) out.add(name);
+    }
+    out.sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    return out;
+  }
+
+  /// إضافة مورد جديد للقائمة (لا يعدّل منتجات قديمة).
+  Future<String> addSupplier(String name) async {
+    _requireOwner();
+    final clean = name.trim();
+    if (clean.isEmpty) throw const HesabatiException('اسم المورد مطلوب');
+    final db = await service.database;
+    final dupe = await db.query(
+      'goods_suppliers',
+      where: 'owner_uid = ? AND name = ? COLLATE NOCASE',
+      whereArgs: <Object?>[ownerUid, clean],
+      limit: 1,
+    );
+    if (dupe.isNotEmpty) return dupe.first['name'] as String? ?? clean;
+    await db.insert('goods_suppliers', <String, Object?>{
+      'uuid': uuidV4(),
+      'owner_uid': ownerUid,
+      'name': clean,
+      'created_at': DateTime.now().toIso8601String(),
+    });
+    return clean;
+  }
+
   // ---------------- أنواع اللوحات (مدمجة + مضافة من المستخدم) ----------------
 
   /// الأنواع المدمجة الأربعة — تبقى دائماً متاحة ولا تُحذف.
@@ -1190,7 +1395,7 @@ class GoodsRepository {
       'category': d.category.trim(),
       'purchase_price': _r2(d.purchasePrice),
       'sale_price': _r2(d.salePrice),
-      'qty': d.qtyDefined ? qty : 0,
+      'qty': d.qtyDefined ? qty : null,
       'qty_defined': d.qtyDefined ? 1 : 0,
       'low_stock': d.lowStock,
       'description': (d.description == null || d.description!.trim().isEmpty) ? null : d.description!.trim(),
@@ -1207,6 +1412,7 @@ class GoodsRepository {
       'vehicle_type': d.vehicleType.trim(),
       'cage_type': d.cageType.trim(),
       'brand': d.brand.trim(),
+      'cage_design': d.cageDesign.trim(),
       'created_at': createdAt ?? now,
       'updated_at': now,
     };
@@ -1319,7 +1525,7 @@ class GoodsRepository {
         mainImageUuid: mainImage,
       );
       final qtyDefined = draft.qtyDefined;
-      row['qty'] = qtyDefined ? currentQty : 0;
+      row['qty'] = qtyDefined ? currentQty : null;
       row['qty_defined'] = qtyDefined ? 1 : 0;
       row['status'] = !qtyDefined ? 'unknown' : (currentQty > 0 ? 'available' : 'out');
 
@@ -1585,6 +1791,7 @@ class GoodsRepository {
     required String date,
     double? unitCost,
     String? note,
+    String supplier = '',
   }) async {
     _requireOwner();
     if (!qty.isFinite || qty <= 0) {
@@ -1607,13 +1814,15 @@ class GoodsRepository {
         goodsUuid: goodsUuid,
         delta: _r2(qty),
         qtyAfter: after,
-        reason: GoodsPurchase.encode(qty: qty, unitCost: cost, date: date, note: note),
+        reason: GoodsPurchase.encode(
+            qty: qty, unitCost: cost, date: date, note: note, supplier: supplier),
         now: now,
       );
       await txn.update(
         'goods_items',
         <String, Object?>{
           'qty': after,
+          'qty_defined': 1,
           'purchase_price': _r2(cost),
           'status': after > 0 ? 'available' : 'out',
           'updated_at': now,
@@ -1678,6 +1887,7 @@ class GoodsRepository {
         'goods_items',
         <String, Object?>{
           'qty': newQty,
+          'qty_defined': 1,
           'status': newQty > 0 ? 'available' : 'out',
           'updated_at': now,
         },

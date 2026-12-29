@@ -139,6 +139,7 @@ class _GoodsDetailScreenState extends State<GoodsDetailScreen> {
   ///
   /// لا يوجد تسجيل بيع في صفحة السلع، ولا خصم تلقائي بسبب بيع.
   Future<void> _addStock() async {
+    final supplierCtrl = TextEditingController(text: _item.supplier);
     final qtyCtrl = TextEditingController(text: '1');
     final costCtrl = TextEditingController(text: fmtNumber(_item.purchasePrice));
     final dateCtrl = TextEditingController(text: isoDate(DateTime.now()));
@@ -187,6 +188,11 @@ class _GoodsDetailScreenState extends State<GoodsDetailScreen> {
               ),
               const SizedBox(height: 8),
               TextField(
+                controller: supplierCtrl,
+                decoration: InputDecoration(labelText: ot('المورّد', 'Fournisseur')),
+              ),
+              const SizedBox(height: 8),
+              TextField(
                 controller: noteCtrl,
                 decoration: InputDecoration(labelText: ot('ملاحظة', 'Remarque')),
               ),
@@ -213,6 +219,7 @@ class _GoodsDetailScreenState extends State<GoodsDetailScreen> {
         date: date,
         unitCost: cost,
         note: noteCtrl.text.trim().isEmpty ? null : noteCtrl.text.trim(),
+        supplier: supplierCtrl.text.trim(),
       );
       _changed = true;
       await _load();
@@ -549,7 +556,8 @@ class _GoodsDetailScreenState extends State<GoodsDetailScreen> {
                                     Expanded(
                                       child: Text(
                                         '${p.date} · الكمية ${fmtNumber(p.qty)} · '
-                                        'ثمن الشراء ${fmtMoney(p.unitCost)}',
+                                        'ثمن الشراء ${fmtMoney(p.unitCost)}'
+                                        '${p.supplier.isEmpty ? '' : ' · ${p.supplier}'}',
                                         style: TextStyle(
                                             fontSize: 10.5, color: appText(c)),
                                       ),

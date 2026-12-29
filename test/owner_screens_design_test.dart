@@ -155,17 +155,20 @@ void main() {
         )
         .first;
     await tester.scrollUntilVisible(
-        find.text('المنتجات المستعملة (من السلع)'), 250,
+        find.text('اختيار اللوحة والكاج'), 250,
         scrollable: scrollable);
     await tester.pump();
-    expect(find.text('المنتجات المستعملة (من السلع)'), findsOneWidget);
+    expect(find.text('اختيار اللوحة والكاج'), findsOneWidget);
     expect(find.text('بدون كاج'), findsWidgets);
+    expect(find.text('مع كاج'), findsWidgets);
+    expect(find.byKey(const Key('cage_without')), findsOneWidget);
+    expect(find.byKey(const Key('cage_with')), findsOneWidget);
 
     await tester.scrollUntilVisible(
-        find.textContaining('المواد التي ستُستهلك من المخزون'), 250,
+        find.textContaining('ملخص الاستهلاك من المخزون'), 250,
         scrollable: scrollable);
     await tester.pump();
-    expect(find.textContaining('المواد التي ستُستهلك من المخزون'), findsOneWidget);
+    expect(find.textContaining('ملخص الاستهلاك من المخزون'), findsOneWidget);
 
     await tester.scrollUntilVisible(find.text('الحساب والأداءات'), 250, scrollable: scrollable);
     await tester.pump();

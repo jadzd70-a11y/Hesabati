@@ -111,6 +111,7 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
   late final TextEditingController _purchaseDate;
   late final TextEditingController _desc;
   late final TextEditingController _notes;
+  late final TextEditingController _cageDesign;
 
   final List<GoodsImageInput> _newImages = <GoodsImageInput>[];
   List<GoodsImage> _images = const <GoodsImage>[];
@@ -125,7 +126,9 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
   String _brand = '';
 
   List<PlateTypeOption> _plateTypes = const <PlateTypeOption>[];
+  List<CageTypeOption> _cageTypes = const <CageTypeOption>[];
   List<String> _brands = const <String>[];
+  List<String> _suppliers = const <String>[];
 
   bool _saving = false;
   bool _loadingImages = false;
@@ -153,6 +156,7 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
     _purchaseDate = TextEditingController(text: isoDate(DateTime.now()));
     _desc = TextEditingController(text: it?.description ?? '');
     _notes = TextEditingController(text: it?.notes ?? '');
+    _cageDesign = TextEditingController(text: it?.cageDesign ?? '');
     _tree = widget.tree;
     _categoryUuid = it?.categoryUuid ?? '';
     _plateRole = it?.plateRole ?? '';
@@ -168,6 +172,8 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
     }
     if (_tree.isEmpty) _loadTree();
     _loadTypes();
+    _loadCageTypes();
+    _loadSuppliers();
     if (_isCages) _loadBrands();
     if (!_isNew) _loadImages();
   }
@@ -184,6 +190,7 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
     _purchaseDate.dispose();
     _desc.dispose();
     _notes.dispose();
+    _cageDesign.dispose();
     super.dispose();
   }
 
@@ -209,6 +216,39 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
         }
       });
     } catch (_) {}
+  }
+
+  Future<void> _loadCageTypes() async {
+    try {
+      final types = await widget.repo.cageTypes();
+      if (!mounted) return;
+      setState(() => _cageTypes = types);
+    } catch (_) {}
+  }
+
+  Future<void> _loadSuppliers() async {
+    try {
+      final list = await widget.repo.suppliers();
+      if (!mounted) return;
+      setState(() => _suppliers = list);
+    } catch (_) {}
+  }
+
+  Future<void> _pickSupplier() async {
+    final out = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _SupplierPickerSheet(
+        suppliers: _suppliers,
+        onAdd: (name) => widget.repo.addSupplier(name),
+      ),
+    );
+    if (out == null || !mounted) return;
+    setState(() {
+      _supplier.text = out;
+      if (!_suppliers.contains(out)) _suppliers = <String>[..._suppliers, out];
+    });
   }
 
   Future<void> _loadBrands() async {
@@ -327,6 +367,7 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
         vehicleType: _section == GoodsSection.goods ? '' : _vehicle,
         cageType: _isCages ? _cageType : '',
         brand: _isCages && _cageType == 'brand' ? _brand : '',
+        cageDesign: _isCages ? _cageDesign.text.trim() : '',
         description: _desc.text,
         notes: _notes.text,
         purchaseDate: _isNew ? _purchaseDate.text.trim() : '',
@@ -408,23 +449,34 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
               _usageField(c),
             ],
             if (_isCages) ...<Widget>[
-              const SizedBox(height: 10),
+              const SizedBox(height: 14),
               _cageTypeField(c),
               if (_cageType == 'brand') ...<Widget>[
                 const SizedBox(height: 14),
                 _brandField(c),
               ],
-              const SizedBox(height: 16),
+              const SizedBox(height: 14),
               _vehicleField(c),
-              const SizedBox(height: 16),
-              _usageField(c),
+              const SizedBox(height: 14),
+              _field(_cageDesign, 'تصميم الكاج (اختياري)'),
             ],
             if (!_isPlates && !_isCages) ...<Widget>[
               const SizedBox(height: 16),
               _categoryField(c, flat),
             ],
             const SizedBox(height: 10),
-            _field(_supplier, 'المورّد'),
+            TextFormField(
+              controller: _supplier,
+              decoration: InputDecoration(
+                labelText: 'المورّد',
+                isDense: true,
+                suffixIcon: IconButton(
+                  tooltip: 'قائمة الموردين',
+                  onPressed: _pickSupplier,
+                  icon: const Icon(Icons.local_shipping_outlined, size: 18),
+                ),
+              ),
+            ),
             const SizedBox(height: 10),
             Row(
               children: <Widget>[
@@ -579,24 +631,40 @@ class _GoodsFormSheetState extends State<GoodsFormSheet> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        ownerLabel(c, 'نوع الكاج'),
-        const SizedBox(height: 4),
+        Row(
+          children: <Widget>[
+            Expanded(child: ownerLabel(c, 'نوع الكاج')),
+            TextButton.icon(
+              onPressed: () async {
+                await showModalBottomSheet<void>(
+                  context: context,
+                  isScrollControlled: true,
+                  backgroundColor: Colors.transparent,
+                  builder: (_) => CageTypesSheet(repo: widget.repo),
+                );
+                await _loadCageTypes();
+                if (mounted) setState(() {});
+              },
+              icon: const Icon(Icons.tune_rounded, size: 16),
+              label: const Text('إدارة الأنواع', style: TextStyle(fontSize: 10.5)),
+            ),
+          ],
+        ),
         Wrap(
           spacing: 6,
+          runSpacing: 6,
           children: <Widget>[
-            for (final t in const <List<String>>[
-              <String>['normal', 'عادي'],
-              <String>['chrome', 'كرومي'],
-              <String>['brand', 'ماركات'],
-            ])
-              ChoiceChip(
-                label: Text(t[1], style: const TextStyle(fontSize: 11)),
-                selected: _cageType == t[0],
-                onSelected: (_) => setState(() {
-                  _cageType = t[0];
-                  _plateRole = PlateRoleFor.vehicle(_vehicle, _cageType, _brand);
-                }),
-              ),
+            for (final t in _cageTypes)
+              if (t.active || t.key == _cageType)
+                ChoiceChip(
+                  label: Text(t.name, style: const TextStyle(fontSize: 11)),
+                  selected: _cageType == t.key,
+                  onSelected: (_) => setState(() {
+                    _cageType = t.key;
+                    if (_cageType != 'brand') _brand = '';
+                    _plateRole = PlateRoleFor.vehicle(_vehicle, _cageType, _brand);
+                  }),
+                ),
           ],
         ),
       ],
@@ -1140,6 +1208,290 @@ class _PlateTypesSheetState extends State<PlateTypesSheet> {
     );
   }
 }
+
+
+// ══════════════════════ إدارة أنواع الكاج ══════════════════════
+
+class CageTypesSheet extends StatefulWidget {
+  final GoodsRepository repo;
+  const CageTypesSheet({super.key, required this.repo});
+
+  @override
+  State<CageTypesSheet> createState() => _CageTypesSheetState();
+}
+
+class _CageTypesSheetState extends State<CageTypesSheet> {
+  List<CageTypeOption> _types = const <CageTypeOption>[];
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final types = await widget.repo.cageTypes();
+      if (!mounted) return;
+      setState(() {
+        _types = types;
+        _loading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<String?> _askName(String title, {String initial = ''}) async {
+    final ctrl = TextEditingController(text: initial);
+    final out = await showDialog<String>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(title, style: const TextStyle(fontSize: 14)),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: 'الاسم', isDense: true),
+        ),
+        actions: <Widget>[
+          TextButton(onPressed: () => Navigator.of(c).pop(), child: const Text('إلغاء')),
+          TextButton(onPressed: () => Navigator.of(c).pop(ctrl.text.trim()), child: const Text('حفظ')),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (out == null || out.trim().isEmpty) return null;
+    return out.trim();
+  }
+
+  Future<void> _add() async {
+    final name = await _askName('نوع كاج جديد');
+    if (name == null) return;
+    try {
+      await widget.repo.addCageType(name);
+      await _load();
+    } catch (e) {
+      _snack('$e');
+    }
+  }
+
+  Future<void> _rename(CageTypeOption t) async {
+    final name = await _askName('تعديل نوع الكاج', initial: t.name);
+    if (name == null) return;
+    try {
+      await widget.repo.renameCageType(t.key, name);
+      await _load();
+    } catch (e) {
+      _snack('$e');
+    }
+  }
+
+  Future<void> _toggle(CageTypeOption t) async {
+    try {
+      await widget.repo.setCageTypeActive(t.key, !t.active);
+      await _load();
+    } catch (e) {
+      _snack('$e');
+    }
+  }
+
+  Future<void> _delete(CageTypeOption t) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        content: const Text(
+          'حذف هذا النوع؟ لا يمكن حذف نوع مستعمل في منتجات موجودة.',
+          style: TextStyle(fontSize: 13, height: 1.6),
+        ),
+        actions: <Widget>[
+          TextButton(onPressed: () => Navigator.of(c).pop(false), child: const Text('إلغاء')),
+          TextButton(onPressed: () => Navigator.of(c).pop(true), child: const Text('حذف')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await widget.repo.deleteCageType(t.key);
+      await _load();
+    } catch (e) {
+      _snack('$e');
+    }
+  }
+
+  void _snack(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context;
+    return OwnerSheet(
+      title: 'أنواع الكاج',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Text(
+            'الأنواع المدمجة (عادي/كرومي/ماركات) تبقى دائماً. الأنواع المضافة يمكن '
+            'تعطيلها أو حذفها إن لم تكن مستعملة، دون التأثير على أي منتج.',
+            style: TextStyle(fontSize: 10.5, color: appMuted(c), height: 1.5),
+          ),
+          const SizedBox(height: 10),
+          if (_loading)
+            const LinearProgressIndicator(minHeight: 2)
+          else
+            for (final t in _types)
+              Container(
+                margin: const EdgeInsets.only(bottom: 6),
+                decoration: BoxDecoration(
+                  color: appSurfaceHigh(c),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: appBorder(c)),
+                ),
+                child: ListTile(
+                  dense: true,
+                  title: Text(t.name,
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                  subtitle: Text(
+                    t.builtin
+                        ? 'نوع مدمج'
+                        : (t.active ? 'نوع مضاف · مفعّل' : 'نوع مضاف · معطّل'),
+                    style: TextStyle(fontSize: 9.5, color: appMuted(c)),
+                  ),
+                  trailing: t.builtin
+                      ? Icon(Icons.lock_outline_rounded, size: 16, color: appMuted(c))
+                      : Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            IconButton(
+                              tooltip: t.active ? 'تعطيل' : 'تفعيل',
+                              onPressed: () => _toggle(t),
+                              icon: Icon(
+                                t.active
+                                    ? Icons.toggle_on_rounded
+                                    : Icons.toggle_off_rounded,
+                                size: 20,
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: 'تعديل',
+                              onPressed: () => _rename(t),
+                              icon: const Icon(Icons.edit_outlined, size: 18),
+                            ),
+                            IconButton(
+                              tooltip: 'حذف',
+                              onPressed: () => _delete(t),
+                              icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                            ),
+                          ],
+                        ),
+                ),
+              ),
+          const SizedBox(height: 8),
+          PrimaryButton(
+            label: 'إضافة نوع كاج',
+            icon: Icons.add_rounded,
+            onPressed: _add,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ══════════════════════ اختيار/إضافة مورد ══════════════════════
+
+class _SupplierPickerSheet extends StatefulWidget {
+  final List<String> suppliers;
+  final Future<String> Function(String name) onAdd;
+  const _SupplierPickerSheet({required this.suppliers, required this.onAdd});
+
+  @override
+  State<_SupplierPickerSheet> createState() => _SupplierPickerSheetState();
+}
+
+class _SupplierPickerSheetState extends State<_SupplierPickerSheet> {
+  late final TextEditingController _q;
+  List<String> _suppliers = const <String>[];
+
+  @override
+  void initState() {
+    super.initState();
+    _q = TextEditingController();
+    _suppliers = widget.suppliers;
+  }
+
+  @override
+  void dispose() {
+    _q.dispose();
+    super.dispose();
+  }
+
+  Future<void> _addNew() async {
+    final name = _q.text.trim();
+    if (name.isEmpty) return;
+    try {
+      final saved = await widget.onAdd(name);
+      if (!mounted) return;
+      Navigator.of(context).pop(saved);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context;
+    final q = _q.text.trim().toLowerCase();
+    final items =
+        _suppliers.where((s) => s.toLowerCase().contains(q)).toList(growable: false);
+    return OwnerSheet(
+      title: 'الموردون',
+      child: Column(
+        children: <Widget>[
+          TextField(
+            controller: _q,
+            onChanged: (_) => setState(() {}),
+            decoration: InputDecoration(
+              hintText: 'ابحث أو اكتب اسم مورد جديد…',
+              prefixIcon: const Icon(Icons.search_rounded, size: 18),
+              isDense: true,
+              suffixIcon: _q.text.trim().isEmpty
+                  ? null
+                  : IconButton(
+                      tooltip: 'إضافة مورد',
+                      onPressed: _addNew,
+                      icon: const Icon(Icons.add_rounded, size: 20),
+                    ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 340,
+            child: items.isEmpty
+                ? Center(
+                    child: Text(
+                      'لا مورد مطابق. اكتب اسماً ثم اضغط + لإضافته.',
+                      style: TextStyle(fontSize: 11, color: appMuted(c)),
+                    ),
+                  )
+                : ListView.builder(
+                    itemCount: items.length,
+                    itemBuilder: (_, i) => ListTile(
+                      dense: true,
+                      title: Text(items[i], style: const TextStyle(fontSize: 12)),
+                      onTap: () => Navigator.of(context).pop(items[i]),
+                    ),
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 
 // ══════════════════════ إدارة الأصناف (هرمية بأي عمق) ══════════════════════
 
