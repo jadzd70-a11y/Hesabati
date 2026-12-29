@@ -28,6 +28,9 @@ class PlateJobFormScreen extends StatefulWidget {
   /// كاج ابتدائي اختياري (يُستعمل في العروض/اللقطات فقط؛ الافتراضي بلا كاج).
   final PlateCage? initialCage;
 
+  /// ماركة مركبة مبدئية (لعرض كاج الماركة مباشرة عند الحاجة).
+  final String initialBrand;
+
   const PlateJobFormScreen({
     super.key,
     required this.repo,
