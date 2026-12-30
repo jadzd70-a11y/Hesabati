@@ -669,7 +669,7 @@ jobs:
                     auth: auth,
                     account: account,
                     onLoggedOut: () {},
-                    initialTab: 2,
+                    initialTab: 1,
                   );
                 case 'bank':
                   return MainShell(
