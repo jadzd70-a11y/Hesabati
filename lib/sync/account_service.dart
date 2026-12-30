@@ -851,7 +851,7 @@ class AccountService {
     await log.putState(database, kKeyVersion, '${rewrapped.keyVersion}');
     await log.putState(database, kAccessToken, await _sealToken(auth.accessToken));
     await log.putState(database, kRefreshToken, await _sealToken(auth.refreshToken));
-    await _cacheMasterKey(database, masterKey);
+    await _cacheMasterKey(database, session.masterKey);
 
     return AccountSession(
       userId: session.userId,
@@ -2019,6 +2019,7 @@ class AccountService {
     await log.putState(database, kKeyVersion, '$keyVersion');
     await log.putState(database, kAccessToken, await _sealToken(auth.accessToken));
     await log.putState(database, kRefreshToken, await _sealToken(auth.refreshToken));
+    await _cacheMasterKey(database, masterKey);
 
     return AccountSession(
       userId: auth.userId,

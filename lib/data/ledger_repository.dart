@@ -235,7 +235,10 @@ class LedgerRepository {
     final d = DateTime.tryParse(date);
     if (d == null) return _homeBalanceEx(db);
     final next = DateTime(d.year, d.month, d.day).add(const Duration(days: 1));
-    return _homeBalanceEx(db, before: isoDate(next));
+    final nextIso = '${next.year.toString().padLeft(4, '0')}-'
+        '${next.month.toString().padLeft(2, '0')}-'
+        '${next.day.toString().padLeft(2, '0')}';
+    return _homeBalanceEx(db, before: nextIso);
   }
 
   Future<double> pendingBalance() async {
