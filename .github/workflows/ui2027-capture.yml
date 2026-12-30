@@ -76,6 +76,7 @@ jobs:
           import 'data/goods_repository.dart';
           import 'data/plates_repository.dart';
           import 'data/shop_repository.dart';
+          import 'data/ledger_repository.dart';
           import 'ui/auth/login_screen.dart';
           import 'ui/main_shell.dart';
           import 'ui/owner/goods_screen.dart';
@@ -145,6 +146,14 @@ jobs:
             await shop.addGoods(isoDate(today), 1200, 'سلعة');
             await shop.saveDay(
                 date: isoDate(today), lacisToday: 3400, worker: 800, dailyProfit: 0);
+
+            // صفحة البيت — رصيد افتتاحي وحركات حقيقية لليوم وللبارحة.
+            final ledger = LedgerRepository(service);
+            await ledger.saveOpeningBalances(
+                shop: 0, home: 6000, bank: 12000, startDate: '2026-01-01');
+            await ledger.addHomeOtherIncome(isoDate(yesterday), 800, 'دخل البارحة');
+            await ledger.addHomeOtherIncome(isoDate(today), 1200, 'دخل اليوم');
+            await ledger.addHomeExpense(isoDate(today), 450, 'مصاريف البيت');
 
             // بيانات صفحتي المالك — نفس شكل المرجع البصري.
             const ownerUid = 'owner-preview-uid';
@@ -660,7 +669,7 @@ jobs:
                     auth: auth,
                     account: account,
                     onLoggedOut: () {},
-                    initialTab: 1,
+                    initialTab: 2,
                   );
                 case 'bank':
                   return MainShell(
@@ -804,7 +813,7 @@ jobs:
           OB_PID=$!
           sleep 1
 
-          for screen in dashboard shop reports settings login plates plates_new goods preview demo_goods demo_goods_plates demo_goods_cages demo_goods_form_goods demo_goods_form_plates demo_goods_form_cages demo_plates demo_plate_form demo_plate_form_renault demo_report demo_shop demo_cash_counter demo_bank; do
+          for screen in dashboard shop reports settings login plates plates_new goods preview demo_goods demo_goods_plates demo_goods_cages demo_goods_form_goods demo_goods_form_plates demo_goods_form_cages demo_plates demo_plate_form demo_plate_form_renault demo_report home demo_shop demo_cash_counter demo_bank; do
             for theme in light dark; do
               HS_SCREEN="$screen" HS_THEME="$theme" ./build/linux/x64/debug/bundle/hesabati &
               APP_PID=$!
