@@ -262,8 +262,7 @@ class _CashCounterSheetState extends State<_CashCounterSheet> {
                         inputFormatters: <TextInputFormatter>[westernDigitsInputFormatter],
                         textDirection: TextDirection.ltr,
                         decoration: InputDecoration(
-                          labelText: 'لاكيس اليوم (المبلغ المتبقي في الصندوق)',
-                          suffixText: 'DH',
+                          labelText: 'لاكيس اليوم — المبلغ المتبقي في الصندوق (درهم)',
                           isDense: true,
                           helperText: _adopted
                               ? 'تم اعتماد مجموع العدّ — يمكنك تعديل المبلغ يدوياً قبل الحفظ.'

@@ -314,7 +314,7 @@ class ShopScreenState extends State<ShopScreen> {
                                       ? null
                                       : () => _closeDay(_dateIso),
                                   icon: const Icon(Icons.lock_clock_rounded, size: 17),
-                                  label: const Text('إغلاق يوم العمل',
+                                  label: const Text('إغلاق اليوم',
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(fontSize: 12)),
@@ -327,7 +327,7 @@ class ShopScreenState extends State<ShopScreen> {
                                 key: const Key('cash_counter_open'),
                                 onPressed: _editLacisToday,
                                 icon: const Icon(Icons.calculate_rounded, size: 17),
-                                label: const Text('آلة حساب النقود',
+                                label: const Text('عدّ النقود',
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(fontSize: 12)),
