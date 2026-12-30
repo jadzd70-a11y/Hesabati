@@ -536,6 +536,36 @@ class AuthRepository {
   /// الحساب المفتوح في هذه العملية (يفقد قيمته عند إعادة تشغيل التطبيق).
   HesabatiAccount? get unlockedAccount => _activeAccount;
 
+  /// فتح **حساب سحابي مرتبط بهذا الجهاز** بعد إعادة التشغيل، بلا إنترنت.
+  ///
+  /// الشرط الأمني: الحساب يجب أن يكون مربوطاً سحابياً (`cloud_user_id`) وأن
+  /// تكون له جلسة محفوظة على هذا الجهاز — أي أن أول تسجيل دخول ناجح حدث هنا.
+  /// جهاز جديد لا يملك هذا الصف، فلا يتجاوز التحقق أبداً.
+  /// الحسابات المحلية القديمة (بلا بريد) تبقى تتطلب رمزها كما كانت.
+  Future<HesabatiAccount?> openOfflineCloudAccount() async {
+    if (_activeAccount != null) return _activeAccount;
+    final id = await sessionUserId();
+    if (id == null) return null;
+    final db = await _database;
+    final rows = await db.query(
+      'accounts',
+      columns: <String>['id', 'name', 'phone', 'cloud_user_id'],
+      where: 'id = ?',
+      whereArgs: <Object?>[id],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    final cloud = (rows.first['cloud_user_id'] as String?)?.trim() ?? '';
+    if (cloud.isEmpty) return null;
+    final account = HesabatiAccount(
+      id: rows.first['id'] as int,
+      name: rows.first['name'] as String,
+      phone: rows.first['phone'] as String,
+    );
+    _activeAccount = account;
+    return account;
+  }
+
 
   Future<void> _setSession(Database db, int userId) async {
     await db.insert(

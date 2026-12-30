@@ -257,7 +257,11 @@ class _AuthGateState extends State<_AuthGate> {
     // S3: صف الجلسة في قاعدة البيانات ليس دليلاً على الهوية — لا يُفتح الدفتر إلا
     // إذا وُجد حساب مفتوح صراحةً في هذه العملية التشغيلية (بعد إدخال الرمز).
     // إعادة تشغيل التطبيق تُفرغ هذه الحالة، فيُطلب الرمز من جديد دون حذف الحساب أو الجلسة.
-    final account = widget.auth.unlockedAccount;
+    var account = widget.auth.unlockedAccount;
+    // بعد إعادة تشغيل التطبيق: الحساب السحابي المرتبط بهذا الجهاز يُفتح محلياً
+    // حتى بلا إنترنت (الجلسة والمفتاح محفوظان من آخر دخول ناجح على هذا الجهاز).
+    // جهاز جديد أو حساب محلي قديم يبقى يطلب التحقق كالمعتاد.
+    account ??= await widget.auth.openOfflineCloudAccount();
     DatabaseService? service;
     if (account != null) {
       service = widget.serviceOverride ?? DatabaseService(widget.auth.ledgerPathFor(account.id));

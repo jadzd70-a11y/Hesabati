@@ -34,6 +34,7 @@ class HomeBoxScreenState extends State<HomeBoxScreen> {
 
   HomeDayView? _view;
   double _homeBalance = 0;
+  double _balanceOnDate = 0;
   double _savingsBalance = 0;
   List<LedgerEntry> _income = [];
   List<LedgerEntry> _expensesAll = [];
@@ -53,6 +54,15 @@ class HomeBoxScreenState extends State<HomeBoxScreen> {
 
   Future<void> reload() => _load();
 
+  /// الانتقال إلى تاريخ محدد (نفس مسار منتقي التاريخ) — عرض فقط.
+  Future<void> goToDate(DateTime date) async {
+    setState(() {
+      _date = date;
+      _loading = true;
+    });
+    await _load();
+  }
+
   void _notifyChanged() {
     widget.onDataChanged?.call();
   }
@@ -60,6 +70,7 @@ class HomeBoxScreenState extends State<HomeBoxScreen> {
   Future<void> _load() async {
     final view = await _ledger.homeDayView(_dateIso);
     final home = await _ledger.homeBalance();
+    final balanceOn = await _ledger.homeBalanceOn(_dateIso);
     final savings = await _ledger.savingsBalance();
     final income = await _ledger.homeIncomeFor(_dateIso);
     final expenses = await _ledger.homeExpensesAllFor(_dateIso);
@@ -70,6 +81,7 @@ class HomeBoxScreenState extends State<HomeBoxScreen> {
     setState(() {
       _view = view;
       _homeBalance = home;
+      _balanceOnDate = balanceOn;
       _savingsBalance = savings;
       _income = income;
       _expensesAll = expenses;
@@ -231,6 +243,130 @@ class HomeBoxScreenState extends State<HomeBoxScreen> {
     }
   }
 
+  /// كشف اليوم المختار: بداية/مداخيل/مصاريف/تحويلات/نهاية + الرصيد التراكمي.
+  ///
+  /// كل الأرقام مقروءة من السجلات الفعلية؛ تغيير التاريخ عرض فقط ولا يكتب شيئاً.
+  Widget _buildHistoricalStatement(BuildContext context, HomeDayView? view) {
+    final night = nightOf(context);
+    final surface = night ? kNightSurface : kWhite;
+    final border = night ? kNightBorder : const Color(0xFFE4DEC9);
+    final end = view?.endBalance ?? 0;
+    return Container(
+      key: const Key('home_statement'),
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      decoration: BoxDecoration(
+        color: surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.receipt_long_rounded, size: 18, color: kEmerald),
+              const SizedBox(width: 7),
+              Expanded(
+                child: Text(
+                  'كشف يوم ${formatDateLong(_date)}',
+                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: kGold.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: const Text('تاريخي',
+                    style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          _statementRow(context, 'رصيد بداية اليوم', view?.prevBalance ?? 0),
+          _statementRow(context, 'مجموع المداخيل', view?.incomesTotal ?? 0),
+          _statementRow(context, 'مجموع المصاريف', view?.cashExpenses ?? 0, negative: true),
+          _statementRow(context, 'التحويلات الداخلة', view?.transfersIn ?? 0),
+          _statementRow(context, 'التحويلات الخارجة', view?.transfersOut ?? 0, negative: true),
+          const Divider(height: 14),
+          Row(
+            children: [
+              const Expanded(
+                child: Text('رصيد نهاية اليوم',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w900)),
+              ),
+              Text(
+                fmtMoney(end),
+                key: const Key('home_statement_end'),
+                textDirection: TextDirection.ltr,
+                style: const TextStyle(
+                    fontSize: 15, fontWeight: FontWeight.w900, color: kEmerald),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Row(
+            children: [
+              const Expanded(
+                child: Text('المجموع التراكمي الحقيقي حتى هذا التاريخ',
+                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+              ),
+              Text(
+                fmtMoney(_balanceOnDate),
+                key: const Key('home_statement_cumulative'),
+                textDirection: TextDirection.ltr,
+                style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w800,
+                    color: night ? kNightGold : kEmeraldDark),
+              ),
+            ],
+          ),
+          const SizedBox(height: 7),
+          Text(
+            'التحويلات بين المحل والبيت والبنك والمدخرات ليست دخلاً جديداً. '
+            'أرصدة الأيام لا تُجمع فوق بعضها: التراكمي يُحسب من الرصيد الافتتاحي والعمليات الفعلية فقط.',
+            style: TextStyle(
+              fontSize: 10,
+              height: 1.5,
+              color: night ? kNightMuted : const Color(0xFF6B6656),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _statementRow(BuildContext context, String label, double value,
+      {bool negative = false}) {
+    final night = nightOf(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(label,
+                style: TextStyle(
+                    fontSize: 11.5,
+                    color: night ? kNightMuted : const Color(0xFF4A4538))),
+          ),
+          Text(
+            '${negative && value > 0 ? '−' : ''}${fmtMoney(value)}',
+            textDirection: TextDirection.ltr,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: negative && value > 0
+                  ? const Color(0xFFB3261E)
+                  : (night ? kNightText : const Color(0xFF1F2A24)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final night = nightOf(context);
@@ -269,10 +405,13 @@ class HomeBoxScreenState extends State<HomeBoxScreen> {
                         // 1) البطاقة البارزة لرصيد صندوق البيت
                         HeroBalanceCard(
                           label: S.homeBalance,
-                          amount: _homeBalance,
+                          amount: view?.endBalance ?? _homeBalance,
                           icon: Icons.home_rounded,
-                          subtitle: '${S.prevBalance}: ${fmtMoney(view?.prevBalance ?? 0)}',
+                          subtitle:
+                              '${S.prevBalance}: ${fmtMoney(view?.prevBalance ?? 0)}',
                         ),
+                        const SizedBox(height: 10),
+                        _buildHistoricalStatement(context, view),
                         const SizedBox(height: 12),
 
                         // 2) الشبكة الموحدة: مداخيل أخرى | تحويل من المحل | مشتريات البيت | مصروفات البيت

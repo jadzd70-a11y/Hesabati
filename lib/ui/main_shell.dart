@@ -13,6 +13,7 @@ import '../data/demo_session.dart';
 import '../data/shop_repository.dart';
 import '../services/app_update_service.dart';
 import '../sync/cloud_sync_service.dart';
+import '../sync/sync_coordinator.dart';
 import '../services/backup_export_service.dart';
 import 'backup/backup_options_sheet.dart';
 import 'bank/bank_screen.dart';
@@ -84,7 +85,7 @@ class MainShell extends StatefulWidget {
   State<MainShell> createState() => _MainShellState();
 }
 
-class _MainShellState extends State<MainShell> {
+class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
   /// يفتح مباشرةً على صفحة المحل (0) بدلاً من اللوحة القديمة (-1)
   late int _tab = widget.initialTab;
 
@@ -109,6 +110,7 @@ class _MainShellState extends State<MainShell> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _demo.active.addListener(_onDemoChanged);
     _ledger = LedgerRepository(widget.service);
     _shop = ShopRepository(widget.service);
@@ -180,9 +182,21 @@ class _MainShellState extends State<MainShell> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _demo.active.removeListener(_onDemoChanged);
     widget.cloud?.owner.removeListener(_onOwnerChanged);
     super.dispose();
+  }
+
+  /// عند العودة إلى التطبيق: محاولة فورية لاستئناف الجلسة/المزامنة.
+  /// لا تنتظر المؤقّت، ولا تحجب الواجهة إن كانت الشبكة ما زالت مقطوعة.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) return;
+    final cloud = widget.cloud;
+    if (cloud == null || !cloud.isConfigured) return;
+    unawaited(cloud.boot());
+    unawaited(cloud.syncNow());
   }
 
   Future<_DashboardData> _loadDashboard() async {
@@ -217,6 +231,9 @@ class _MainShellState extends State<MainShell> {
   }
 
   void _reloadAllTabs() {
+    // أي كتابة محلية تُشعر المزامنة فوراً (مع بقاء الطابور محفوظاً إن لم توجد شبكة).
+    final cloud = widget.cloud;
+    if (cloud != null && cloud.isConfigured) unawaited(cloud.nudge());
     _refreshDashboard();
     _shopKey.currentState?.reload();
     _homeKey.currentState?.reload();
@@ -370,6 +387,7 @@ class _MainShellState extends State<MainShell> {
       body: Column(
         children: <Widget>[
           if (demoOn) _demoBanner(context),
+          if (!demoOn) _syncStatusBanner(context),
           Expanded(
             child: IndexedStack(
               // اللوحة = 0، ثم التبويبات؛ الحدّ يمنع تجاوز عدد الصفحات في وضع غير المالك.
@@ -384,6 +402,100 @@ class _MainShellState extends State<MainShell> {
         onSelect: _selectTab,
         ownerMode: isOwner,
       ),
+    );
+  }
+
+  /// شريط حالة المزامنة: بلا إنترنت / جارٍ المزامنة / عمليات بانتظار الرفع.
+  ///
+  /// مخفي تماماً حين لا توجد سحابة أو حين كل شيء محفوظ ومُزامن، حتى لا يزحم
+  /// الشاشات الأساسية. لا يمنع أي صفحة من العمل.
+  Widget _syncStatusBanner(BuildContext context) {
+    final cloud = widget.cloud;
+    if (cloud == null || !cloud.isConfigured) return const SizedBox.shrink();
+    return ValueListenableBuilder<SyncStatus>(
+      valueListenable: cloud.status,
+      builder: (context, status, _) {
+        final hidden = status.pending == 0 &&
+            (status.phase == SyncPhase.done || status.phase == SyncPhase.idle);
+        if (hidden) return const SizedBox.shrink();
+
+        late final Color bg;
+        late final Color fg;
+        late final IconData icon;
+        late final String text;
+        switch (status.phase) {
+          case SyncPhase.syncing:
+            bg = kGoldLight.withValues(alpha: 0.35);
+            fg = kEmeraldDark;
+            icon = Icons.sync_rounded;
+            text = 'جارٍ رفع العمليات… (${status.pending} بانتظار التأكيد)';
+            break;
+          case SyncPhase.offline:
+            bg = const Color(0xFFFFF3D6);
+            fg = const Color(0xFF6B4B00);
+            icon = Icons.cloud_off_rounded;
+            text = status.pending > 0
+                ? 'بلا إنترنت — ${status.pending} عملية محفوظة وستُرفع تلقائياً'
+                : 'بلا إنترنت — كل بياناتك المحلية تعمل، والمزامنة تعود تلقائياً';
+            break;
+          case SyncPhase.error:
+            bg = const Color(0xFFFDECEC);
+            fg = const Color(0xFF8C1D18);
+            icon = Icons.error_outline_rounded;
+            text = status.message ?? 'تعذّرت المزامنة — العمليات محفوظة محلياً';
+            break;
+          case SyncPhase.done:
+          case SyncPhase.idle:
+            bg = kEmerald.withValues(alpha: 0.10);
+            fg = kEmeraldDark;
+            icon = Icons.cloud_upload_outlined;
+            text = '${status.pending} عملية محفوظة بانتظار الرفع';
+            break;
+        }
+        final retry = status.phase == SyncPhase.offline ||
+            status.phase == SyncPhase.error ||
+            (status.pending > 0 && !status.isBusy);
+        return Material(
+          key: const Key('sync_status_banner'),
+          color: bg,
+          child: SafeArea(
+            bottom: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 5, 6, 5),
+              child: Row(
+                children: [
+                  Icon(icon, size: 16, color: fg),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      text,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w800,
+                        color: fg,
+                      ),
+                    ),
+                  ),
+                  if (retry)
+                    TextButton(
+                      key: const Key('sync_retry_button'),
+                      onPressed: () => unawaited(cloud.nudge()),
+                      style: TextButton.styleFrom(
+                        foregroundColor: fg,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        minimumSize: const Size(0, 30),
+                      ),
+                      child: const Text('مزامنة الآن',
+                          style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w900)),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 

@@ -1,0 +1,55 @@
+name: Offline sync + home history
+
+# اختبارات العمل بلا إنترنت، طابور المزامنة ومنع التكرار، واستئناف الحساب
+# محلياً، مع الأرصدة التاريخية لصفحة البيت. لا تبني APK ولا تنشر.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'lib/sync/**'
+      - 'lib/data/auth_repository.dart'
+      - 'lib/data/ledger_repository.dart'
+      - 'lib/ui/home_box/**'
+      - 'lib/ui/main_shell.dart'
+      - 'test/offline_sync_flow_test.dart'
+      - 'test/home_history_test.dart'
+      - 'test/home_history_widget_test.dart'
+      - '.github/workflows/offline-home-history.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  offline-home:
+    name: offline sync + home history tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          channel: stable
+          cache: true
+      - name: pub get
+        run: flutter pub get
+      - name: analyze
+        run: |
+          set +e
+          flutter analyze --no-fatal-infos > /tmp/analyze.log 2>&1
+          rc=$?
+          grep -E "error •|warning •" /tmp/analyze.log | head -40 || true
+          if [ $rc -ne 0 ]; then
+            echo "::error title=AnalyzeFailed::$(grep -m6 -E 'error •|warning •' /tmp/analyze.log | tr '\n' '|' | cut -c1-1800)"
+          fi
+          exit $rc
+      - name: tests
+        run: |
+          set +e
+          flutter test test/offline_sync_flow_test.dart test/home_history_test.dart test/home_history_widget_test.dart test/sync_engine_test.dart test/http_sync_test.dart test/shop_ops_sync_test.dart test/all_entities_sync_test.dart test/account_service_test.dart --reporter expanded > /tmp/offline.log 2>&1
+          rc=$?
+          tail -n 40 /tmp/offline.log
+          if [ $rc -ne 0 ]; then
+            echo "::error title=OfflineTestsFailed::$(grep -m30 -B6 -A4 -E '\[E\]|Expected:|Actual:|The following|Exception|pending' /tmp/offline.log | tr '\n' '|' | cut -c1-9000)"
+          fi
+          exit $rc

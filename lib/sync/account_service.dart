@@ -206,6 +206,11 @@ class AccountService {
   static const String kWrapperVersion = 'account_wrapper_version';
   static const String kRefreshToken = 'account_refresh_token';
 
+  /// نسخة محلية من المفتاح الرئيسي **مغلّفة بمفتاح الجهاز/قاعدة مشفّرة**،
+  /// تسمح بفتح الحساب دون إنترنت بعد أول دخول ناجح على هذا الجهاز.
+  /// لا تُنشأ على جهاز لم يسجّل دخولاً، ولا تُرسل إلى أي خادم.
+  static const String kMasterKeyCache = 'account_master_key_cache';
+
   /// بصمة عوامل TOTP الموثوقة على هذا الجهاز (لا يُخزَّن الرمز السري).
   static const String kTotpTrusted = 'account_totp_trusted';
 
@@ -648,49 +653,74 @@ class AccountService {
     final database = await db.database;
     final userId = await log.getState(database, kUserId);
     final secretB64 = await log.getState(database, kDeviceSecret);
-    if (userId == null || secretB64 == null) return null;
+    if (userId == null || userId.isEmpty || secretB64 == null || secretB64.isEmpty) {
+      return null;
+    }
 
     final deviceId = await DeviceIdentity.ensure(database);
     final secret = base64Decode(secretB64);
+    final email = await log.getState(database, kEmail) ?? '';
+    final version = int.tryParse(await log.getState(database, kKeyVersion) ?? '') ?? 1;
 
     var token = await _openToken(await log.getState(database, kAccessToken) ?? '');
-    final refreshToken = await _openToken(await log.getState(database, kRefreshToken) ?? '');
-    final email = await log.getState(database, kEmail) ?? '';
+    final refreshToken =
+        await _openToken(await log.getState(database, kRefreshToken) ?? '');
 
-    var auth = SupabaseSession(
-      accessToken: token,
-      refreshToken: refreshToken,
-      userId: userId,
-      email: email,
-    );
+    Uint8List? masterKey;
+    var confirmedOnline = false;
 
-    // التوكن يعيش ساعة واحدة: نجديده بالـrefresh_token بدل إسقاط الجلسة.
-    if (token.isEmpty || _isExpired(token)) {
-      if (refreshToken.isEmpty) return null;
-      try {
-        auth = await rest.refresh(auth);
-      } catch (_) {
-        // فشل التجديد (بلا شبكة أو جلسة ملغاة) ⇒ لا حذف بيانات، فقط طلب دخول.
-        return null;
-      }
-      await log.putState(database, kAccessToken, await _sealToken(auth.accessToken));
-      await log.putState(database, kRefreshToken, await _sealToken(auth.refreshToken));
-      token = auth.accessToken;
+    // 1) توكن صالح: نجلب غلاف المفتاح من الخادم (المسار الطبيعي).
+    if (token.isNotEmpty && !_isExpired(token)) {
+      masterKey = await _tryFetchMasterKey(
+        userId: userId,
+        accessToken: token,
+        secret: secret,
+        deviceId: deviceId,
+      );
+      confirmedOnline = masterKey != null;
     }
 
-    final blob = await rest.fetchDeviceKeyBlob(session: auth, deviceId: deviceId);
-    if (blob == null) return null;
-    final masterKey = Keyring.openForDevice(
-      blob: blob,
-      deviceSecret: secret,
-      userId: userId,
-      deviceId: deviceId,
-    );
-    final version = int.tryParse(await log.getState(database, kKeyVersion) ?? '') ?? 1;
+    // 2) توكن منتهٍ/فشل الجلب: نجديد ثم نعيد المحاولة — يتطلب شبكة.
+    if (masterKey == null && refreshToken.isNotEmpty) {
+      try {
+        final renewed = await rest.refresh(SupabaseSession(
+          accessToken: token,
+          refreshToken: refreshToken,
+          userId: userId,
+          email: email,
+        ));
+        final fetched = await _tryFetchMasterKey(
+          userId: userId,
+          accessToken: renewed.accessToken,
+          secret: secret,
+          deviceId: deviceId,
+        );
+        if (fetched != null) {
+          masterKey = fetched;
+          confirmedOnline = true;
+          token = renewed.accessToken;
+          await log.putState(
+              database, kAccessToken, await _sealToken(renewed.accessToken));
+          await log.putState(
+              database, kRefreshToken, await _sealToken(renewed.refreshToken));
+        }
+      } catch (_) {
+        // بلا شبكة أو جلسة ملغاة: نكمل بالنسخة المحلية إن وُجدت.
+      }
+    }
+
+    // 3) بلا إنترنت: المفتاح المحفوظ محلياً من آخر دخول ناجح على هذا الجهاز.
+    masterKey ??= await _openCachedMasterKey(database);
+    if (masterKey == null) return null;
+    // لم نتأكد من الشبكة: لا نُمرّر توكنًا قديمًا/منتهيًا كأنه صالح. الجلسة
+    // تبقى محلية (توكن فارغ) والمزامنة تعرض «بلا إنترنت» وتُعيد المحاولة.
+    if (!confirmedOnline) token = '';
+    await _cacheMasterKey(database, masterKey);
+
     return AccountSession(
       userId: userId,
-      email: auth.email,
-      accessToken: auth.accessToken,
+      email: email,
+      accessToken: token,
       deviceId: deviceId,
       deviceName: '',
       keyVersion: version,
@@ -699,6 +729,51 @@ class AccountService {
     );
   }
 
+  Future<Uint8List?> _tryFetchMasterKey({
+    required String userId,
+    required String accessToken,
+    required Uint8List secret,
+    required String deviceId,
+  }) async {
+    try {
+      final blob = await rest.fetchDeviceKeyBlob(
+        session: SupabaseSession(
+          accessToken: accessToken,
+          refreshToken: '',
+          userId: userId,
+          email: '',
+        ),
+        deviceId: deviceId,
+      );
+      if (blob == null) return null;
+      return Keyring.openForDevice(
+        blob: blob,
+        deviceSecret: secret,
+        userId: userId,
+        deviceId: deviceId,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _cacheMasterKey(DatabaseExecutor database, Uint8List key) async {
+    final sealed = await _sealToken(base64Encode(key));
+    await log.putState(database, kMasterKeyCache, sealed);
+  }
+
+  Future<Uint8List?> _openCachedMasterKey(DatabaseExecutor database) async {
+    final stored = await log.getState(database, kMasterKeyCache);
+    if (stored == null || stored.isEmpty) return null;
+    final opened = await _openToken(stored);
+    if (opened.isEmpty) return null;
+    try {
+      final bytes = base64Decode(opened);
+      return bytes.length == 32 ? bytes : null;
+    } catch (_) {
+      return null;
+    }
+  }
 
   // ---------- تغيير كلمة المرور ----------
 
@@ -776,6 +851,7 @@ class AccountService {
     await log.putState(database, kKeyVersion, '${rewrapped.keyVersion}');
     await log.putState(database, kAccessToken, await _sealToken(auth.accessToken));
     await log.putState(database, kRefreshToken, await _sealToken(auth.refreshToken));
+    await _cacheMasterKey(database, masterKey);
 
     return AccountSession(
       userId: session.userId,

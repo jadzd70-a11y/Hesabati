@@ -148,6 +148,12 @@ class CloudSyncService {
     try {
       if (_session == null) {
         _session = await account.resumeLocal();
+      } else if (_session!.accessToken.isEmpty) {
+        // جلسة محلية بلا إنترنت: نحاول ترقيتها إلى جلسة متصلة عند عودة الشبكة.
+        final renewed = await account.resumeLocal();
+        if (renewed != null && renewed.accessToken.isNotEmpty) {
+          _session = renewed;
+        }
       }
       if (_session != null) {
         await _start(_session!);
@@ -182,10 +188,13 @@ class CloudSyncService {
   }
 
   void _scheduleBootRetry() {
-    if (_disposed || _session != null || _bootAttempts >= 6) return;
+    if (_disposed || _session != null) return;
     _bootRetry?.cancel();
     _bootAttempts += 1;
-    _bootRetry = Timer(const Duration(seconds: 30), () {
+    // إعادة محاولة بلا حد (بفاصل متزايد حتى دقيقة): الجلسة تعود تلقائياً حين
+    // تعود الشبكة حتى لو بقي التطبيق مفتوحاً ساعات، بلا حاجة لإعادة تشغيل.
+    final seconds = _bootAttempts <= 3 ? 15 : 60;
+    _bootRetry = Timer(Duration(seconds: seconds), () {
       if (_disposed) return;
       unawaited(boot());
     });
@@ -213,7 +222,22 @@ class CloudSyncService {
   Future<void> syncNow() async {
     // رمز الوصول يعيش ساعة: نجدّده قبل الجولة بدل أن تفشل بـ401 بصمت.
     final current = _session;
-    if (current != null && AccountService.isSessionExpired(current)) {
+    // توكن فارغ = جلسة محلية بلا إنترنت: نحاول استعادة اتصال حقيقي (جلب/تجديد
+    // الغلاف من الخادم). إن نجح صار التوكن صالحاً، وإن فشل نبقى محليين.
+    if (current != null && current.accessToken.isEmpty) {
+      try {
+        final renewed = await account.resumeLocal();
+        if (renewed != null && renewed.accessToken.isNotEmpty) {
+          _session = renewed;
+          await _start(renewed);
+        }
+      } catch (_) {
+        // ما زالت الشبكة مقطوعة.
+      }
+    }
+    if (current != null &&
+        current.accessToken.isNotEmpty &&
+        AccountService.isSessionExpired(current)) {
       try {
         final renewed = await account.resumeLocal();
         if (renewed != null) {
@@ -243,6 +267,17 @@ class CloudSyncService {
     if (afterRound != null && (!owner.value.isOwner || owner.value.error != null)) {
       await _verifyOwner(afterRound);
     }
+  }
+
+  /// إشعار فوري بعد أي كتابة محلية: يرفع وتيرة المزامنة ويحاول الآن.
+  Future<void> nudge() async {
+    final coordinator = _coordinator;
+    if (coordinator == null) {
+      await boot();
+      return;
+    }
+    final result = await coordinator.nudge();
+    if (!_disposed) status.value = result;
   }
 
   Future<void> _start(AccountSession session) async {

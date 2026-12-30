@@ -70,6 +70,21 @@ class HomeDayView {
   });
 
   double get totalExpenses => expenses + bankExpenses;
+
+  /// مداخيل البيت غير التحويلية (مداخيل أخرى).
+  double get incomesTotal => otherIncome;
+
+  /// كل ما دخل صندوق البيت من تحويلات داخلية (محل/بنك/مدخرات).
+  double get transfersIn => fromShop + withdrawals + savingsOut;
+
+  /// كل ما خرج من صندوق البيت إلى صناديق أخرى (بنك/مدخرات).
+  double get transfersOut => deposits + savingsIn;
+
+  /// مصاريف البيت النقدية (بدون ما دُفع مباشرة من البنك).
+  double get cashExpenses => expenses + purchases + homeGoodsCash;
+
+  /// رصيد نهاية اليوم المختار (نفس معادلة `remaining`).
+  double get endBalance => remaining;
 }
 
 /// عملية موحّدة للعرض في «آخر العمليات» والمنتظرة
@@ -209,6 +224,18 @@ class LedgerRepository {
   Future<double> savingsBalance() async {
     final db = await _service.database;
     return _savingsBalanceEx(db);
+  }
+
+  /// رصيد صندوق البيت **حتى نهاية** التاريخ المعطى (شامل عمليات ذلك اليوم).
+  ///
+  /// لا يُنشئ ولا يعدّل أي سجل؛ مجرد قراءة تاريخية. ويُستعمل للتحقق من أن
+  /// رصيد نهاية اليوم في صفحة البيت مطابق للرصيد التراكمي والتقارير.
+  Future<double> homeBalanceOn(String date) async {
+    final db = await _service.database;
+    final d = DateTime.tryParse(date);
+    if (d == null) return _homeBalanceEx(db);
+    final next = DateTime(d.year, d.month, d.day).add(const Duration(days: 1));
+    return _homeBalanceEx(db, before: isoDate(next));
   }
 
   Future<double> pendingBalance() async {
