@@ -555,9 +555,6 @@ class ShopRepository {
       );
 
       await _syncShopToHomeTransfer(txn, date: date, cashToday: profit, now: now);
-      // اكتمل الحساب: تُحذف علامة التأجيل نهائياً (مرة واحدة فقط).
-      await txn.delete('lacis_pending_days',
-          where: 'date = ?', whereArgs: <Object?>[date]);
     });
   }
 
@@ -675,6 +672,9 @@ class ShopRepository {
         after: dayRow,
       );
       await _syncShopToHomeTransfer(txn, date: date, cashToday: profit, now: now);
+      // اكتمل الحساب: تُحذف علامة التأجيل نهائياً (مرة واحدة فقط).
+      await txn.delete('lacis_pending_days',
+          where: 'date = ?', whereArgs: <Object?>[date]);
     });
   }
 

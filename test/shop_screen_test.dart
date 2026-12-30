@@ -127,6 +127,7 @@ void main() {
       home: ShopScreen(service: db, onDashboard: () {}),
     ));
 
+    expect(find.byType(ShopScreen), findsOneWidget);
     final state = tester.state<ShopScreenState>(find.byType(ShopScreen));
     await tester.runAsync(state.reload);
     await tester.pump();
@@ -134,10 +135,13 @@ void main() {
     expect(find.byKey(const Key('pending_lacis_card')), findsOneWidget);
     expect(find.text('حساب لاكيس معلّق'), findsOneWidget);
 
+    expect(find.byKey(const Key('complete_pending_lacis')), findsOneWidget);
     await tester.tap(find.byKey(const Key('complete_pending_lacis')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
 
+    expect(find.byKey(const Key('cash_lacis_field')), findsOneWidget);
+    expect(find.byKey(const Key('cash_counter_save')), findsOneWidget);
     await tester.enterText(find.byKey(const Key('cash_lacis_field')), '150');
     await tester.tap(find.byKey(const Key('cash_counter_save')));
     await tester.pump();
