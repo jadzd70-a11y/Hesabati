@@ -84,7 +84,37 @@ jobs:
           import 'ui/owner/plates_screen.dart';
           import 'ui/owner/plate_editor.dart';
           import 'ui/owner/plate_job_form.dart';
+          import 'ui/shop/cash_counter_sheet.dart';
           import 'ui/settings/settings_screen.dart';
+
+          /// شاشة تفتح آلة حساب النقود تلقائياً لالتقاطها في اللقطة.
+          class _CashCounterPreview extends StatefulWidget {
+            const _CashCounterPreview();
+            @override
+            State<_CashCounterPreview> createState() => _CashCounterPreviewState();
+          }
+
+          class _CashCounterPreviewState extends State<_CashCounterPreview> {
+            @override
+            void initState() {
+              super.initState();
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                showCashCounterSheet(
+                  context,
+                  dateLabel: 'الاثنين 05 أكتوبر 2026',
+                  initialLacis: 3318,
+                  initialCounts: const <double, int>{
+                    50: 48, 20: 35, 10: 15, 5: 8, 2: 10, 1: 6, 0.5: 4,
+                  },
+                  closing: true,
+                );
+              });
+            }
+
+            @override
+            Widget build(BuildContext context) =>
+                Scaffold(backgroundColor: Theme.of(context).scaffoldBackgroundColor, body: const SizedBox.expand());
+          }
 
           Future<void> main() async {
             WidgetsFlutterBinding.ensureInitialized();
@@ -662,6 +692,8 @@ jobs:
                     repo: PlatesRepository(svc, ownerUid: owner),
                     initialCage: PlateCage.logo,
                   );
+                case 'cash_counter':
+                  return const _CashCounterPreview();
                 case 'plate_form_renault':
                   // ماركة Renault: لا يظهر إلا كاج Renault (لا BMW ولا غيره).
                   return PlateJobFormScreen(
@@ -772,7 +804,7 @@ jobs:
           OB_PID=$!
           sleep 1
 
-          for screen in dashboard shop reports settings login plates plates_new goods preview demo_goods demo_goods_plates demo_goods_cages demo_goods_form_goods demo_goods_form_plates demo_goods_form_cages demo_plates demo_plate_form demo_plate_form_renault demo_report demo_shop demo_bank; do
+          for screen in dashboard shop reports settings login plates plates_new goods preview demo_goods demo_goods_plates demo_goods_cages demo_goods_form_goods demo_goods_form_plates demo_goods_form_cages demo_plates demo_plate_form demo_plate_form_renault demo_report demo_shop demo_cash_counter demo_bank; do
             for theme in light dark; do
               HS_SCREEN="$screen" HS_THEME="$theme" ./build/linux/x64/debug/bundle/hesabati &
               APP_PID=$!
