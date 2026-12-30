@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:sqflite/sqflite.dart';
 
 import '../core/ids.dart';
@@ -5,6 +7,40 @@ import '../services/profit_calculator.dart';
 import '../sync/op_log.dart';
 import '../sync/op_recorder.dart';
 import 'app_database.dart';
+
+/// فئات النقود المعتمدة في المغرب (درهم) — مصدر واحد لواجهة العدّ والاختبارات.
+const List<double> kCashDenominations = <double>[0.50, 1, 2, 5, 10, 20, 50];
+
+/// تحويل تفاصيل العدّ إلى JSON للتخزين (مفاتيح نصية للفئات).
+String encodeCashCounts(Map<double, int> counts) {
+  final clean = <String, int>{};
+  for (final e in counts.entries) {
+    if (e.value > 0) clean[_denomKey(e.key)] = e.value;
+  }
+  return jsonEncode(clean);
+}
+
+/// قراءة تفاصيل العدّ من JSON بأمان (أي تلف = خريطة فارغة، لا استثناء).
+Map<double, int> decodeCashCounts(Object? raw) {
+  if (raw is! String || raw.trim().isEmpty) return <double, int>{};
+  try {
+    final decoded = jsonDecode(raw);
+    if (decoded is! Map) return <double, int>{};
+    final out = <double, int>{};
+    for (final e in decoded.entries) {
+      final denom = double.tryParse(e.key.toString());
+      final count = e.value is num ? (e.value as num).toInt() : int.tryParse('${e.value}');
+      if (denom == null || count == null || count <= 0) continue;
+      if (!kCashDenominations.contains(denom)) continue;
+      out[denom] = count;
+    }
+    return out;
+  } catch (_) {
+    return <double, int>{};
+  }
+}
+
+String _denomKey(double d) => d == d.roundToDouble() ? d.toInt().toString() : d.toStringAsFixed(2);
 
 /// قيد مالي عام (مصروف/سلعة/دخل…)
 class LedgerEntry {
@@ -52,6 +88,24 @@ class ShopDayView {
   /// مجموع الكاش المسحوب من صندوق المحل لليوم والمحوَّل إلى صندوق البيت (مستقل تماماً عن مجموع لاكيس اليوم)
   double get cashToday => dailyProfit;
 
+  /// لحظة إغلاق يوم العمل (null = غير مغلق بعد). الإغلاق لا يُنشئ يوماً جديداً
+  /// ولا يغيّر أي رصيد تاريخي؛ هو فقط تثبيت لاكيس اليوم وتفاصيل العدّ.
+  final String? closedAt;
+
+  /// تفاصيل عدّ النقود المحفوظة مع اليوم (فئة ⇐ عدد)، فارغة إن لم يُجرَ عدّ.
+  final Map<double, int> cashCounts;
+
+  bool get isClosed => closedAt != null;
+
+  /// مجموع العدّ (ليس دخلاً ولا يُضاف إلى لاكيس تلقائياً).
+  double get cashCountTotal {
+    var sum = 0.0;
+    for (final e in cashCounts.entries) {
+      sum += e.key * e.value;
+    }
+    return sum;
+  }
+
   /// يوم بلا أي سجل ولا حركة (عطلة): لا يُعرض كيوم برصيد 0.00 ولا يُنشأ له سجل.
   bool get isClosedDay =>
       !exists &&
@@ -71,6 +125,8 @@ class ShopDayView {
     required this.prevLacis,
     required this.net,
     this.previousRecordedDate,
+    this.closedAt,
+    this.cashCounts = const <double, int>{},
   });
 
   static const zero = ShopDayView(
@@ -84,6 +140,8 @@ class ShopDayView {
     prevLacis: 0,
     net: 0,
     previousRecordedDate: null,
+    closedAt: null,
+    cashCounts: const <double, int>{},
   );
 }
 
@@ -160,6 +218,39 @@ class ShopRepository {
     return last.date;
   }
 
+  /// أول يوم عمل سابق يحتاج إغلاقاً، بدءاً من أمس ونزولاً (حتى 60 يوماً).
+  ///
+  /// يُعتبر اليوم بحاجة للإغلاق إذا كان له صف في `shop_days` بلا `closed_at`،
+  /// أو كانت له حركة (مصروف/سلع) بلا صف. الأيام الفارغة (عطلة) تُتجاوز ولا
+  /// تُنشأ لها سجلات.
+  Future<String?> pendingCloseDate({DateTime? today}) async {
+    final now = today ?? DateTime.now();
+    final base = DateTime(now.year, now.month, now.day);
+    final db = await _service.database;
+    for (var i = 1; i <= 60; i++) {
+      final d = base.subtract(Duration(days: i));
+      final iso = _iso(d);
+      final rows = await db.query(
+        'shop_days',
+        columns: <String>['date', 'closed_at'],
+        where: 'date = ?',
+        whereArgs: <Object?>[iso],
+        limit: 1,
+      );
+      if (rows.isNotEmpty) {
+        if (rows.first['closed_at'] == null) return iso;
+        // يوم أحدث مغلق ⇒ لا تُعرض أيام أقدم (ترتيب الإغلاق محفوظ).
+        return null;
+      } else if (await _hasActivityEx(db, iso)) {
+        return iso;
+      }
+    }
+    return null;
+  }
+
+  String _iso(DateTime d) =>
+      '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
   /// رصيد صندوق المحل الحالي (آخر لاكيس محفوظ، أو الرصيد الافتتاحي للمحل)
   Future<double> shopBalance() async {
     final db = await _service.database;
@@ -191,6 +282,8 @@ class ShopRepository {
         goodsTotal: goods,
         prevLacis: prev,
         previousRecordedDate: last.date,
+        closedAt: null,
+        cashCounts: const <double, int>{},
         net: ProfitCalculator.netProfit(
           lacisToday: 0,
           worker: 0,
@@ -215,6 +308,8 @@ class ShopRepository {
       goodsTotal: goods,
       prevLacis: prev,
       previousRecordedDate: last.date,
+      closedAt: row['closed_at'] as String?,
+      cashCounts: decodeCashCounts(row['cash_count']),
       net: ProfitCalculator.netProfit(
         lacisToday: lacis,
         worker: worker,
@@ -293,6 +388,7 @@ class ShopRepository {
     required num lacisToday,
     required num worker,
     required num dailyProfit,
+    Map<double, int>? counts,
   }) async {
     final lacis = lacisToday.toDouble();
     final wrk = worker.toDouble();
@@ -320,11 +416,18 @@ class ShopRepository {
           'daily_profit': profit,
           'created_at': now,
           'updated_at': now,
+          if (counts != null) 'cash_count': encodeCashCounts(counts),
         });
       } else {
         await txn.update(
           'shop_days',
-          {'lacis': lacis, 'worker': wrk, 'daily_profit': profit, 'updated_at': now},
+          {
+            'lacis': lacis,
+            'worker': wrk,
+            'daily_profit': profit,
+            'updated_at': now,
+            if (counts != null) 'cash_count': encodeCashCounts(counts),
+          },
           where: 'date = ?',
           whereArgs: [date],
         );
@@ -350,6 +453,111 @@ class ShopRepository {
         after: dayRow,
       );
 
+      await _syncShopToHomeTransfer(txn, date: date, cashToday: profit, now: now);
+    });
+  }
+
+  /// إغلاق يوم عمل (تاريخ اليوم نفسه أو يوم سابق لم يُغلق) — **لا يُنشئ سجلاً
+  /// بتاريخ اليوم إن كان المستخدم يُغلق يوماً سابقاً**؛ كل شيء يُحفظ على تاريخ
+  /// اليوم المُغلق نفسه.
+  ///
+  /// * يمنع إغلاق نفس اليوم مرتين (`closed_at` موجود مسبقاً).
+  /// * يمنع إغلاق يوم أقدم بعد إغلاق يوم أحدث (ترتيب الأيام).
+  /// * يحفظ تفاصيل العدّ في `cash_count` ولا يعتبرها دخلاً جديداً.
+  /// * لا يلمس `daily_profit` (قاعدة النموذج B: الكاش لا يُخصم من لاكيس).
+  Future<void> closeDay({
+    required String date,
+    required num lacisToday,
+    Map<double, int>? counts,
+  }) async {
+    final lacis = lacisToday.toDouble();
+    if (!lacis.isFinite || lacis < 0) {
+      throw const HesabatiException('مبلغ لاكيس غير صالح');
+    }
+    final nowDate = DateTime.now();
+    final todayIso = _iso(DateTime(nowDate.year, nowDate.month, nowDate.day));
+    if (date.compareTo(todayIso) > 0) {
+      throw const HesabatiException('لا يمكن إغلاق يوم في المستقبل.');
+    }
+    final db = await _service.database;
+    await db.transaction((txn) async {
+      final rows = await txn.query(
+        'shop_days',
+        where: 'date = ?',
+        whereArgs: <Object?>[date],
+        limit: 1,
+      );
+      final existing = rows.isEmpty ? null : Map<String, Object?>.from(rows.first);
+      if (existing != null && existing['closed_at'] != null) {
+        throw const HesabatiException('تم إغلاق هذا اليوم مسبقاً — لا يمكن إغلاقه مرتين.');
+      }
+      final later = await txn.query(
+        'shop_days',
+        columns: <String>['date'],
+        where: 'date > ? AND closed_at IS NOT NULL',
+        whereArgs: <Object?>[date],
+        limit: 1,
+      );
+      if (later.isNotEmpty) {
+        throw const HesabatiException(
+            'لا يمكن إغلاق يوم أقدم بعد إغلاق يوم أحدث — أغلق الأيام بالترتيب.');
+      }
+      final hasAny = existing != null ||
+          lacis > 0 ||
+          (counts != null && counts.values.any((c) => c > 0)) ||
+          await _hasActivityEx(txn, date);
+      if (!hasAny) {
+        throw const HesabatiException(
+            'لا يوجد أي مبلغ أو حركة في هذا اليوم: لم يُنشأ سجل ولم يُغلق شيء.');
+      }
+
+      final now = DateTime.now().toIso8601String();
+      final countJson = counts == null ? null : encodeCashCounts(counts);
+      final worker = existing == null ? 0.0 : (existing['worker'] as num).toDouble();
+      final profit = existing == null ? 0.0 : (existing['daily_profit'] as num).toDouble();
+
+      if (existing == null) {
+        await txn.insert('shop_days', <String, Object?>{
+          'date': date,
+          'lacis': lacis,
+          'worker': worker,
+          'daily_profit': profit,
+          'cash_count': countJson,
+          'closed_at': now,
+          'created_at': now,
+          'updated_at': now,
+        });
+      } else {
+        await txn.update(
+          'shop_days',
+          <String, Object?>{
+            'lacis': lacis,
+            'cash_count': countJson ?? existing['cash_count'],
+            'closed_at': now,
+            'updated_at': now,
+          },
+          where: 'date = ?',
+          whereArgs: <Object?>[date],
+        );
+      }
+      await _service.audit(txn, 'shop_days', existing == null ? 'create' : 'update',
+          'close day=$date lacis=$lacis counted=${countJson != null}');
+      final dayRow = <String, Object?>{
+        'date': date,
+        'lacis': lacis,
+        'worker': worker,
+        'daily_profit': profit,
+        'created_at': existing?['created_at'] ?? now,
+        'updated_at': now,
+      };
+      await _recorder.record(
+        txn,
+        entity: 'shop_days',
+        entityKey: date,
+        type: existing == null ? OpType.insert : OpType.update,
+        before: existing,
+        after: dayRow,
+      );
       await _syncShopToHomeTransfer(txn, date: date, cashToday: profit, now: now);
     });
   }

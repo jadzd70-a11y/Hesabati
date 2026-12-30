@@ -78,9 +78,9 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
 
-    final field = find.descendant(of: find.byType(Dialog), matching: find.byType(TextField));
+    final field = find.byKey(const Key('cash_lacis_field'));
     await tester.enterText(field, '3600');
-    await tester.tap(find.text('حفظ'));
+    await tester.tap(find.text('حفظ لاكيس اليوم'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     await tester.runAsync(() async {

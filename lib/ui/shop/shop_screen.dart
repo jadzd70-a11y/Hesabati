@@ -5,6 +5,7 @@ import '../../core/i18n.dart';
 import '../../core/theme.dart';
 import '../../data/app_database.dart';
 import '../../data/shop_repository.dart';
+import 'cash_counter_sheet.dart';
 import '../widgets.dart';
 
 /// صفحة المحل — هوية بصرية كريمية وزمردية وذهبية مطابقة للمرجع:
@@ -39,6 +40,7 @@ class ShopScreenState extends State<ShopScreen> {
   ShopDayView _view = ShopDayView.zero;
   List<LedgerEntry> _expenses = [];
   List<LedgerEntry> _goods = [];
+  String? _pendingClose;
   bool _loading = true;
 
   @override
@@ -56,11 +58,13 @@ class ShopScreenState extends State<ShopScreen> {
     final view = await _shop.getDay(_dateIso);
     final expenses = await _shop.expensesFor(_dateIso);
     final goods = await _shop.goodsFor(_dateIso);
+    final pending = await _shop.pendingCloseDate();
     if (!mounted) return;
     setState(() {
       _view = view;
       _expenses = expenses;
       _goods = goods;
+      _pendingClose = pending;
       _loading = false;
     });
   }
@@ -97,24 +101,54 @@ class ShopScreenState extends State<ShopScreen> {
   }
 
   Future<void> _editLacisToday() async {
-    final val = await showSingleValueDialog(
+    final res = await showCashCounterSheet(
       context,
-      title: S.lacisToday,
-      icon: Icons.monetization_on_rounded,
-      initialValue: _view.lacisToday,
-      helperText: S.lacisTodayHelper,
+      dateLabel: formatDateLong(_date),
+      initialLacis: _view.lacisToday,
+      initialCounts: _view.cashCounts,
     );
-    if (val == null) return;
+    if (res == null) return;
     try {
       await _shop.saveDay(
         date: _dateIso,
-        lacisToday: val,
+        lacisToday: res.lacis,
         worker: _view.worker,
         dailyProfit: _view.dailyProfit,
+        counts: res.counts,
       );
       await _load();
       _notifyChanged();
       if (mounted) showSnack(context, S.daySaved);
+    } catch (e) {
+      if (mounted) showSnack(context, e.toString(), isError: true);
+    }
+  }
+
+  /// إغلاق يوم عمل محدد (اليوم الحالي أو يوم سابق) مع عدّ النقود.
+  Future<void> _closeDay(String dateIso) async {
+    final day = DateTime.tryParse(dateIso) ?? _date;
+    final target = await _shop.getDay(dateIso);
+    if (target.isClosed) {
+      showSnack(context, 'هذا اليوم مغلق مسبقاً.', isError: true);
+      return;
+    }
+    final res = await showCashCounterSheet(
+      context,
+      dateLabel: formatDateLong(day),
+      initialLacis: target.lacisToday,
+      initialCounts: target.cashCounts,
+      closing: true,
+    );
+    if (res == null) return;
+    try {
+      await _shop.closeDay(
+        date: dateIso,
+        lacisToday: res.lacis,
+        counts: res.counts,
+      );
+      await _load();
+      _notifyChanged();
+      if (mounted) showSnack(context, 'تم إغلاق يوم ${formatDateLong(day)} وحفظه على تاريخه.');
     } catch (e) {
       if (mounted) showSnack(context, e.toString(), isError: true);
     }
@@ -231,6 +265,11 @@ class ShopScreenState extends State<ShopScreen> {
                     child: ListView(
                       padding: const EdgeInsets.fromLTRB(14, 14, 14, 24),
                       children: [
+                        // 0) إغلاق يوم العمل السابق / إغلاق اليوم الحالي
+                        if (_pendingClose != null && _pendingClose != _dateIso) ...[
+                          _buildPendingCloseCard(),
+                          const SizedBox(height: 12),
+                        ],
                         // 1) البطاقة البارزة الأولى: مجموع لاكيس اليوم (أخضر زمردي + أرقام ذهبية)
                         _buildProminentEmeraldCard(
                           label: S.lacisToday,
@@ -243,7 +282,64 @@ class ShopScreenState extends State<ShopScreen> {
                             child: CustomPaint(painter: _GoldenRisingBarsPainter()),
                           ),
                         ),
-                        const SizedBox(height: 12),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            if (_view.isClosed)
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                decoration: BoxDecoration(
+                                  color: kEmerald.withValues(alpha: 0.12),
+                                  borderRadius: BorderRadius.circular(999),
+                                  border: Border.all(color: kEmerald.withValues(alpha: 0.25)),
+                                ),
+                                child: const Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(Icons.lock_rounded, size: 14, color: kEmerald),
+                                    SizedBox(width: 5),
+                                    Text('يوم مغلق',
+                                        style: TextStyle(
+                                            color: kEmerald,
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w800)),
+                                  ],
+                                ),
+                              )
+                            else
+                              Flexible(
+                                child: TextButton.icon(
+                                  key: const Key('close_day_button'),
+                                  onPressed: _date.isAfter(DateTime.now())
+                                      ? null
+                                      : () => _closeDay(_dateIso),
+                                  icon: const Icon(Icons.lock_clock_rounded, size: 17),
+                                  label: const Text('إغلاق يوم العمل',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(fontSize: 12)),
+                                  style: TextButton.styleFrom(foregroundColor: kEmerald),
+                                ),
+                              ),
+                            const Spacer(),
+                            Flexible(
+                              child: TextButton.icon(
+                                key: const Key('cash_counter_open'),
+                                onPressed: _editLacisToday,
+                                icon: const Icon(Icons.calculate_rounded, size: 17),
+                                label: const Text('آلة حساب النقود',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(fontSize: 12)),
+                                style: TextButton.styleFrom(foregroundColor: kEmerald),
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (_view.cashCounts.isNotEmpty) ...[
+                          _buildCashCountSummary(),
+                          const SizedBox(height: 12),
+                        ],
 
                         // لافتة اليوم المغلق: لا سجل، ولا رصيد 0.00، ولا تغيير تاريخي
                         if (_view.isClosedDay) ...[
@@ -536,6 +632,145 @@ class ShopScreenState extends State<ShopScreen> {
                 ),
               ],
             ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// بطاقة «إغلاق يوم العمل السابق» — تظهر صباح اليوم التالي لليوم غير المغلق.
+  Widget _buildPendingCloseCard() {
+    final pending = _pendingClose!;
+    final d = DateTime.tryParse(pending);
+    return Container(
+      key: const Key('pending_close_card'),
+      padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFF8E6),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: _kGoldFrame, width: 1.2),
+        boxShadow: const [
+          BoxShadow(color: Color(0x14000000), blurRadius: 10, offset: Offset(0, 4)),
+        ],
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              color: _kGoldFrame.withValues(alpha: 0.18),
+              borderRadius: BorderRadius.circular(13),
+            ),
+            child: const Icon(Icons.history_toggle_off_rounded, color: Color(0xFF7A5A12)),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'إغلاق يوم العمل السابق',
+                  style: TextStyle(
+                    color: Color(0xFF3B2B07),
+                    fontWeight: FontWeight.w800,
+                    fontSize: 14,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  d == null ? pending : '${formatDateLong(d)} — يُحفظ على تاريخه الأصلي',
+                  style: const TextStyle(
+                    color: Color(0xFF7A5A12),
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 6),
+          FilledButton(
+            key: const Key('close_previous_day'),
+            onPressed: () => _closeDay(pending),
+            style: FilledButton.styleFrom(
+              backgroundColor: kEmerald,
+              foregroundColor: kWhite,
+              visualDensity: VisualDensity.compact,
+            ),
+            child: const Text('إغلاق', style: TextStyle(fontSize: 12)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// ملخص تفاصيل عدّ النقود المحفوظة مع اليوم.
+  Widget _buildCashCountSummary() {
+    final counts = _view.cashCounts;
+    final denoms = kCashDenominations.where(counts.containsKey).toList()..sort((a, b) => b.compareTo(a));
+    String? closedTime;
+    final raw = _view.closedAt;
+    if (raw != null) {
+      final dt = DateTime.tryParse(raw)?.toLocal();
+      if (dt != null) {
+        closedTime = '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+      }
+    }
+    return Container(
+      key: const Key('cash_count_summary'),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: _kCardSurface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: _kCardBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.receipt_long_rounded, size: 18, color: kEmerald),
+              const SizedBox(width: 7),
+              const Text('تفاصيل عدّ النقود',
+                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5)),
+              const Spacer(),
+              if (closedTime != null)
+                Text('أُغلق $closedTime',
+                    style: const TextStyle(fontSize: 11, color: Color(0xFF6B6656))),
+            ],
+          ),
+          const SizedBox(height: 8),
+          ...denoms.map((d) {
+            final label = d == d.roundToDouble()
+                ? d.toInt().toString()
+                : d.toStringAsFixed(2);
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Row(
+                children: [
+                  Text('$label د × ${counts[d]}',
+                      textDirection: TextDirection.ltr,
+                      style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                  const Spacer(),
+                  Text(fmtMoney(d * counts[d]!),
+                      textDirection: TextDirection.ltr,
+                      style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                ],
+              ),
+            );
+          }),
+          const Divider(height: 14),
+          Row(
+            children: [
+              const Text('مجموع العدّ',
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800)),
+              const Spacer(),
+              Text(fmtMoney(_view.cashCountTotal),
+                  textDirection: TextDirection.ltr,
+                  style: const TextStyle(
+                      fontSize: 13.5, fontWeight: FontWeight.w900, color: kEmerald)),
+            ],
           ),
         ],
       ),
