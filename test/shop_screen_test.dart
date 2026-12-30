@@ -96,4 +96,68 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(seconds: 12));
   });
+
+  testWidgets('R68: بطاقة «حساب لاكيس معلّق» تُكمِل اليوم بتاريخه الأصلي مرة واحدة',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(430, 950));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    late DatabaseService db;
+    late ShopRepository shop;
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final yesterday = isoDate(today.subtract(const Duration(days: 1)));
+
+    await tester.runAsync(() async {
+      final dir = await Directory.systemTemp.createTemp('hesabati_shop_defer_ui_');
+      db = DatabaseService('${dir.path}/shop_defer.db');
+      shop = ShopRepository(db);
+      await shop.addExpense(yesterday, 40, 'مصروف أمس');
+      await shop.deferLacis(yesterday);
+    });
+
+    AppLanguage.instance.setLang(AppLang.ar);
+
+    await tester.pumpWidget(MaterialApp(
+      theme: buildHesabatiTheme(),
+      builder: (context, child) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: child ?? const SizedBox.shrink(),
+      ),
+      home: ShopScreen(service: db, onDashboard: () {}),
+    ));
+
+    final state = tester.state<ShopScreenState>(find.byType(ShopScreen));
+    await tester.runAsync(state.reload);
+    await tester.pump();
+
+    expect(find.byKey(const Key('pending_lacis_card')), findsOneWidget);
+    expect(find.text('حساب لاكيس معلّق'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('complete_pending_lacis')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    await tester.enterText(find.byKey(const Key('cash_lacis_field')), '150');
+    await tester.tap(find.byKey(const Key('cash_counter_save')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    late bool closed;
+    late String? pending;
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      await state.reload();
+      closed = (await shop.getDay(yesterday)).isClosed;
+      pending = await shop.pendingLacisDate();
+    });
+    await tester.pump();
+
+    expect(closed, isTrue);
+    expect(pending, isNull);
+    expect(find.byKey(const Key('pending_lacis_card')), findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 12));
+  });
 }
