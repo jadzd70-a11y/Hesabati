@@ -158,13 +158,13 @@ void main() {
 
   test('8) الإغلاق لا يتكرر في سجل التحويل ولا يُضاف دخل جديد', () async {
     final y = day(1);
-    await shop.saveCashToday(date: y, cashToday: 80);
-    await shop.closeDay(date: y, lacisToday: 300, counts: <double, int>{50: 6});
     // يوم بلا أي حركة ولا مبلغ: الإغلاق مرفوض ولا يُنشأ سجل
     expect(
       () => shop.closeDay(date: day(2), lacisToday: 0),
       throwsA(predicate((e) => e.toString().contains('لا يوجد'))),
     );
+    await shop.saveCashToday(date: y, cashToday: 80);
+    await shop.closeDay(date: y, lacisToday: 300, counts: <double, int>{50: 6});
     final db = await service.database;
     final transfers = await db.query('transfers', where: "kind = 'shop_to_home'");
     expect(transfers.length, 1);

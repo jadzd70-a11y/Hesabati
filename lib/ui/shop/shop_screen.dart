@@ -690,15 +690,20 @@ class ShopScreenState extends State<ShopScreen> {
             ),
           ),
           const SizedBox(width: 6),
-          FilledButton(
-            key: const Key('close_previous_day'),
-            onPressed: () => _closeDay(pending),
-            style: FilledButton.styleFrom(
-              backgroundColor: kEmerald,
-              foregroundColor: kWhite,
-              visualDensity: VisualDensity.compact,
+          SizedBox(
+            width: 74,
+            height: 38,
+            child: FilledButton(
+              key: const Key('close_previous_day'),
+              onPressed: () => _closeDay(pending),
+              style: FilledButton.styleFrom(
+                backgroundColor: kEmerald,
+                foregroundColor: kWhite,
+                padding: EdgeInsets.zero,
+                visualDensity: VisualDensity.compact,
+              ),
+              child: const Text('إغلاق', style: TextStyle(fontSize: 12)),
             ),
-            child: const Text('إغلاق', style: TextStyle(fontSize: 12)),
           ),
         ],
       ),
