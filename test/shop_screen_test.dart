@@ -138,6 +138,9 @@ void main() {
     expect(find.byKey(const Key('complete_pending_lacis')), findsOneWidget);
     await tester.tap(find.byKey(const Key('complete_pending_lacis')));
     await tester.pump();
+    // استعلام اليوم داخل _closeDay يحتاج زمن Async حقيقياً (sqflite ffi).
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 250)));
+    await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
 
     expect(find.byKey(const Key('cash_lacis_field')), findsOneWidget);
