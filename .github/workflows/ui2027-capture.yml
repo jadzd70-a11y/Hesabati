@@ -103,7 +103,7 @@ jobs:
                   context,
                   dateLabel: 'الاثنين 05 أكتوبر 2026',
                   initialLacis: 3318,
-                  initialCounts: const <double, int>{
+                  initialCounts: <double, int>{
                     50: 48, 20: 35, 10: 15, 5: 8, 2: 10, 1: 6, 0.5: 4,
                   },
                   closing: true,
