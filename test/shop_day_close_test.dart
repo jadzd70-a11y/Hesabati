@@ -37,7 +37,7 @@ void main() {
   });
 
   test('1) آلة العدّ: مجموع الفئات السبع صحيح وJSON يُقرأ ويكتب', () {
-    const counts = <double, int>{0.50: 2, 1: 3, 2: 4, 5: 1, 10: 2, 20: 1, 50: 1};
+    final counts = <double, int>{0.50: 2, 1: 3, 2: 4, 5: 1, 10: 2, 20: 1, 50: 1};
     var total = 0.0;
     for (final e in counts.entries) {
       total += e.key * e.value;
@@ -60,7 +60,7 @@ void main() {
     await shop.closeDay(
       date: y,
       lacisToday: 150,
-      counts: const <double, int>{50: 3},
+      counts: <double, int>{50: 3},
     );
 
     final yView = await shop.getDay(y);
@@ -99,7 +99,7 @@ void main() {
     await shop.closeDay(
       date: y,
       lacisToday: 802,
-      counts: const <double, int>{50: 10, 20: 5, 10: 5, 5: 10, 1: 100, 0.5: 4},
+      counts: <double, int>{50: 10, 20: 5, 10: 5, 5: 10, 1: 100, 0.5: 4},
     );
     final view = await shop.getDay(y);
     expect(view.lacisToday, 802);
@@ -135,7 +135,7 @@ void main() {
   test('6) تعديل لاكيس بعد الإغلاق لا يُلغي الإغلاق ولا يمس التواريخ', () async {
     final y = day(1);
     await shop.addExpense(y, 5, null);
-    await shop.closeDay(date: y, lacisToday: 100, counts: const <double, int>{50: 2});
+    await shop.closeDay(date: y, lacisToday: 100, counts: <double, int>{50: 2});
     await shop.saveDay(date: y, lacisToday: 120, worker: 10, dailyProfit: 0);
     final view = await shop.getDay(y);
     expect(view.lacisToday, 120);
@@ -159,7 +159,7 @@ void main() {
   test('8) الإغلاق لا يتكرر في سجل التحويل ولا يُضاف دخل جديد', () async {
     final y = day(1);
     await shop.saveCashToday(date: y, cashToday: 80);
-    await shop.closeDay(date: y, lacisToday: 300, counts: const <double, int>{50: 6});
+    await shop.closeDay(date: y, lacisToday: 300, counts: <double, int>{50: 6});
     // يوم بلا أي حركة ولا مبلغ: الإغلاق مرفوض ولا يُنشأ سجل
     expect(
       () => shop.closeDay(date: day(2), lacisToday: 0),
