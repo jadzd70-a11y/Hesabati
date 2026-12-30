@@ -126,6 +126,16 @@ class _CashCounterSheetState extends State<_CashCounterSheet> {
     showSnack(context, 'تم اعتماد المجموع في لاكيس — يمكنك تعديله قبل الحفظ.');
   }
 
+  void _resetCounts() {
+    setState(() {
+      for (final c in _countControllers.values) {
+        c.clear();
+      }
+      _lacis.clear();
+      _adopted = false;
+    });
+  }
+
   void _save() {
     if (!_formKey.currentState!.validate()) return;
     final lacis = _lacis.text.trim().isEmpty ? 0.0 : (parseAmount(_lacis.text) ?? double.nan);
@@ -133,10 +143,20 @@ class _CashCounterSheetState extends State<_CashCounterSheet> {
       showSnack(context, 'مبلغ لاكيس غير صالح', isError: true);
       return;
     }
+    final counts = _counts;
+    final total = _total;
+    // لا اختلاف بين الآلة والرصيد المحفوظ: المجموع النهائي هو لاكيس.
+    if (counts.isNotEmpty && (total - lacis).abs() > 0.005) {
+      showSnack(context,
+          'المجموع (${fmtMoney(total)}) لا يطابق لاكيس (${fmtMoney(lacis)}). '
+          'اعتمد المجموع أو صحّح الأعداد.',
+          isError: true);
+      return;
+    }
     Navigator.of(context).pop(CashCountResult(
-      total: _total,
+      total: total,
       lacis: lacis,
-      counts: _counts,
+      counts: counts,
     ));
   }
 
@@ -277,22 +297,28 @@ class _CashCounterSheetState extends State<_CashCounterSheet> {
                         },
                       ),
                       const SizedBox(height: 8),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              key: const Key('cash_count_adopt'),
-                              onPressed: _adopt,
-                              icon: const Icon(Icons.playlist_add_check_rounded),
-                              label: const Text('اعتماد المجموع في لاكيس'),
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor: kEmerald,
-                                side: BorderSide(color: kGold.withValues(alpha: 0.7)),
-                                padding: const EdgeInsets.symmetric(vertical: 13),
-                              ),
-                            ),
-                          ),
-                        ],
+                      OutlinedButton.icon(
+                        key: const Key('cash_count_adopt'),
+                        onPressed: _adopt,
+                        icon: const Icon(Icons.playlist_add_check_rounded),
+                        label: const Text('اعتماد المجموع في لاكيس'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: kEmerald,
+                          side: BorderSide(color: kGold.withValues(alpha: 0.7)),
+                          padding: const EdgeInsets.symmetric(vertical: 13),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      TextButton.icon(
+                        key: const Key('cash_count_reset'),
+                        onPressed: _total == 0 && _lacis.text.isEmpty
+                            ? null
+                            : _resetCounts,
+                        icon: const Icon(Icons.backspace_outlined, size: 18),
+                        label: const Text('تصفير أعداد الآلة'),
+                        style: TextButton.styleFrom(
+                          foregroundColor: const Color(0xFF8C1D18),
+                        ),
                       ),
                       const SizedBox(height: 8),
                       Text(

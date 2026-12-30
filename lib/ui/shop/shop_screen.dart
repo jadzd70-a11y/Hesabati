@@ -41,6 +41,8 @@ class ShopScreenState extends State<ShopScreen> {
   List<LedgerEntry> _expenses = [];
   List<LedgerEntry> _goods = [];
   String? _pendingClose;
+  String? _pendingLacis;
+  bool _deferredHere = false;
   bool _loading = true;
 
   @override
@@ -59,12 +61,17 @@ class ShopScreenState extends State<ShopScreen> {
     final expenses = await _shop.expensesFor(_dateIso);
     final goods = await _shop.goodsFor(_dateIso);
     final pending = await _shop.pendingCloseDate();
+    final pendingLacis = await _shop.pendingLacisDate();
+    final deferredHere = await _shop.isLacisDeferred(_dateIso);
     if (!mounted) return;
     setState(() {
       _view = view;
       _expenses = expenses;
       _goods = goods;
-      _pendingClose = pending;
+      // يوم مؤجَّل صراحةً له أولوية على أي يوم غير مغلق آخر.
+      _pendingClose = pendingLacis ?? pending;
+      _pendingLacis = pendingLacis;
+      _deferredHere = deferredHere;
       _loading = false;
     });
   }
@@ -101,6 +108,11 @@ class ShopScreenState extends State<ShopScreen> {
   }
 
   Future<void> _editLacisToday() async {
+    // يوم مؤجَّل: المدخل الوحيد لإكماله هو الإغلاق (مرة واحدة).
+    if (_deferredHere) {
+      await _closeDay(_dateIso);
+      return;
+    }
     final res = await showCashCounterSheet(
       context,
       dateLabel: formatDateLong(_date),
@@ -249,6 +261,42 @@ class ShopScreenState extends State<ShopScreen> {
     }
   }
 
+  /// تأجيل حساب لاكيس اليوم إلى اليوم التالي — بلا إنشاء أي سجل مالي.
+  Future<void> _deferLacis() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('تأجيل حساب لاكيس؟'),
+        content: Text(
+          'سيُحفظ اليوم (${formatDateLong(_date)}) كـ«حساب لاكيس معلّق» '
+          'بتاريخه الأصلي، وتُكمله صباح الغد. لا يُنشأ يوم جديد ولا يُغيَّر أي رصيد.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            key: const Key('confirm_defer_lacis'),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('تأجيل'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await _shop.deferLacis(_dateIso);
+      await _load();
+      _notifyChanged();
+      if (mounted) {
+        showSnack(context, 'حساب لاكيس معلّق بتاريخ ${formatDateLong(_date)}.');
+      }
+    } catch (e) {
+      if (mounted) showSnack(context, e.toString(), isError: true);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -266,7 +314,10 @@ class ShopScreenState extends State<ShopScreen> {
                       padding: const EdgeInsets.fromLTRB(14, 14, 14, 24),
                       children: [
                         // 0) إغلاق يوم العمل السابق / إغلاق اليوم الحالي
-                        if (_pendingClose != null && _pendingClose != _dateIso) ...[
+                        if (_pendingLacis != null && _pendingLacis != _dateIso) ...[
+                          _buildPendingLacisCard(),
+                          const SizedBox(height: 12),
+                        ] else if (_pendingClose != null && _pendingClose != _dateIso) ...[
                           _buildPendingCloseCard(),
                           const SizedBox(height: 12),
                         ],
@@ -283,7 +334,10 @@ class ShopScreenState extends State<ShopScreen> {
                           ),
                         ),
                         const SizedBox(height: 8),
-                        Row(
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 2,
+                          crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
                             if (_view.isClosed)
                               Container(
@@ -306,33 +360,65 @@ class ShopScreenState extends State<ShopScreen> {
                                   ],
                                 ),
                               )
-                            else
-                              Flexible(
-                                child: TextButton.icon(
-                                  key: const Key('close_day_button'),
-                                  onPressed: _date.isAfter(DateTime.now())
-                                      ? null
-                                      : () => _closeDay(_dateIso),
-                                  icon: const Icon(Icons.lock_clock_rounded, size: 17),
-                                  label: const Text('إغلاق اليوم',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(fontSize: 12)),
-                                  style: TextButton.styleFrom(foregroundColor: kEmerald),
+                            else if (_deferredHere)
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFFFF3D6),
+                                  borderRadius: BorderRadius.circular(999),
+                                  border: Border.all(color: _kGoldFrame),
                                 ),
+                                child: const Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(Icons.hourglass_bottom_rounded,
+                                        size: 14, color: Color(0xFF6B4B00)),
+                                    SizedBox(width: 5),
+                                    Text('حساب لاكيس معلّق',
+                                        style: TextStyle(
+                                            color: Color(0xFF6B4B00),
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w800)),
+                                  ],
+                                ),
+                              )
+                            else ...[
+                              TextButton.icon(
+                                key: const Key('defer_lacis_button'),
+                                onPressed: _date.isAfter(DateTime.now()) ? null : _deferLacis,
+                                icon: const Icon(Icons.schedule_rounded, size: 17),
+                                label: const Text('تأجيل لاكيس',
+                                    style: TextStyle(fontSize: 12)),
+                                style: TextButton.styleFrom(foregroundColor: const Color(0xFF8C6A12)),
                               ),
-                            const Spacer(),
-                            Flexible(
-                              child: TextButton.icon(
-                                key: const Key('cash_counter_open'),
-                                onPressed: _editLacisToday,
-                                icon: const Icon(Icons.calculate_rounded, size: 17),
-                                label: const Text('عدّ النقود',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
+                              TextButton.icon(
+                                key: const Key('close_day_button'),
+                                onPressed: _date.isAfter(DateTime.now())
+                                    ? null
+                                    : () => _closeDay(_dateIso),
+                                icon: const Icon(Icons.lock_clock_rounded, size: 17),
+                                label: const Text('إغلاق اليوم',
                                     style: TextStyle(fontSize: 12)),
                                 style: TextButton.styleFrom(foregroundColor: kEmerald),
                               ),
+                            ],
+                            if (_deferredHere)
+                              TextButton.icon(
+                                key: const Key('complete_pending_button'),
+                                onPressed: () => _closeDay(_dateIso),
+                                icon: const Icon(Icons.task_alt_rounded, size: 17),
+                                label: const Text('إكمال الحساب الآن',
+                                    style: TextStyle(fontSize: 12)),
+                                style: TextButton.styleFrom(foregroundColor: kEmerald),
+                              ),
+                            const SizedBox(width: 4),
+                            TextButton.icon(
+                              key: const Key('cash_counter_open'),
+                              onPressed: _editLacisToday,
+                              icon: const Icon(Icons.calculate_rounded, size: 17),
+                              label: const Text('عدّ النقود',
+                                  style: TextStyle(fontSize: 12)),
+                              style: TextButton.styleFrom(foregroundColor: kEmerald),
                             ),
                           ],
                         ),
@@ -631,6 +717,81 @@ class ShopScreenState extends State<ShopScreen> {
                   onPressed: isToday ? null : () => _changeDay(day.add(const Duration(days: 1))),
                 ),
               ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// بطاقة «حساب لاكيس معلّق» — يوم عمل مؤجَّل بتاريخه الأصلي.
+  Widget _buildPendingLacisCard() {
+    final pending = _pendingLacis!;
+    final d = DateTime.tryParse(pending);
+    return Container(
+      key: const Key('pending_lacis_card'),
+      padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFF3D6),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: _kGoldFrame, width: 1.2),
+        boxShadow: const [
+          BoxShadow(color: Color(0x14000000), blurRadius: 10, offset: Offset(0, 4)),
+        ],
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              color: _kGoldFrame.withValues(alpha: 0.20),
+              borderRadius: BorderRadius.circular(13),
+            ),
+            child: const Icon(Icons.hourglass_bottom_rounded,
+                color: Color(0xFF6B4B00)),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'حساب لاكيس معلّق',
+                  style: TextStyle(
+                    color: Color(0xFF3B2B07),
+                    fontWeight: FontWeight.w900,
+                    fontSize: 14,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  d == null
+                      ? pending
+                      : '${formatDateLong(d)} — أكمل حسابه مرة واحدة على تاريخه الأصلي',
+                  style: const TextStyle(
+                    color: Color(0xFF6B4B00),
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 6),
+          SizedBox(
+            width: 84,
+            height: 38,
+            child: FilledButton(
+              key: const Key('complete_pending_lacis'),
+              onPressed: () => _closeDay(pending),
+              style: FilledButton.styleFrom(
+                backgroundColor: kEmerald,
+                foregroundColor: kWhite,
+                padding: EdgeInsets.zero,
+                visualDensity: VisualDensity.compact,
+              ),
+              child: const Text('إكمال', style: TextStyle(fontSize: 12)),
             ),
           ),
         ],

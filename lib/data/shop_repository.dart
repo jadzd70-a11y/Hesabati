@@ -251,6 +251,107 @@ class ShopRepository {
   String _iso(DateTime d) =>
       '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
+  /// ترك حساب لاكيس يوم عمل معلّقاً (بلا إنشاء صف مالي ولا تغيير أي رصيد).
+  ///
+  /// * التاريخ هو **تاريخ يوم العمل الأصلي** لا تاريخ وقت التأجيل.
+  /// * يُرفض إن كان اليوم مغلقاً أو في المستقبل.
+  /// * تكرار التأجيل لنفس اليوم لا يغيّر تاريخه الأصلي.
+  Future<void> deferLacis(String date, {String? note}) async {
+    final parsed = DateTime.tryParse(date);
+    if (parsed == null) throw const HesabatiException('تاريخ غير صالح');
+    final nowDate = DateTime.now();
+    final todayIso = _iso(DateTime(nowDate.year, nowDate.month, nowDate.day));
+    if (date.compareTo(todayIso) > 0) {
+      throw const HesabatiException('لا يمكن تأجيل حساب يوم في المستقبل.');
+    }
+    final db = await _service.database;
+    await db.transaction((txn) async {
+      final rows = await txn.query(
+        'shop_days',
+        columns: <String>['closed_at'],
+        where: 'date = ?',
+        whereArgs: <Object?>[date],
+        limit: 1,
+      );
+      if (rows.isNotEmpty && rows.first['closed_at'] != null) {
+        throw const HesabatiException('هذا اليوم مغلق مسبقاً — لا حاجة للتأجيل.');
+      }
+      final existing = await txn.query(
+        'lacis_pending_days',
+        columns: <String>['date', 'created_at'],
+        where: 'date = ?',
+        whereArgs: <Object?>[date],
+        limit: 1,
+      );
+      if (existing.isEmpty) {
+        await txn.insert('lacis_pending_days', <String, Object?>{
+          'date': date,
+          'note': note?.trim().isEmpty == true ? null : note?.trim(),
+          'created_at': nowDate.toIso8601String(),
+        });
+      }
+      // لا سجل في shop_days ولا أي عملية مالية: مجرد علامة.
+    });
+  }
+
+  /// هل حساب لاكيس هذا اليوم معلّق صراحةً؟
+  Future<bool> isLacisDeferred(String date) async {
+    final db = await _service.database;
+    final rows = await db.query(
+      'lacis_pending_days',
+      columns: <String>['date'],
+      where: 'date = ?',
+      whereArgs: <Object?>[date],
+      limit: 1,
+    );
+    if (rows.isEmpty) return false;
+    final day = await db.query(
+      'shop_days',
+      columns: <String>['closed_at'],
+      where: 'date = ?',
+      whereArgs: <Object?>[date],
+      limit: 1,
+    );
+    return day.isEmpty || day.first['closed_at'] == null;
+  }
+
+  /// أقدم يوم عمل معلّق حسابه (بترتيب التاريخ الأصلي)، أو null.
+  Future<String?> pendingLacisDate() async {
+    final db = await _service.database;
+    final rows = await db.query(
+      'lacis_pending_days',
+      columns: <String>['date'],
+      orderBy: 'date ASC',
+    );
+    for (final row in rows) {
+      final date = row['date'] as String?;
+      if (date == null || date.isEmpty) continue;
+      final day = await db.query(
+        'shop_days',
+        columns: <String>['closed_at'],
+        where: 'date = ?',
+        whereArgs: <Object?>[date],
+        limit: 1,
+      );
+      if (day.isNotEmpty && day.first['closed_at'] != null) {
+        // تنظيف علامة قديمة ليوم أُغلق بالفعل.
+        await db.delete('lacis_pending_days',
+            where: 'date = ?', whereArgs: <Object?>[date]);
+        continue;
+      }
+      return date;
+    }
+    return null;
+  }
+
+  /// حذف علامة التأجيل يدوياً (إلغاء التأجيل) — لا يمسّ أي مبلغ.
+  Future<void> cancelLacisDeferral(String date) async {
+    final db = await _service.database;
+    await db.delete('lacis_pending_days',
+        where: 'date = ?', whereArgs: <Object?>[date]);
+  }
+
+
   /// رصيد صندوق المحل الحالي (آخر لاكيس محفوظ، أو الرصيد الافتتاحي للمحل)
   Future<double> shopBalance() async {
     final db = await _service.database;
@@ -454,6 +555,9 @@ class ShopRepository {
       );
 
       await _syncShopToHomeTransfer(txn, date: date, cashToday: profit, now: now);
+      // اكتمل الحساب: تُحذف علامة التأجيل نهائياً (مرة واحدة فقط).
+      await txn.delete('lacis_pending_days',
+          where: 'date = ?', whereArgs: <Object?>[date]);
     });
   }
 
@@ -473,6 +577,18 @@ class ShopRepository {
     final lacis = lacisToday.toDouble();
     if (!lacis.isFinite || lacis < 0) {
       throw const HesabatiException('مبلغ لاكيس غير صالح');
+    }
+    // لا يُسمح باختلاف مجموع الآلة عن لاكيس المحفوظ.
+    if (counts != null && counts.values.any((c) => c > 0)) {
+      var counted = 0.0;
+      for (final e in counts.entries) {
+        counted += e.key * e.value;
+      }
+      if ((counted - lacis).abs() > 0.005) {
+        throw HesabatiException(
+            'مجموع الآلة (${counted.toStringAsFixed(2)} DH) لا يطابق لاكيس '
+            '(${lacis.toStringAsFixed(2)} DH). اعتمد المجموع أو صحّحه أولاً.');
+      }
     }
     final nowDate = DateTime.now();
     final todayIso = _iso(DateTime(nowDate.year, nowDate.month, nowDate.day));
