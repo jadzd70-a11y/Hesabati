@@ -1,0 +1,51 @@
+name: Shop day close + cash counter
+
+# بوابة اختبارات إغلاق يوم العمل وآلة حساب النقود (بلا بناء APK ولا نشر).
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'lib/ui/shop/**'
+      - 'lib/data/shop_repository.dart'
+      - 'lib/data/schema_v13.dart'
+      - 'test/shop_day_close_test.dart'
+      - 'test/shop_cash_counter_widget_test.dart'
+      - '.github/workflows/shop-day-close.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  shop-close-tests:
+    name: shop close + cash counter tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          channel: stable
+          cache: true
+      - name: pub get
+        run: flutter pub get
+      - name: analyze
+        run: |
+          set +e
+          flutter analyze --no-fatal-infos > /tmp/analyze.log 2>&1
+          rc=$?
+          grep -E "error •|warning •" /tmp/analyze.log | head -40 || true
+          if [ $rc -ne 0 ]; then
+            echo "::error title=AnalyzeFailed::$(grep -m6 -E 'error •|warning •' /tmp/analyze.log | tr '\n' '|' | cut -c1-1800)"
+          fi
+          exit $rc
+      - name: tests
+        run: |
+          set +e
+          flutter test test/shop_day_close_test.dart test/shop_cash_counter_widget_test.dart test/shop_screen_test.dart test/auth_and_shop_cash_test.dart test/cash_transfer_rule_test.dart --reporter expanded > /tmp/shop.log 2>&1
+          rc=$?
+          tail -n 40 /tmp/shop.log
+          if [ $rc -ne 0 ]; then
+            echo "::error title=ShopTestsFailed::$(grep -m30 -B6 -A4 -E '\[E\]|Expected:|Actual:|The following|Exception|pending' /tmp/shop.log | tr '\n' '|' | cut -c1-9000)"
+          fi
+          exit $rc
