@@ -407,8 +407,7 @@ class HomeBoxScreenState extends State<HomeBoxScreen> {
                           label: S.homeBalance,
                           amount: view?.endBalance ?? _homeBalance,
                           icon: Icons.home_rounded,
-                          subtitle:
-                              'بداية اليوم: ${fmtMoney(view?.prevBalance ?? 0)}',
+                          subtitle: 'الكشف التاريخي الكامل (بداية ونهاية اليوم) أدناه',
                         ),
                         const SizedBox(height: 10),
                         _buildHistoricalStatement(context, view),
