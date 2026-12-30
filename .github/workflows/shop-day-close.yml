@@ -12,6 +12,7 @@ on:
       - 'test/shop_day_close_test.dart'
       - 'test/shop_deferred_lacis_test.dart'
       - 'test/shop_cash_counter_widget_test.dart'
+      - 'test/shop_screen_test.dart'
       - '.github/workflows/shop-day-close.yml'
 
 permissions:
