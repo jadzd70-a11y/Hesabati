@@ -176,6 +176,14 @@ void main() {
     });
     await tester.pump();
 
+    if (!closed) {
+      final texts = tester
+          .widgetList<Text>(find.byType(Text))
+          .map((t) => t.data ?? t.textSpan?.toPlainText() ?? '')
+          .where((t) => t.isNotEmpty)
+          .join(' | ');
+      fail('لم يُغلق اليوم. pending=$pending\nالنصوص: $texts');
+    }
     expect(closed, isTrue);
     expect(pending, isNull);
     expect(find.byKey(const Key('pending_lacis_card')), findsNothing);
