@@ -524,7 +524,7 @@ class ShopRepository {
         await txn.insert('lacis_pending_days', <String, Object?>{
           'date': date,
           'note': note?.trim().isEmpty == true ? null : note?.trim(),
-          'created_at': nowDate.toIso8601String(),
+          'created_at': DateTime.now().toIso8601String(),
         });
       }
       // لا سجل في shop_days ولا أي عملية مالية: مجرد علامة.

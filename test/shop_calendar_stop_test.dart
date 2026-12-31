@@ -286,7 +286,6 @@ void main() {
   });
 
   test('R69-11) إعداد التاريخ وأيام التوقف لا تمسّ صفحات أخرى ولا تنشئ صفوفاً', () async {
-    final db = await service.database;
     final homeBefore = await rows('home_income');
     final bankBefore = await rows('home_expenses');
     await shop.setDateOffsetDays(1);

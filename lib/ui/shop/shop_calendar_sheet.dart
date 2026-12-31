@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import '../../core/formatters.dart';
 import '../../core/theme.dart';
 import '../../data/shop_repository.dart';
-import '../widgets.dart';
 
 /// اسم سبب التوقف بالعربية (رموز البيانات تبقى ثابتة).
 String shopStopReasonLabel(String reason) {
