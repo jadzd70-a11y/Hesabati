@@ -1,9 +1,9 @@
 # R55 — نسخة المعاينة (Preview) المستقلة
 
-## 1.4.5+42 (R69)
-- SHA-256: `21555A237B0E7871667C0375C09FD095E9A73BDC26EC7CD8ACF3803DB5C297A3`
+## 1.4.5+43 (R69)
+- SHA-256: `55025D0C3F89B2431228EE724864824648237D4ED00BEFCA6FD82FBCD632ED4A`
 - الحجم: 27,102,872 بايت · arm64-v8a
-- رابط: https://github.com/jadzd70-a11y/Hesabati/releases/download/preview-v1.4.5%2B42/hesabati-preview-v1.4.5+42-arm64.apk
+- رابط: https://github.com/jadzd70-a11y/Hesabati/releases/download/preview-v1.4.5%2B43/hesabati-preview-v1.4.5+43-arm64.apk
 - ملاحظات: تأخير تاريخ المحل بيوم واحد داخل صفحة المحل فقط، الأحد عطلة تلقائية، أيام توقف يدوية بأسبابها، ومنع أي حركة مالية في يوم التوقف مع الحفاظ على آخر لاكيس.
 
 ## 1.4.4+41 (R68)
