@@ -166,7 +166,10 @@ void main() {
     late bool closed;
     late String? pending;
     await tester.runAsync(() async {
-      await Future<void>.delayed(const Duration(milliseconds: 300));
+      for (var i = 0; i < 20; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        if ((await shop.getDay(yesterday)).isClosed) break;
+      }
       await state.reload();
       closed = (await shop.getDay(yesterday)).isClosed;
       pending = await shop.pendingLacisDate();

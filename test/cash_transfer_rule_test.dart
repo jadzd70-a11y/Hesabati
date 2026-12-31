@@ -120,11 +120,11 @@ void main() {
 
   test('5) transferToHome لم يبقَ يضخّم الكاش ولا يخصم من لاكيس', () async {
     await ledger.saveOpeningBalances(shop: 500, home: 50, bank: 0, startDate: '2026-12-01');
-    await shop.saveDay(date: '2026-12-20', lacisToday: 405, worker: 0, dailyProfit: 0);
+    await shop.saveDay(date: '2026-12-21', lacisToday: 405, worker: 0, dailyProfit: 0);
 
-    await shop.transferToHome(date: '2026-12-20', amount: 100);
+    await shop.transferToHome(date: '2026-12-21', amount: 100);
 
-    final view = await shop.getDay('2026-12-20');
+    final view = await shop.getDay('2026-12-21');
     expect(view.cashToday, 100, reason: 'لا جمع مع قيمة سابقة (195 ممنوع)');
     expect(view.lacisToday, 405);
     expect(await ledger.homeBalance(), 150);
