@@ -258,11 +258,12 @@ class ShopCalendarSheetState extends State<ShopCalendarSheet> {
                     style: TextStyle(fontSize: 11.5, color: Color(0xFF6B6656), height: 1.4),
                   ),
                   const SizedBox(height: 14),
-                  Container(
-                    decoration: BoxDecoration(
-                      color: Colors.white,
+                  Material(
+                    color: Colors.white,
+                    clipBehavior: Clip.antiAlias,
+                    shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: const Color(0xFFE4DEC9)),
+                      side: const BorderSide(color: Color(0xFFE4DEC9)),
                     ),
                     child: SwitchListTile(
                       key: const Key('shop_delay_switch'),
@@ -284,11 +285,15 @@ class ShopCalendarSheetState extends State<ShopCalendarSheet> {
                         child: Text('أيام التوقف',
                             style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w900)),
                       ),
-                      FilledButton.tonalIcon(
-                        key: const Key('add_stop_day'),
-                        onPressed: _addStop,
-                        icon: const Icon(Icons.add_rounded, size: 18),
-                        label: const Text('إضافة'),
+                      SizedBox(
+                        width: 116,
+                        height: 38,
+                        child: FilledButton.tonalIcon(
+                          key: const Key('add_stop_day'),
+                          onPressed: _addStop,
+                          icon: const Icon(Icons.add_rounded, size: 18),
+                          label: const Text('إضافة', maxLines: 1),
+                        ),
                       ),
                     ],
                   ),
