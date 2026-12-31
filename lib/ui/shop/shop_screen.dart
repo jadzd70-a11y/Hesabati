@@ -908,12 +908,12 @@ class ShopScreenState extends State<ShopScreen> {
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
                     Text(
-                      fmtMoney(_view.prevLacis),
-                      textDirection: TextDirection.ltr,
+                      prevDate == null ? 'لا يوجد' : fmtMoney(_view.prevLacis),
+                      textDirection: prevDate == null ? null : TextDirection.ltr,
                       style: TextStyle(
-                        fontSize: 14,
+                        fontSize: prevDate == null ? 11 : 14,
                         fontWeight: FontWeight.w900,
-                        color: kEmerald,
+                        color: prevDate == null ? kMuted : kEmerald,
                       ),
                     ),
                     if (prevDate != null)

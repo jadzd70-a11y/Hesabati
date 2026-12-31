@@ -7,6 +7,9 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:hesabati/data/app_database.dart';
 import 'package:hesabati/data/shop_repository.dart';
 
+String isoDateForTest(DateTime d) =>
+    '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
 void main() {
   late Directory tmp;
   late DatabaseService service;
@@ -283,6 +286,41 @@ void main() {
     await shop.markStopDay(date: stop, reason: kShopStopSpecial);
     await expectLater(shop.deferLacis(stop), throwsA(isA<HesabatiException>()));
     expect(await shop.isLacisDeferred(stop), isFalse);
+  });
+
+  test('R69-12) تأخير التاريخ منفصل عن تأجيل لاكيس: لا يغيّر السجلات ولا يسمح بتاريخ مستقبلي', () async {
+    final realNow = DateTime.now();
+    final real = DateTime(realNow.year, realNow.month, realNow.day);
+    final realIso = isoDateForTest(real);
+    var op = real.subtract(const Duration(days: 1));
+    // لا نستخدم الأحد كيوم عمل كي لا يتداخل مع نظام التوقف.
+    while (op.weekday == DateTime.sunday) {
+      op = op.subtract(const Duration(days: 1));
+    }
+    final opIso = isoDateForTest(op);
+
+    // سجل مالي قديم يجب ألا يتغيّر عند تفعيل التأخير.
+    await shop.saveDay(date: opIso, lacisToday: 333, worker: 0, dailyProfit: 0);
+    final before = await shop.getDay(opIso);
+
+    await shop.setDateOffsetDays(1);
+    expect(await shop.operationalToday(realNow: real), DateTime(op.year, op.month, op.day));
+
+    final after = await shop.getDay(opIso);
+    expect(after.exists, isTrue);
+    expect(after.lacisToday, 333);
+    expect(after.date, before.date);
+
+    // تأجيل حساب لاكيس مسموح على اليوم التشغيلي، ومرفوض على التاريخ الحقيقي (مستقبلي تشغيلياً).
+    await expectLater(shop.deferLacis(realIso), throwsA(isA<HesabatiException>()));
+    await shop.deferLacis(opIso);
+    expect(await shop.pendingLacisDate(), opIso);
+    expect(await shop.isLacisDeferred(opIso), isTrue);
+
+    // إلغاء التأجيل يعيد الحالة بلا أي أثر مالي إضافي.
+    await shop.cancelLacisDeferral(opIso);
+    expect(await shop.pendingLacisDate(), isNull);
+    expect((await shop.getDay(opIso)).lacisToday, 333);
   });
 
   test('R69-11) إعداد التاريخ وأيام التوقف لا تمسّ صفحات أخرى ولا تنشئ صفوفاً', () async {
