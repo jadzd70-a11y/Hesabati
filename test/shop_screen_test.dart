@@ -163,27 +163,19 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
 
-    late bool closed;
-    late String? pending;
-    await tester.runAsync(() async {
-      for (var i = 0; i < 20; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 100));
-        if ((await shop.getDay(yesterday)).isClosed) break;
-      }
-      await state.reload();
-      closed = (await shop.getDay(yesterday)).isClosed;
-      pending = await shop.pendingLacisDate();
-    });
+    var closed = false;
+    String? pending;
+    for (var i = 0; i < 15 && !closed; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+      await tester.pump();
+      await tester.runAsync(() async {
+        closed = (await shop.getDay(yesterday)).isClosed;
+        pending = await shop.pendingLacisDate();
+      });
+    }
+    await tester.runAsync(state.reload);
     await tester.pump();
 
-    if (!closed) {
-      final texts = tester
-          .widgetList<Text>(find.byType(Text))
-          .map((t) => t.data ?? t.textSpan?.toPlainText() ?? '')
-          .where((t) => t.isNotEmpty)
-          .join(' | ');
-      fail('لم يُغلق اليوم. pending=$pending\nالنصوص: $texts');
-    }
     expect(closed, isTrue);
     expect(pending, isNull);
     expect(find.byKey(const Key('pending_lacis_card')), findsNothing);
