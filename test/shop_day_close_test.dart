@@ -16,8 +16,15 @@ void main() {
   late ShopRepository shop;
 
   final today = DateTime.now();
-  String day(int back) =>
-      _iso(DateTime(today.year, today.month, today.day).subtract(Duration(days: back)));
+  // الأحد يوم توقف تلقائي: تُستخدم أقرب أيام عمل في الاختبارات كي تبقى ثابتة.
+  String day(int back) {
+    var d = DateTime(today.year, today.month, today.day)
+        .subtract(Duration(days: back));
+    while (d.weekday == DateTime.sunday) {
+      d = d.subtract(const Duration(days: 1));
+    }
+    return _iso(d);
+  }
 
   setUpAll(() {
     sqfliteFfiInit();

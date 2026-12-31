@@ -62,7 +62,7 @@ void main() {
   test('لا يمسّ صفاً موجوداً ولا يُضاعفه (idempotent)', () async {
     final db = await service.database;
     await shop.saveDay(
-      date: '2026-12-06',
+      date: '2026-12-08',
       lacisToday: 300,
       worker: 0,
       dailyProfit: 45,

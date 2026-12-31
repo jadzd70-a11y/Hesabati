@@ -27,12 +27,21 @@ void main() {
 
       final now = DateTime.now();
       final today = DateTime(now.year, now.month, now.day);
-      final yesterday = today.subtract(const Duration(days: 1));
+      // الأحد يوم توقف تلقائي: نستخدم آخر يوم عمل كمرجع للاختبار.
+      var opToday = today;
+      if (today.weekday == DateTime.sunday) {
+        await shop.setDateOffsetDays(1);
+        opToday = today.subtract(const Duration(days: 1));
+      }
+      var yesterday = opToday.subtract(const Duration(days: 1));
+      while (yesterday.weekday == DateTime.sunday) {
+        yesterday = yesterday.subtract(const Duration(days: 1));
+      }
 
       await shop.saveDay(date: isoDate(yesterday), lacisToday: 2850, worker: 0, dailyProfit: 0);
-      await shop.addExpense(isoDate(today), 420, 'كهرباء ولوازم');
-      await shop.addGoods(isoDate(today), 1200, 'سلعة');
-      await shop.saveDay(date: isoDate(today), lacisToday: 3400, worker: 800, dailyProfit: 0);
+      await shop.addExpense(isoDate(opToday), 420, 'كهرباء ولوازم');
+      await shop.addGoods(isoDate(opToday), 1200, 'سلعة');
+      await shop.saveDay(date: isoDate(opToday), lacisToday: 3400, worker: 800, dailyProfit: 0);
     });
 
     AppLanguage.instance.setLang(AppLang.ar);
@@ -106,7 +115,11 @@ void main() {
     late ShopRepository shop;
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
-    final yesterday = isoDate(today.subtract(const Duration(days: 1)));
+    var pendingDate = today.subtract(const Duration(days: 1));
+    while (pendingDate.weekday == DateTime.sunday) {
+      pendingDate = pendingDate.subtract(const Duration(days: 1));
+    }
+    final yesterday = isoDate(pendingDate);
 
     await tester.runAsync(() async {
       final dir = await Directory.systemTemp.createTemp('hesabati_shop_defer_ui_');

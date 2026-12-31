@@ -9,8 +9,11 @@ on:
       - 'lib/data/shop_repository.dart'
       - 'lib/data/schema_v13.dart'
       - 'lib/data/schema_v14.dart'
+      - 'lib/data/schema_v15.dart'
       - 'test/shop_day_close_test.dart'
       - 'test/shop_deferred_lacis_test.dart'
+      - 'test/shop_calendar_stop_test.dart'
+      - 'test/shop_calendar_stop_widget_test.dart'
       - 'test/shop_cash_counter_widget_test.dart'
       - 'test/shop_screen_test.dart'
       - '.github/workflows/shop-day-close.yml'
@@ -45,7 +48,7 @@ jobs:
       - name: tests
         run: |
           set +e
-          flutter test test/shop_day_close_test.dart test/shop_deferred_lacis_test.dart test/shop_cash_counter_widget_test.dart test/shop_cash_count_summary_test.dart test/shop_screen_test.dart test/auth_and_shop_cash_test.dart test/cash_transfer_rule_test.dart --reporter expanded > /tmp/shop.log 2>&1
+          flutter test test/shop_day_close_test.dart test/shop_deferred_lacis_test.dart test/shop_calendar_stop_test.dart test/shop_calendar_stop_widget_test.dart test/shop_cash_counter_widget_test.dart test/shop_cash_count_summary_test.dart test/shop_screen_test.dart test/auth_and_shop_cash_test.dart test/cash_transfer_rule_test.dart --reporter expanded > /tmp/shop.log 2>&1
           rc=$?
           tail -n 40 /tmp/shop.log
           if [ $rc -ne 0 ]; then

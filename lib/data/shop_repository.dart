@@ -11,6 +11,37 @@ import 'app_database.dart';
 /// فئات النقود المعتمدة في المغرب (درهم) — مصدر واحد لواجهة العدّ والاختبارات.
 const List<double> kCashDenominations = <double>[0.50, 1, 2, 5, 10, 20, 50];
 
+/// أسباب أيام التوقف اليدوية في صفحة المحل (رموز ثابتة تُخزَّن محلياً).
+const String kShopStopHoliday = 'holiday';
+const String kShopStopSick = 'sick';
+const String kShopStopSpecial = 'special';
+const String kShopStopOther = 'other';
+const String kShopStopWeekly = 'weekly_sunday';
+
+const List<String> kShopStopReasons = <String>[
+  kShopStopHoliday,
+  kShopStopSick,
+  kShopStopSpecial,
+  kShopStopOther,
+];
+
+/// يوم توقف معروض في صفحة المحل — لا صف مالي ولا رصيد 0.00.
+class ShopStopDay {
+  final String date;
+  final String reason;
+  final String? note;
+
+  /// الأحد: عطلة أسبوعية محسوبة تلقائياً (لا صف في `shop_stop_days`).
+  final bool isWeekly;
+
+  const ShopStopDay({
+    required this.date,
+    required this.reason,
+    this.note,
+    this.isWeekly = false,
+  });
+}
+
 /// تحويل تفاصيل العدّ إلى JSON للتخزين (مفاتيح نصية للفئات).
 String encodeCashCounts(Map<double, int> counts) {
   final clean = <String, int>{};
@@ -224,12 +255,14 @@ class ShopRepository {
   /// أو كانت له حركة (مصروف/سلع) بلا صف. الأيام الفارغة (عطلة) تُتجاوز ولا
   /// تُنشأ لها سجلات.
   Future<String?> pendingCloseDate({DateTime? today}) async {
-    final now = today ?? DateTime.now();
+    final now = today ?? await operationalToday();
     final base = DateTime(now.year, now.month, now.day);
     final db = await _service.database;
     for (var i = 1; i <= 60; i++) {
       final d = base.subtract(Duration(days: i));
       final iso = _iso(d);
+      // يوم التوقف لا يُقترح لإغلاق مالي؛ لا يُنشأ له سجل ولا رصيد.
+      if (await _isStopEx(db, iso)) continue;
       final rows = await db.query(
         'shop_days',
         columns: <String>['date', 'closed_at'],
@@ -251,6 +284,210 @@ class ShopRepository {
   String _iso(DateTime d) =>
       '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
+  /// إزاحة تاريخ المحل التشغيلي: 0 = تاريخ حقيقي، 1 = متأخر يوماً واحداً.
+  Future<int> dateOffsetDays() async {
+    final db = await _service.database;
+    final rows = await db.query(
+      'shop_date_settings',
+      columns: <String>['offset_days'],
+      where: 'id = 1',
+      limit: 1,
+    );
+    if (rows.isEmpty) return 0;
+    final value = (rows.first['offset_days'] as num?)?.toInt() ?? 0;
+    return value.clamp(0, 1);
+  }
+
+  /// تعيين تأخير تاريخ المحل (0 أو 1 فقط). لا يمسّ أي يوم أو مبلغ.
+  Future<void> setDateOffsetDays(int days) async {
+    if (days != 0 && days != 1) {
+      throw const HesabatiException(
+        'تأخير تاريخ المحل المسموح هو يوم واحد فقط (0 أو 1).',
+      );
+    }
+    final db = await _service.database;
+    await db.insert(
+      'shop_date_settings',
+      <String, Object?>{
+        'id': 1,
+        'offset_days': days,
+        'updated_at': DateTime.now().toIso8601String(),
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  /// «اليوم» التشغيلي للمحل = التاريخ الحقيقي ناقص الإزاحة، بلا وقت.
+  Future<DateTime> operationalToday({DateTime? realNow}) async {
+    final now = realNow ?? DateTime.now();
+    final offset = await dateOffsetDays();
+    return DateTime(now.year, now.month, now.day)
+        .subtract(Duration(days: offset));
+  }
+
+  String _normalizeDate(String date) {
+    final parsed = DateTime.tryParse(date);
+    if (parsed == null) throw const HesabatiException('تاريخ غير صالح');
+    return _iso(DateTime(parsed.year, parsed.month, parsed.day));
+  }
+
+  Future<bool> _isStopEx(DatabaseExecutor db, String date) async {
+    final parsed = DateTime.tryParse(date);
+    if (parsed != null && parsed.weekday == DateTime.sunday) return true;
+    final rows = await db.query(
+      'shop_stop_days',
+      columns: <String>['date'],
+      where: 'date = ?',
+      whereArgs: <Object?>[date],
+      limit: 1,
+    );
+    return rows.isNotEmpty;
+  }
+
+  /// هل هذا اليوم يوم توقف (أحد تلقائي أو يوم يدوي)؟
+  Future<bool> isStopDay(String date) async {
+    final db = await _service.database;
+    return _isStopEx(db, _normalizeDate(date));
+  }
+
+  /// تفاصيل يوم التوقف، أو null إن كان يوم عمل.
+  Future<ShopStopDay?> stopDayInfo(String date) async {
+    final normalized = _normalizeDate(date);
+    final db = await _service.database;
+    final rows = await db.query(
+      'shop_stop_days',
+      where: 'date = ?',
+      whereArgs: <Object?>[normalized],
+      limit: 1,
+    );
+    if (rows.isNotEmpty) {
+      return ShopStopDay(
+        date: normalized,
+        reason: (rows.first['reason'] as String?) ?? kShopStopOther,
+        note: rows.first['note'] as String?,
+      );
+    }
+    final parsed = DateTime.parse(normalized);
+    if (parsed.weekday == DateTime.sunday) {
+      return ShopStopDay(
+        date: normalized,
+        reason: kShopStopWeekly,
+        isWeekly: true,
+      );
+    }
+    return null;
+  }
+
+  /// كل أيام التوقف اليدوية (لا تشمل الأحد التلقائي).
+  Future<List<ShopStopDay>> manualStopDays() async {
+    final db = await _service.database;
+    final rows = await db.query('shop_stop_days', orderBy: 'date ASC');
+    return rows
+        .map((r) => ShopStopDay(
+              date: r['date'] as String,
+              reason: (r['reason'] as String?) ?? kShopStopOther,
+              note: r['note'] as String?,
+            ))
+        .toList();
+  }
+
+  /// تحديد يوم توقف يدوي. لا يُنشئ أي حركة مالية ولا يغيّر أي رصيد.
+  Future<void> markStopDay({
+    required String date,
+    required String reason,
+    String? note,
+  }) async {
+    final normalized = _normalizeDate(date);
+    if (!kShopStopReasons.contains(reason)) {
+      throw const HesabatiException('سبب يوم التوقف غير معروف.');
+    }
+    final cleanNote = note == null || note.trim().isEmpty ? null : note.trim();
+    if (reason == kShopStopOther && cleanNote == null) {
+      throw const HesabatiException('اكتب توضيحاً لسبب «سبب آخر».');
+    }
+    final parsed = DateTime.parse(normalized);
+    if (parsed.weekday == DateTime.sunday) {
+      throw const HesabatiException(
+        'الأحد عطلة أسبوعية تلقائية — لا حاجة لتسجيله يدوياً.',
+      );
+    }
+    final db = await _service.database;
+    await db.transaction((txn) async {
+      // منع الخلط مع تأجيل حساب لاكيس: اليوم المعلّق له مسار آخر.
+      final pending = await txn.query(
+        'lacis_pending_days',
+        columns: <String>['date'],
+        where: 'date = ?',
+        whereArgs: <Object?>[normalized],
+        limit: 1,
+      );
+      if (pending.isNotEmpty) {
+        throw const HesabatiException(
+          'هذا اليوم معلّق لحساب لاكيس — أكمِل حسابه أو ألغِ التأجيل أولاً، '
+          'ثم حدّده يوم توقف.',
+        );
+      }
+      // لا نحوّل يوماً فيه بيانات مالية إلى يوم توقف (حفاظاً على السجلات).
+      final day = await txn.query(
+        'shop_days',
+        columns: <String>['date'],
+        where: 'date = ?',
+        whereArgs: <Object?>[normalized],
+        limit: 1,
+      );
+      final expense = await _sum(txn, 'shop_expenses', 'date = ?', <Object?>[normalized]);
+      final goods = await _sum(txn, 'shop_goods', 'date = ?', <Object?>[normalized]);
+      final transfer = await txn.query(
+        'transfers',
+        columns: <String>['id'],
+        where: 'date = ?',
+        whereArgs: <Object?>[normalized],
+        limit: 1,
+      );
+      if (day.isNotEmpty || expense != 0 || goods != 0 || transfer.isNotEmpty) {
+        throw const HesabatiException(
+          'هذا اليوم فيه سجل أو حركات مالية — لا يمكن اعتباره يوم توقف. '
+          'لم يُحذف أي شيء؛ احتفظ به كيوم عمل.',
+        );
+      }
+      await txn.insert(
+        'shop_stop_days',
+        <String, Object?>{
+          'date': normalized,
+          'reason': reason,
+          'note': cleanNote,
+          'created_at': DateTime.now().toIso8601String(),
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    });
+  }
+
+  /// إلغاء يوم توقف يدوي (الأحد التلقائي لا يُلغى). لا يمسّ أي مبلغ أو سجل.
+  Future<void> clearStopDay(String date) async {
+    final normalized = _normalizeDate(date);
+    final db = await _service.database;
+    await db.delete('shop_stop_days',
+        where: 'date = ?', whereArgs: <Object?>[normalized]);
+  }
+
+  Future<void> _assertWorkingDayEx(DatabaseExecutor db, String date) async {
+    if (!await _isStopEx(db, date)) return;
+    final rows = await db.query(
+      'shop_stop_days',
+      columns: <String>['reason'],
+      where: 'date = ?',
+      whereArgs: <Object?>[date],
+      limit: 1,
+    );
+    final isWeekly = rows.isEmpty;
+    final label = isWeekly ? 'الأحد عطلة أسبوعية' : 'هذا اليوم محدد كيوم توقف';
+    throw HesabatiException(
+      '$label — لا تُسجَّل حركة مالية ولا يُعتبر لاكيس اليوم صفراً. '
+      'عُد إلى آخر يوم عمل مسجَّل.',
+    );
+  }
+
   /// ترك حساب لاكيس يوم عمل معلّقاً (بلا إنشاء صف مالي ولا تغيير أي رصيد).
   ///
   /// * التاريخ هو **تاريخ يوم العمل الأصلي** لا تاريخ وقت التأجيل.
@@ -259,13 +496,13 @@ class ShopRepository {
   Future<void> deferLacis(String date, {String? note}) async {
     final parsed = DateTime.tryParse(date);
     if (parsed == null) throw const HesabatiException('تاريخ غير صالح');
-    final nowDate = DateTime.now();
-    final todayIso = _iso(DateTime(nowDate.year, nowDate.month, nowDate.day));
+    final todayIso = _iso(await operationalToday());
     if (date.compareTo(todayIso) > 0) {
       throw const HesabatiException('لا يمكن تأجيل حساب يوم في المستقبل.');
     }
     final db = await _service.database;
     await db.transaction((txn) async {
+      await _assertWorkingDayEx(txn, date);
       final rows = await txn.query(
         'shop_days',
         columns: <String>['closed_at'],
@@ -499,6 +736,7 @@ class ShopRepository {
     }
     final db = await _service.database;
     await db.transaction((txn) async {
+      await _assertWorkingDayEx(txn, date);
       final existing = await txn.query('shop_days', columns: ['date'], where: 'date = ?', whereArgs: [date], limit: 1);
       final now = DateTime.now().toIso8601String();
       if (existing.isEmpty) {
@@ -587,13 +825,13 @@ class ShopRepository {
             '(${lacis.toStringAsFixed(2)} DH). اعتمد المجموع أو صحّحه أولاً.');
       }
     }
-    final nowDate = DateTime.now();
-    final todayIso = _iso(DateTime(nowDate.year, nowDate.month, nowDate.day));
+    final todayIso = _iso(await operationalToday());
     if (date.compareTo(todayIso) > 0) {
       throw const HesabatiException('لا يمكن إغلاق يوم في المستقبل.');
     }
     final db = await _service.database;
     await db.transaction((txn) async {
+      await _assertWorkingDayEx(txn, date);
       final rows = await txn.query(
         'shop_days',
         where: 'date = ?',
@@ -695,6 +933,7 @@ class ShopRepository {
     }
     final db = await _service.database;
     await db.transaction((txn) async {
+      await _assertWorkingDayEx(txn, date);
       final existing = await txn.query('shop_days',
           where: 'date = ?', whereArgs: <Object?>[date], limit: 1);
       final now = DateTime.now().toIso8601String();
@@ -761,6 +1000,7 @@ class ShopRepository {
     }
     final db = await _service.database;
     await db.transaction((txn) async {
+      await _assertWorkingDayEx(txn, date);
       final existing = await txn.query('shop_days', where: 'date = ?', whereArgs: [date], limit: 1);
       final now = DateTime.now().toIso8601String();
       if (existing.isEmpty) {
@@ -879,6 +1119,7 @@ class ShopRepository {
       'created_at': DateTime.now().toIso8601String(),
     };
     await db.transaction((txn) async {
+      await _assertWorkingDayEx(txn, date);
       await txn.insert(table, row);
       await _service.audit(txn, table, 'insert', 'date=$date amount=$value');
       // كان هذا الموضع بلا سجل مزامنة ⇒ مصاريف/سلع المحل لا تغادر الجهاز أبداً.
@@ -906,6 +1147,7 @@ class ShopRepository {
         throw const HesabatiException('السجل غير موجود');
       }
       final before = Map<String, Object?>.from(rows.first);
+      await _assertWorkingDayEx(txn, (before['date'] as String?) ?? '');
       var uid = before['uuid'] as String?;
       if (uid == null || uid.isEmpty) {
         uid = uuidV4();
@@ -934,6 +1176,9 @@ class ShopRepository {
     await db.transaction((txn) async {
       final rows = await txn.query(table, where: 'id = ?', whereArgs: [id], limit: 1);
       final before = rows.isEmpty ? null : Map<String, Object?>.from(rows.first);
+      if (before != null) {
+        await _assertWorkingDayEx(txn, (before['date'] as String?) ?? '');
+      }
       await txn.delete(table, where: 'id = ?', whereArgs: [id]);
       await _service.audit(txn, table, 'delete', 'id=$id');
       if (before != null) {

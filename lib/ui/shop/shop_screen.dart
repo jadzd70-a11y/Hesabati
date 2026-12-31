@@ -6,6 +6,7 @@ import '../../core/theme.dart';
 import '../../data/app_database.dart';
 import '../../data/shop_repository.dart';
 import 'cash_counter_sheet.dart';
+import 'shop_calendar_sheet.dart';
 import '../widgets.dart';
 
 /// صفحة المحل — هوية بصرية كريمية وزمردية وذهبية مطابقة للمرجع:
@@ -36,6 +37,11 @@ class ShopScreenState extends State<ShopScreen> {
 
   late final ShopRepository _shop;
   DateTime _date = DateTime.now();
+  DateTime _opToday = DateTime.now();
+  int _offsetDays = 0;
+  ShopStopDay? _stopInfo;
+  bool _isStop = false;
+  bool _dateInitialized = false;
 
   ShopDayView _view = ShopDayView.zero;
   List<LedgerEntry> _expenses = [];
@@ -56,11 +62,22 @@ class ShopScreenState extends State<ShopScreen> {
 
   Future<void> reload() => _load();
 
+  /// أول تحميل يبدأ من التاريخ التشغيلي للمحل (قد يكون متأخراً يوماً).
+  Future<void> _ensureOperationalDate() async {
+    if (_dateInitialized) return;
+    _date = await _shop.operationalToday();
+    _dateInitialized = true;
+  }
+
   Future<void> _load() async {
+    await _ensureOperationalDate();
     final view = await _shop.getDay(_dateIso);
     final expenses = await _shop.expensesFor(_dateIso);
     final goods = await _shop.goodsFor(_dateIso);
-    final pending = await _shop.pendingCloseDate();
+    final opToday = await _shop.operationalToday();
+    final offset = await _shop.dateOffsetDays();
+    final stopInfo = await _shop.stopDayInfo(_dateIso);
+    final pending = await _shop.pendingCloseDate(today: opToday);
     final pendingLacis = await _shop.pendingLacisDate();
     final deferredHere = await _shop.isLacisDeferred(_dateIso);
     if (!mounted) return;
@@ -68,6 +85,10 @@ class ShopScreenState extends State<ShopScreen> {
       _view = view;
       _expenses = expenses;
       _goods = goods;
+      _opToday = opToday;
+      _offsetDays = offset;
+      _stopInfo = stopInfo;
+      _isStop = stopInfo != null;
       // يوم مؤجَّل صراحةً له أولوية على أي يوم غير مغلق آخر.
       _pendingClose = pendingLacis ?? pending;
       _pendingLacis = pendingLacis;
@@ -81,14 +102,15 @@ class ShopScreenState extends State<ShopScreen> {
   }
 
   Future<void> _pickDate() async {
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
+    final today = _opToday;
     final current = DateTime(_date.year, _date.month, _date.day);
     final picked = await showDatePicker(
       context: context,
       initialDate: current.isAfter(today) ? today : current,
       firstDate: DateTime(2020),
-      lastDate: DateTime(today.year + 2, 12, 31),
+      // لا يمكن تسجيل تاريخ تشغيلي في المستقبل.
+      lastDate: today,
+      helpText: 'تاريخ المحل التشغيلي',
     );
     if (picked != null && mounted) {
       setState(() {
@@ -100,11 +122,33 @@ class ShopScreenState extends State<ShopScreen> {
   }
 
   void _changeDay(DateTime next) {
+    final normalized = DateTime(next.year, next.month, next.day);
     setState(() {
-      _date = next;
+      _date = normalized.isAfter(_opToday) ? _opToday : normalized;
       _loading = true;
     });
     _load();
+  }
+
+  /// الانتقال إلى تاريخ محدد (للاختبارات والتنقل الداخلي) مع احترام سقف اليوم التشغيلي.
+  Future<void> goToDate(DateTime date) async {
+    await _ensureOperationalDate();
+    final normalized = DateTime(date.year, date.month, date.day);
+    setState(() {
+      _date = normalized.isAfter(_opToday) ? _opToday : normalized;
+      _loading = true;
+    });
+    await _load();
+  }
+
+  /// فتح إعدادات تقويم المحل (التأخير وأيام التوقف).
+  Future<void> _openCalendarSettings() async {
+    final changed = await showShopCalendarSheet(context, shop: _shop);
+    if (changed != true) return;
+    final op = await _shop.operationalToday();
+    if (_date.isAfter(op)) _date = op;
+    await _load();
+    _notifyChanged();
   }
 
   Future<void> _editLacisToday() async {
@@ -263,6 +307,10 @@ class ShopScreenState extends State<ShopScreen> {
 
   /// تأجيل حساب لاكيس اليوم إلى اليوم التالي — بلا إنشاء أي سجل مالي.
   Future<void> _deferLacis() async {
+    if (_isStop) {
+      showSnack(context, 'يوم توقف — لا يُؤجَّل حساب لاكيس فيه.', isError: true);
+      return;
+    }
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -321,6 +369,9 @@ class ShopScreenState extends State<ShopScreen> {
                           _buildPendingCloseCard(),
                           const SizedBox(height: 12),
                         ],
+                        if (_isStop) ...[
+                          _buildStopDayPanel(),
+                        ] else ...[
                         // 1) البطاقة البارزة الأولى: مجموع لاكيس اليوم (أخضر زمردي + أرقام ذهبية)
                         _buildProminentEmeraldCard(
                           label: S.lacisToday,
@@ -385,7 +436,7 @@ class ShopScreenState extends State<ShopScreen> {
                             else ...[
                               TextButton.icon(
                                 key: const Key('defer_lacis_button'),
-                                onPressed: _date.isAfter(DateTime.now()) ? null : _deferLacis,
+                                onPressed: _date.isAfter(_opToday) ? null : _deferLacis,
                                 icon: const Icon(Icons.schedule_rounded, size: 17),
                                 label: const Text('تأجيل لاكيس',
                                     style: TextStyle(fontSize: 12)),
@@ -393,7 +444,7 @@ class ShopScreenState extends State<ShopScreen> {
                               ),
                               TextButton.icon(
                                 key: const Key('close_day_button'),
-                                onPressed: _date.isAfter(DateTime.now())
+                                onPressed: _date.isAfter(_opToday)
                                     ? null
                                     : () => _closeDay(_dateIso),
                                 icon: const Icon(Icons.lock_clock_rounded, size: 17),
@@ -538,6 +589,7 @@ class ShopScreenState extends State<ShopScreen> {
 
                         // 4) سجل عمليات المحل لليوم مع الإضافة والتعديل
                         _buildOperationsLog(context),
+                        ],
                       ],
                     ),
                   ),
@@ -552,9 +604,9 @@ class ShopScreenState extends State<ShopScreen> {
     final topPad = MediaQuery.of(context).padding.top;
     final isAr = AppLanguage.instance.value == AppLang.ar;
     final day = DateTime(_date.year, _date.month, _date.day);
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
+    final today = _opToday;
     final isToday = day.year == today.year && day.month == today.month && day.day == today.day;
+    final isFuture = day.isAfter(today);
     final prevIcon = isAr ? Icons.chevron_right_rounded : Icons.chevron_left_rounded;
     final nextIcon = isAr ? Icons.chevron_left_rounded : Icons.chevron_right_rounded;
 
@@ -630,6 +682,14 @@ class ShopScreenState extends State<ShopScreen> {
                     ),
                   ],
                 ),
+              ),
+
+              // تقويم المحل: التأخير وأيام التوقف (خاص بهذه الصفحة)
+              IconButton(
+                key: const Key('shop_calendar_button'),
+                tooltip: 'تقويم المحل وأيام التوقف',
+                onPressed: _openCalendarSettings,
+                icon: const Icon(Icons.event_note_rounded, color: kWhite, size: 23),
               ),
 
               // أيقونة الإعدادات على اليسار (في RTL)
@@ -711,14 +771,246 @@ class ShopScreenState extends State<ShopScreen> {
                   padding: EdgeInsets.zero,
                   icon: Icon(
                     nextIcon,
-                    color: isToday ? kWhite.withValues(alpha: 0.30) : kWhite,
+                    color: isFuture || isToday ? kWhite.withValues(alpha: 0.30) : kWhite,
                     size: 22,
                   ),
-                  onPressed: isToday ? null : () => _changeDay(day.add(const Duration(days: 1))),
+                  onPressed: isFuture || isToday
+                      ? null
+                      : () => _changeDay(day.add(const Duration(days: 1))),
                 ),
               ],
             ),
           ),
+          if (_offsetDays == 1) ...[
+            const SizedBox(height: 7),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(Icons.update_rounded, size: 13, color: _kGoldBright.withValues(alpha: 0.9)),
+                const SizedBox(width: 5),
+                Text(
+                  'تاريخ المحل متأخر بيوم عن التاريخ الحقيقي',
+                  style: TextStyle(
+                    color: kIvory.withValues(alpha: 0.8),
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// لوحة يوم التوقف: لا حركة مالية، ولا رصيد 0.00، مع آخر يوم عمل فعلي.
+  Widget _buildStopDayPanel() {
+    final stop = _stopInfo;
+    final isWeekly = stop?.isWeekly == true;
+    final reason = stop == null ? kShopStopWeekly : stop.reason;
+    final hasLegacy = _view.exists || _expenses.isNotEmpty || _goods.isNotEmpty;
+    final prevDate = _view.previousRecordedDate;
+    final stopNote = stop?.note;
+
+    return Container(
+      key: const Key('stop_day_panel'),
+      padding: const EdgeInsets.fromLTRB(16, 15, 16, 16),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFFFFF8E8), Color(0xFFFFF1D2)],
+        ),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: _kGoldFrame, width: 1.3),
+        boxShadow: const [
+          BoxShadow(color: Color(0x18262012), blurRadius: 14, offset: Offset(0, 5)),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: _kGoldFrame.withValues(alpha: 0.22),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Icon(
+                  isWeekly ? Icons.weekend_rounded : Icons.pause_circle_outline_rounded,
+                  color: const Color(0xFF6B4B00),
+                  size: 25,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'يوم توقف — لا حركة مالية',
+                      style: TextStyle(
+                        color: Color(0xFF3B2B07),
+                        fontSize: 15,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${formatDateLong(_date)} · ${shopStopReasonLabel(reason)}'
+                      '${stopNote == null || stopNote.isEmpty ? '' : ' — $stopNote'}',
+                      style: const TextStyle(
+                        color: Color(0xFF6B4B00),
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        height: 1.4,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          const Text(
+            'لا يُسجَّل دخل ولا مصروف ولا تحويل في هذا اليوم. '
+            'ولا يُعتبر لاكيس اليوم صفراً؛ عند العودة يُعتمد آخر يوم عمل فعلي مسجَّل.',
+            style: TextStyle(fontSize: 11.5, height: 1.55, color: Color(0xFF5B4A22)),
+          ),
+          const SizedBox(height: 12),
+          Container(
+            key: const Key('stop_prev_lacis'),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.72),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: _kGoldFrame.withValues(alpha: 0.45)),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.history_rounded, size: 18, color: kEmerald),
+                const SizedBox(width: 7),
+                const Expanded(
+                  child: Text(
+                    'لاكيس آخر يوم عمل مسجَّل',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                  ),
+                ),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(
+                      fmtMoney(_view.prevLacis),
+                      textDirection: TextDirection.ltr,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w900,
+                        color: kEmerald,
+                      ),
+                    ),
+                    if (prevDate != null)
+                      Text(
+                        prevDate,
+                        textDirection: TextDirection.ltr,
+                        style: const TextStyle(
+                          fontSize: 9.5,
+                          color: Color(0xFF6B6656),
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          if (prevDate != null) ...[
+            const SizedBox(height: 4),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: TextButton.icon(
+                key: const Key('go_last_working_day'),
+                onPressed: () {
+                  final d = DateTime.tryParse(prevDate);
+                  if (d != null) _changeDay(d);
+                },
+                icon: const Icon(Icons.arrow_forward_rounded, size: 16),
+                label: const Text('العودة إلى آخر يوم عمل', style: TextStyle(fontSize: 11.5)),
+                style: TextButton.styleFrom(foregroundColor: kEmerald),
+              ),
+            ),
+          ],
+          if (hasLegacy) ...[
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFE9E4),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFFE8B4A6)),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(Icons.lock_outline_rounded, size: 17, color: Color(0xFF8C1D18)),
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: Text(
+                      'توجد بيانات تاريخية محفوظة لهذا اليوم (${_expenses.length} مصروف، '
+                      '${_goods.length} سلع${_view.lacisToday > 0 ? '، لاكيس ${fmtMoney(_view.lacisToday)}' : ''}). '
+                      'لم تُحذف ولم تُعدّل، وهي للعرض فقط.',
+                      style: const TextStyle(
+                        fontSize: 10.5,
+                        height: 1.45,
+                        color: Color(0xFF6E211B),
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          if (!isWeekly) ...[
+            const SizedBox(height: 8),
+            Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: TextButton.icon(
+                key: const Key('clear_stop_button'),
+                onPressed: () async {
+                  final ok = await showDialog<bool>(
+                    context: context,
+                    builder: (ctx) => AlertDialog(
+                      title: const Text('إلغاء يوم التوقف؟'),
+                      content: const Text(
+                        'سيعود هذا اليوم يوماً عادياً. لا يُنشأ أو يُحذف أي سجل مالي.',
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.of(ctx).pop(false),
+                          child: const Text('رجوع'),
+                        ),
+                        FilledButton(
+                          onPressed: () => Navigator.of(ctx).pop(true),
+                          child: const Text('إلغاء التوقف'),
+                        ),
+                      ],
+                    ),
+                  );
+                  if (ok != true) return;
+                  await _shop.clearStopDay(_dateIso);
+                  await _load();
+                  _notifyChanged();
+                },
+                icon: const Icon(Icons.play_circle_outline_rounded, size: 17),
+                label: const Text('إلغاء توقف هذا اليوم', style: TextStyle(fontSize: 11.5)),
+                style: TextButton.styleFrom(foregroundColor: kEmerald),
+              ),
+            ),
+          ],
         ],
       ),
     );

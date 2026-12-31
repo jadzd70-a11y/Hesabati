@@ -32,7 +32,11 @@ void main() {
     late DatabaseService service;
     late ShopRepository shop;
     final now = DateTime.now();
-    final todayIso = isoDate(DateTime(now.year, now.month, now.day));
+    var target = DateTime(now.year, now.month, now.day);
+    while (target.weekday == DateTime.sunday) {
+      target = target.subtract(const Duration(days: 1));
+    }
+    final todayIso = isoDate(target);
 
     await tester.runAsync(() async {
       final dir = await Directory.systemTemp.createTemp('hesabati_summary_');
@@ -57,7 +61,7 @@ void main() {
     ));
     await _pumpRealAsync(tester);
     final state = tester.state<ShopScreenState>(find.byType(ShopScreen));
-    await tester.runAsync(state.reload);
+    await tester.runAsync(() => state.goToDate(target));
     await tester.pump();
 
     expect(find.byKey(const Key('cash_count_summary')), findsOneWidget);
