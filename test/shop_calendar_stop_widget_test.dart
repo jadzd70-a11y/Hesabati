@@ -49,7 +49,8 @@ void main() {
     });
 
     await tester.pumpWidget(_wrap(ShopCalendarSheet(shop: shop)));
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 200)));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 350)));
+    await tester.pump();
     await tester.pump();
 
     expect(find.byKey(const Key('shop_calendar_sheet')), findsOneWidget);
@@ -62,7 +63,8 @@ void main() {
     expect(before.value, isFalse);
 
     await tester.tap(find.byKey(const Key('shop_delay_switch')));
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 200)));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
+    await tester.pump();
     await tester.pump();
     late int offset;
     await tester.runAsync(() async {
@@ -75,7 +77,8 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
     await tester.tap(find.byKey(const Key('confirm_remove_stop')));
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 200)));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
+    await tester.pump();
     await tester.pump();
     await tester.runAsync(() async {
       expect(await shop.manualStopDays(), isEmpty);

@@ -788,12 +788,16 @@ class ShopScreenState extends State<ShopScreen> {
               children: [
                 Icon(Icons.update_rounded, size: 13, color: _kGoldBright.withValues(alpha: 0.9)),
                 const SizedBox(width: 5),
-                Text(
-                  'تاريخ المحل متأخر بيوم عن التاريخ الحقيقي',
-                  style: TextStyle(
-                    color: kIvory.withValues(alpha: 0.8),
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w700,
+                Flexible(
+                  child: Text(
+                    'تاريخ المحل متأخر بيوم عن التاريخ الحقيقي',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: kIvory.withValues(alpha: 0.8),
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
               ],
