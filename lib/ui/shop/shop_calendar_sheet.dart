@@ -42,10 +42,10 @@ class ShopCalendarSheet extends StatefulWidget {
   const ShopCalendarSheet({super.key, required this.shop});
 
   @override
-  State<ShopCalendarSheet> createState() => _ShopCalendarSheetState();
+  State<ShopCalendarSheet> createState() => ShopCalendarSheetState();
 }
 
-class _ShopCalendarSheetState extends State<ShopCalendarSheet> {
+class ShopCalendarSheetState extends State<ShopCalendarSheet> {
   bool _loading = true;
   bool _changed = false;
   int _offset = 0;
@@ -57,6 +57,9 @@ class _ShopCalendarSheetState extends State<ShopCalendarSheet> {
     super.initState();
     _load();
   }
+
+  /// إعادة تحميل الإعدادات (تُستعمل أيضاً من الاختبارات بعد عمليات Async).
+  Future<void> reload() => _load();
 
   Future<void> _load() async {
     final offset = await widget.shop.dateOffsetDays();
