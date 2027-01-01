@@ -622,14 +622,18 @@ class ShopRepository {
         previousRecordedDate: last.date,
         closedAt: null,
         cashCounts: const <double, int>{},
-        net: ProfitCalculator.netProfit(
-          lacisToday: 0,
-          worker: 0,
-          expensesTotal: expenses,
-          goodsTotal: goods,
-          dailyProfit: 0,
-          prevLacis: prev,
-        ),
+        // يوم بلا سجل وبلا أي حركة ليس خسارة: لا يُخصم لاكيس البارح من صفر.
+        // (إن وُجد مصروف/سلع بلا سجل نحسب المعادلة كما هي.)
+        net: (expenses == 0 && goods == 0)
+            ? 0
+            : ProfitCalculator.netProfit(
+                lacisToday: 0,
+                worker: 0,
+                expensesTotal: expenses,
+                goodsTotal: goods,
+                dailyProfit: 0,
+                prevLacis: prev,
+              ),
       );
     }
     final row = rows.first;

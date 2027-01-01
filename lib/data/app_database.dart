@@ -44,16 +44,43 @@ class DatabaseService {
   /// ولا تُمسح مع `wipeAll` في هذه المرحلة حفاظاً على عدم تغيير السلوك.
   static const List<String> syncTables = SchemaV2.syncTables;
 
-  /// جميع جداول دفتر الحسابات المالي بالترتيب المعتمد للتصدير والاسترجاع والمسح
-  /// جداول صفحات المالك (v3) — مستقلة تماماً: لا تدخل في أي رصيد أو ربح أو
-  /// تقرير مالي، ولا تُمسح عند التصفير المالي.
+  /// جداول صفحات المالك الأساسية (v3) — مستقلة تماماً: لا تدخل في أي رصيد أو
+  /// ربح أو تقرير مالي، ولا تُمسح عند التصفير المالي.
   static const List<String> ownerTables = SchemaV3.ownerTables;
 
-  /// جداول النسخ الاحتياطي/الاسترجاع: الدفتر المالي + جداول المالك.
+  /// كل جداول بيانات المالك (بما أُضيف بعد v3) بالترتيب الآمن للاسترجاع.
+  /// التصفير المالي لا يمسّها؛ النسخ الاحتياطي JSON يستخدمها كاملة.
+  static const List<String> ownerDataTables = <String>[
+    'plate_jobs',
+    'plate_payments',
+    'goods_categories',
+    'goods_items',
+    'goods_images',
+    'goods_stock_moves',
+    'plate_materials',
+    'plate_logos',
+    'plate_brands',
+    'cage_types',
+    'goods_suppliers',
+    'plate_types',
+  ];
+
+  /// إعدادات/حالات محلية مرتبطة بالمحل. تدخل النسخة الاحتياطية كي لا يعود
+  /// المستخدم إلى تاريخ محل قديم أو يفقد أيام التوقف بعد إعادة التثبيت.
+  static const List<String> localStateTables = <String>[
+    'shop_date_settings',
+    'shop_stop_days',
+    'lacis_pending_days',
+  ];
+
+  /// جداول النسخ الاحتياطي/الاسترجاع: الدفتر المالي + كل بيانات المالك +
+  /// إعدادات المحل المحلية. جداول المزامنة الداخلية (`_ops`, `_history`,
+  /// `_sync_state`) ومظلّة النقد لا تُنسخ في JSON.
   /// (التصفير المالي يستخدم `ledgerTables` وحدها ⇒ بيانات المالك تبقى.)
   static const List<String> backupTables = <String>[
     ...ledgerTables,
-    ...ownerTables,
+    ...ownerDataTables,
+    ...localStateTables,
   ];
 
   static const List<String> ledgerTables = <String>[
@@ -537,7 +564,7 @@ class DatabaseService {
       if (name != null) existing.add(name);
     }
     final counts = <String, int>{};
-    for (final table in <String>[...ledgerTables, ...ownerTables]) {
+    for (final table in backupTables) {
       if (!existing.contains(table)) {
         counts[table] = 0;
         continue;

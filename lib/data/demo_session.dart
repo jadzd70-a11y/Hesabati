@@ -39,12 +39,21 @@ class DemoSession {
   Future<void> start() async {
     if (_service != null || _starting) return;
     _starting = true;
+    DatabaseService? svc;
     try {
-      final svc = DatabaseService(':memory:');
+      svc = DatabaseService(':memory:');
       await svc.database; // ينشئ المخطط كاملاً داخل الذاكرة
       await _seed(svc);
       _service = svc;
       active.value = true;
+    } catch (_) {
+      // لا نترك قاعدة ذاكرة معلّقة إن فشل الزرع (مثلاً تاريخ يوم عطلة).
+      if (svc != null) {
+        try {
+          await svc.close();
+        } catch (_) {}
+      }
+      rethrow;
     } finally {
       _starting = false;
     }
@@ -258,7 +267,7 @@ class DemoSession {
       ],
     );
     final seededCash1 = await plates.createJob(PlateJobDraft(
-      date: _day(DateTime.now()),
+      date: _day(workingDayBack(DateTime.now(), 0)),
       customerName: 'سعيد بناني',
       cin: 'JK112233',
       phone: '0661234567',
@@ -291,7 +300,7 @@ class DemoSession {
           .uuid,
     );
     final seededBank = await plates.createJob(PlateJobDraft(
-      date: _day(DateTime.now().subtract(const Duration(days: 2))),
+      date: _day(workingDayBack(DateTime.now(), 2)),
       customerName: 'فاطمة المنصوري',
       cin: 'CD654321',
       phone: '0612345678',
@@ -320,7 +329,7 @@ class DemoSession {
           .uuid,
     );
     final seededCash2 = await plates.createJob(PlateJobDraft(
-      date: _day(DateTime.now().subtract(const Duration(days: 5))),
+      date: _day(workingDayBack(DateTime.now(), 5)),
       customerName: 'يوسف العلوي',
       cin: 'EF789012',
       plateNo: '',
@@ -346,7 +355,7 @@ class DemoSession {
       plateUuid: germanLayer,
     );
     await plates.createJob(PlateJobDraft(
-      date: _day(DateTime.now().subtract(const Duration(days: 8))),
+      date: _day(workingDayBack(DateTime.now(), 8)),
       customerName: 'كريم الشرقاوي',
       cin: 'GH345678',
       phone: '0655443322',
@@ -382,6 +391,22 @@ class DemoSession {
 
     // صنف بلا سلع لاختبار الإدارة.
     await goods.createCategory('أقفال وحدادة');
+  }
+
+  /// يعيد يوماً غير أحد، بالرجوع للخلف عند الحاجة. `workingDays = 0` يعني
+  /// آخر يوم عمل (اليوم نفسه إن لم يكن أحداً).
+  @visibleForTesting
+  static DateTime workingDayBack(DateTime from, int workingDays) {
+    var d = DateTime(from.year, from.month, from.day);
+    while (d.weekday == DateTime.sunday) {
+      d = d.subtract(const Duration(days: 1));
+    }
+    var remaining = workingDays;
+    while (remaining > 0) {
+      d = d.subtract(const Duration(days: 1));
+      if (d.weekday != DateTime.sunday) remaining--;
+    }
+    return d;
   }
 
   static String _day(DateTime d) =>

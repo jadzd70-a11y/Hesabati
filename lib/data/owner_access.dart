@@ -72,12 +72,18 @@ class OwnerAccess {
   static const String verifiedAtKey = 'owner_verified_at';
 
   /// الكيانات التي تخصّ الصفحتين — تُعامَل معاملة المالك في المزامنة.
+  /// يجب أن تطابق كل مفاتيح المالك في `SyncEngine.entityKeys`، وإلا مرّت
+  /// بيانات المالك إلى جهاز مربوط بحساب آخر رغم أن العمليات معروفة للمحرّك.
   static const Set<String> ownerEntities = <String>{
     'plate_jobs',
     'plate_payments',
     'goods_items',
     'goods_images',
     'goods_stock_moves',
+    'goods_categories',
+    'plate_logos',
+    'plate_materials',
+    'plate_brands',
   };
 
   static bool isOwnerEntity(String entity) => ownerEntities.contains(entity);

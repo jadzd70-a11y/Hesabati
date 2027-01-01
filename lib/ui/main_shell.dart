@@ -65,8 +65,22 @@ class MainShell extends StatefulWidget {
   /// خدمة المزامنة المشتركة (تعيش أطول من أي شاشة).
   final CloudSyncService? cloud;
 
-  /// التبويب الابتدائي: 0 المحل (افتراضي)، -1 لوحة القيادة، 1 البيت، 2 البنك، 3 التقارير
+  /// التبويب الابتدائي: 0 المحل (افتراضي)، -1 لوحة القيادة، 1 البيت، 2 البنك،
+  /// 3 التقارير للمستخدم العادي. للمالك: 3 السلع، 4 الترقيم، 5 التقارير.
   final int initialTab;
+
+  static const int _shopTab = 0;
+  static const int _homeTab = 1;
+  static const int _bankTab = 2;
+  static const int _goodsTab = 3;
+  static const int _platesTab = 4;
+  static const int _reportsBasicTab = 3;
+  static const int _reportsOwnerTab = 5;
+
+  /// وجهة بطاقة «التقارير» في لوحة القيادة — تختلف لأن السلع/الترقيم
+  /// يضافان قبل التقارير في وضع المالك.
+  static int reportsTabIndex({required bool ownerMode}) =>
+      ownerMode ? _reportsOwnerTab : _reportsBasicTab;
 
   const MainShell({
     super.key,
@@ -88,6 +102,7 @@ class MainShell extends StatefulWidget {
 class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
   /// يفتح مباشرةً على صفحة المحل (0) بدلاً من اللوحة القديمة (-1)
   late int _tab = widget.initialTab;
+  bool _lastOwnerMode = false;
 
   final _shopKey = GlobalKey<ShopScreenState>();
   final _homeKey = GlobalKey<HomeBoxScreenState>();
@@ -114,6 +129,10 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
     _demo.active.addListener(_onDemoChanged);
     _ledger = LedgerRepository(widget.service);
     _shop = ShopRepository(widget.service);
+    _lastOwnerMode = _ownerMode;
+    if (_lastOwnerMode && _tab == MainShell._reportsBasicTab) {
+      _tab = MainShell._reportsOwnerTab;
+    }
     if (_tab == -1) {
       _dashboardFuture = _loadDashboard();
     }
@@ -146,13 +165,36 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
     }
   }
 
+  /// وضع المالك الفعلي (سحابة أو معاينة/تجربة).
+  bool get _ownerMode =>
+      resolveOwnerUid(
+        cloudOwnerUid: widget.cloud?.ownerUid,
+        accountId: widget.account.id,
+      ) != null ||
+      _demo.active.value;
+
+  /// وجهة تبويب التقارير حسب وجود تبويبي السلع/الترقيم.
+  int get _reportsTab => MainShell.reportsTabIndex(ownerMode: _ownerMode);
+
+  /// يحافظ على الصفحة المنطقية نفسها عند تغيّر وضع المالك.
+  void _normalizeOwnerTab() {
+    final owner = _ownerMode;
+    if (owner == _lastOwnerMode) return;
+    if (!owner) {
+      if (_tab == MainShell._goodsTab ||
+          _tab == MainShell._platesTab ||
+          _tab == MainShell._reportsOwnerTab) {
+        _tab = MainShell._reportsBasicTab;
+      }
+    } else if (_tab == MainShell._reportsBasicTab) {
+      _tab = MainShell._reportsOwnerTab;
+    }
+    _lastOwnerMode = owner;
+  }
+
   void _onOwnerChanged() {
     if (!mounted) return;
-    setState(() {
-      if (widget.cloud?.ownerUid == null && (_tab == 3 || _tab == 4)) {
-        _tab = 0;
-      }
-    });
+    setState(_normalizeOwnerTab);
   }
 
   @override
@@ -176,7 +218,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
     // تبديل مصادر القراءة مع تبديل الوضع: التجربة في الذاكرة، والإنتاج كما هو.
     _ledger = LedgerRepository(_svc);
     _shop = ShopRepository(_svc);
-    setState(() {});
+    setState(_normalizeOwnerTab);
     _reloadAllTabs();
   }
 
@@ -249,22 +291,27 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
       case -1:
         _refreshDashboard();
         break;
-      case 0:
+      case MainShell._shopTab:
         _shopKey.currentState?.reload();
         break;
-      case 1:
+      case MainShell._homeTab:
         _homeKey.currentState?.reload();
         break;
-      case 2:
+      case MainShell._bankTab:
         _bankKey.currentState?.reload();
         break;
-      case 3:
-        _goodsKey.currentState?.reloadPublic();
+      case MainShell._goodsTab:
+        // 3 = السلع للمالك، و3 = التقارير للمستخدم العادي.
+        if (_ownerMode) {
+          _goodsKey.currentState?.reloadPublic();
+        } else {
+          _reportsKey.currentState?.reload();
+        }
         break;
-      case 4:
+      case MainShell._platesTab:
         _platesKey.currentState?.reloadPublic();
         break;
-      case 5:
+      case MainShell._reportsOwnerTab:
         _reportsKey.currentState?.reload();
         break;
     }
@@ -687,7 +734,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
                 amount: data?.shop ?? 0,
                 icon: Icons.storefront_rounded,
                 iconColor: const Color(0xFFC29024),
-                onTap: () => _selectTab(0),
+                onTap: () => _selectTab(MainShell._shopTab),
               ),
             ),
             SizedBox(
@@ -697,7 +744,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
                 amount: data?.home ?? 0,
                 icon: Icons.home_rounded,
                 iconColor: kEmerald,
-                onTap: () => _selectTab(1),
+                onTap: () => _selectTab(MainShell._homeTab),
               ),
             ),
             SizedBox(
@@ -707,7 +754,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
                 amount: data?.bank ?? 0,
                 icon: Icons.account_balance_rounded,
                 iconColor: kEmerald,
-                onTap: () => _selectTab(2),
+                onTap: () => _selectTab(MainShell._bankTab),
               ),
             ),
             SizedBox(
@@ -717,7 +764,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
                 amount: data?.savings ?? 0,
                 icon: Icons.savings_rounded,
                 iconColor: const Color(0xFFC29024),
-                onTap: () => _selectTab(1),
+                onTap: () => _selectTab(MainShell._homeTab),
               ),
             ),
             SizedBox(
@@ -738,7 +785,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
                 amount: data?.todayNet ?? 0,
                 icon: Icons.emoji_events_rounded,
                 highlighted: true,
-                onTap: () => _selectTab(3),
+                onTap: () => _selectTab(_reportsTab),
               ),
             ),
           ],

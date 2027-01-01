@@ -514,6 +514,14 @@ class BackupRepository {
   }
 
   /// فحص وتحويل كل بيانات JSON في الذاكرة قبل لمس أي جدول في قاعدة البيانات
+  /// جداول أُضيفت بعد تنسيق النسخة القديم. إن غابت عن ملف قديم لا نحذف
+  /// بياناتها الحالية: الاسترجاع لا يجوز أن يمسح تصنيفات/شعارات/ماركات/إعدادات
+  /// لم تكن النسخة القديمة تعرفها.
+  static final Set<String> _preserveIfMissing = <String>{
+    ...DatabaseService.ownerDataTables,
+    ...DatabaseService.localStateTables,
+  };
+
   Future<Map<String, List<Map<String, Object?>>>> _prepareValidatedJsonRows(
     String path,
     Database db,
@@ -573,9 +581,17 @@ class BackupRepository {
 
     final prepared = <String, List<Map<String, Object?>>>{};
     for (final table in _tables) {
-      // التوافق مع النسخ الاحتياطية القديمة: غياب جدول جديد مثل home_goods مقبول ويعامل كجدول فارغ
+      // التوافق مع النسخ الاحتياطية القديمة: غياب جدول جديد مثل home_goods مقبول.
+      // أما جداول بيانات المالك/الإعدادات المحلية التي أُضيفت لاحقاً فتُحفظ كما
+      // هي بدل مسحها عند استرجاع نسخة أقدم لا تحتويها.
       if (!rawTables.containsKey(table) || rawTables[table] == null) {
-        prepared[table] = const <Map<String, Object?>>[];
+        if (_preserveIfMissing.contains(table)) {
+          prepared[table] = (await db.query(table))
+              .map((r) => Map<String, Object?>.from(r))
+              .toList(growable: false);
+        } else {
+          prepared[table] = const <Map<String, Object?>>[];
+        }
         continue;
       }
 
@@ -759,6 +775,110 @@ class BackupRepository {
         out['goods_uuid'] = reqNonEmptyText('goods_uuid');
         out['delta'] = reqFiniteNum('delta', fallbackIfNull: 0);
         out['qty_after'] = reqFiniteNum('qty_after', fallbackIfNull: 0);
+        break;
+
+      // ---------- بقية بيانات المالك (v4–v12) ----------
+      case 'goods_categories':
+        out['uuid'] = reqNonEmptyText('uuid');
+        out['owner_uid'] = reqNonEmptyText('owner_uid');
+        out['name'] = reqNonEmptyText('name');
+        out['sort_order'] = reqFiniteNum('sort_order', fallbackIfNull: 0);
+        final createdAt = out['created_at'];
+        if (createdAt is! String || createdAt.trim().isEmpty) {
+          out['created_at'] = DateTime.now().toIso8601String();
+        }
+        break;
+
+      case 'plate_materials':
+        out['uuid'] = reqNonEmptyText('uuid');
+        out['owner_uid'] = reqNonEmptyText('owner_uid');
+        out['job_uuid'] = reqNonEmptyText('job_uuid');
+        out['goods_uuid'] = reqNonEmptyText('goods_uuid');
+        out['qty'] = reqFiniteNum('qty', fallbackIfNull: 0);
+        out['unit_cost'] = reqFiniteNum('unit_cost', fallbackIfNull: 0);
+        out['role'] = (out['role'] as String?)?.trim().isNotEmpty == true ? out['role'] : 'extra';
+        final createdAt = out['created_at'];
+        if (createdAt is! String || createdAt.trim().isEmpty) {
+          out['created_at'] = DateTime.now().toIso8601String();
+        }
+        break;
+
+      case 'plate_logos':
+        out['uuid'] = reqNonEmptyText('uuid');
+        out['owner_uid'] = reqNonEmptyText('owner_uid');
+        out['name'] = reqNonEmptyText('name');
+        out['mime'] = (out['mime'] as String?)?.trim().isNotEmpty == true ? out['mime'] : 'image/png';
+        final createdAt = out['created_at'];
+        if (createdAt is! String || createdAt.trim().isEmpty) {
+          out['created_at'] = DateTime.now().toIso8601String();
+        }
+        break;
+
+      case 'plate_brands':
+        out['uuid'] = reqNonEmptyText('uuid');
+        out['owner_uid'] = reqNonEmptyText('owner_uid');
+        out['name'] = reqNonEmptyText('name');
+        out['vehicle'] = (out['vehicle'] as String?)?.trim().isNotEmpty == true ? out['vehicle'] : 'car';
+        final createdAt = out['created_at'];
+        if (createdAt is! String || createdAt.trim().isEmpty) {
+          out['created_at'] = DateTime.now().toIso8601String();
+        }
+        break;
+
+      // ---------- قوائم المالك المضافة (v11–v12) ----------
+      case 'cage_types':
+      case 'plate_types':
+        out['uuid'] = reqNonEmptyText('uuid');
+        out['owner_uid'] = reqNonEmptyText('owner_uid');
+        out['key'] = reqNonEmptyText('key');
+        out['name'] = reqNonEmptyText('name');
+        out['sort_order'] = reqFiniteNum('sort_order', fallbackIfNull: 0);
+        final createdAt = out['created_at'];
+        if (createdAt is! String || createdAt.trim().isEmpty) {
+          out['created_at'] = DateTime.now().toIso8601String();
+        }
+        break;
+
+      case 'goods_suppliers':
+        out['uuid'] = reqNonEmptyText('uuid');
+        out['owner_uid'] = reqNonEmptyText('owner_uid');
+        out['name'] = reqNonEmptyText('name');
+        out['phone'] = (out['phone'] as String?) ?? '';
+        out['note'] = (out['note'] as String?) ?? '';
+        final createdAt = out['created_at'];
+        if (createdAt is! String || createdAt.trim().isEmpty) {
+          out['created_at'] = DateTime.now().toIso8601String();
+        }
+        break;
+
+      // ---------- إعدادات المحل المحلية (v14–v15) ----------
+      case 'shop_stop_days':
+        out['date'] = reqNonEmptyText('date');
+        out['reason'] = reqNonEmptyText('reason');
+        final createdAt = out['created_at'];
+        if (createdAt is! String || createdAt.trim().isEmpty) {
+          out['created_at'] = DateTime.now().toIso8601String();
+        }
+        break;
+
+      case 'lacis_pending_days':
+        out['date'] = reqNonEmptyText('date');
+        final createdAt = out['created_at'];
+        if (createdAt is! String || createdAt.trim().isEmpty) {
+          out['created_at'] = DateTime.now().toIso8601String();
+        }
+        break;
+
+      case 'shop_date_settings':
+        if (out['id'] != 1) {
+          throw HesabatiException('معرّف إعدادات تاريخ المحل غير صالح في جدول $table');
+        }
+        final offset = reqFiniteNum('offset_days', fallbackIfNull: 0);
+        out['offset_days'] = offset >= 1 ? 1 : 0;
+        final updatedAt = out['updated_at'];
+        if (updatedAt is! String || updatedAt.trim().isEmpty) {
+          out['updated_at'] = DateTime.now().toIso8601String();
+        }
         break;
     }
     return out;

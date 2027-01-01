@@ -126,7 +126,7 @@ void main() {
     expect(legacySignature, 1700);
   });
 
-  test('تصدير JSON يحتوي الجداول الـ11 ويُسترجع دون فقدان', () async {
+  test('تصدير JSON يحتوي جداول الدفتر وبيانات المالك ويُسترجع دون فقدان', () async {
     final service = await seedLedger();
     final db = await service.database;
     final before = await fingerprint(db);

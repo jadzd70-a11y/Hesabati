@@ -536,9 +536,13 @@ class LedgerBackfill {
 
       await pass('plate_jobs', 'plate_jobs');
       await pass('plate_payments', 'plate_payments');
+      await pass('goods_categories', 'goods_categories');
       await pass('goods_items', 'goods_items');
       await pass('goods_images', 'goods_images');
       await pass('goods_stock_moves', 'goods_stock_moves');
+      await pass('plate_materials', 'plate_materials');
+      await pass('plate_logos', 'plate_logos');
+      await pass('plate_brands', 'plate_brands');
     });
 
     return written;
