@@ -44,7 +44,7 @@
 
 ### حال الاختبار
 - اختبار وحدة لليوم الفارغ و`shopReport`، واختبار تواريخ Demo.
-- **لم يُختبر على جهاز**، ولا توجد لقطة شاشة؛ التشغيل عبر CI فقط.
+- **نجح في CI** (job `164786776281`)؛ و`ui_screens_smoke_test` نجح أيضاً. لا اختبار جهاز. لقطة `demo_shop-light` من UI 2027 تظهر الصفحة بلا قص واضح.
 
 ---
 
@@ -144,7 +144,7 @@
 
 ### حال الاختبار
 - اختبار وجهة البطاقة (3/5)، واختبار صافي اليوم الفارغ في `getDay` و`shopReport`.
-- **اختبار النقر الفعلي على البطاقة في واجهة Flutter لم يُجرَ محلياً**؛ لا Flutter هنا. هذا يبقى بنداً لـCI/جهاز.
+- **اختبار النقر الفعلي على البطاقة في واجهة Flutter لم يُجرَ** (لا اختبار widget للنقر، ولا جهاز)؛ اختبار الوحدة يثبت الوجهة 3/5 فقط. لقطة `dashboard-light` تُظهر البطاقة، لكنها لا تثبت وجهتها.
 
 ---
 
@@ -234,7 +234,9 @@
 - **اختبارات متأثرة مباشرة ونجحت:** `ledger_integrity_test.dart` (job `164786773089`), `backup_plain_snapshot_and_roundtrip_test.dart` (`164786768009`), `owner_goods_test.dart` (`164786774608`), `owner_plates_test.dart` (`164786774606`), `owner_access_test.dart` (`164786774620`), `restore_rollback_test.dart` (`164786777752`), `auth_and_shop_cash_test.dart` (`164786767755`).
 - **اختبارات فاشلة في هذا التشغيل (كلها كانت فاشلة في `fca4a38`):** `account_recovery_flow`, `backfill`, `cloud_sync_service`, `recovery_deep_link`, `schema_v2_migration`, `shop_day_close`, `shop_prev_lacis`, `upgrade_preserves_data` — لم أُخفِها ولم أَدّعِ إصلاحها. لم يظهر فشل جديد في `r71` ولا في اختبارات النسخ/المالك.
 - **`owner_plates` نجح في هذا التشغيل** بعد أن كان ضمن الفاشلة في `fca4a38`؛ لا أدّعي إصلاحه، فقد يكون تقلباً.
-- **لم يُختبر على جهاز**، ولا توجد screenshots؛ هذه النتيجة CI فقط.
+- **واجهة:** `ui_navigation_test.dart` (job `164786781512`)، `ui_screens_smoke_test.dart` (`164786781741`)، `owner_screens_design_test.dart` (`164786774748`)، `backup_save_and_restore_test.dart` (`164786767946`) → success. هذا يغطي ترتيب التبويبات وعدم تجاوز 320/360/411dp في اختبارات widget، وليس جهازاً.
+- **لقطات UI 2027:** نجح توليدها في CI (24 لقطة فاتح/داكن)؛ فحصت بصرياً `dashboard-light` و`demo_shop-light` و`demo_report-light` للتأكد من عدم وجود قص/تداخل واضح. لا تدّعي هذه اللقطات اختبار تفاعل.
+- **لم يُختبر على جهاز**؛ النتيجة أعلاه CI فقط.
 
 ## 11) ما لم يُنفّذ / يحتاج متابعة
 
